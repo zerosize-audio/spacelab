@@ -126,7 +126,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
-  EXCO (exact edges, step-size control, the error check, high-pass poles, response mixes).
+  EXCO (exact edges, step-size control, the error check, the eigenvector solve, the projection
+  back to samples). EXCO's pole kinds, per-pole frequencies, loop sign, direct loop and response
+  mixes are ported (`Filter` in `src/exco.blood`) and tested, but no module uses them yet.
   The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but

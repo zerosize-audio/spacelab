@@ -4,10 +4,12 @@
 /// What is ported: the saturating cell, the saturating input stage and resonance amplifier, the
 /// output saturator, and one four-node Gauss-Legendre collocation step (order 8) per tick with
 /// every pole and the resonance loop solved together, with no delay in the loop, by Newton's
-/// method.
+/// method; and, in `Filter`, the three kinds of pole, a frequency for each pole, the sign of the
+/// loop that lets any wiring oscillate, the loop that four high-pass poles close with no pole in
+/// it, and the response mixes.
 /// What is not: exact edges (the input here is a straight line across the tick), step-size
 /// control and the per-step error check, the eigenvector form of the linear solve (this one
-/// inverts a 4 x 4 matrix per pole and one for the loop), high-pass poles and response mixes,
+/// inverts a 4 x 4 matrix per pole and one for the loop),
 /// the exponential form of `tanh` (the library's is used past 2.5), pitch hold, the Legendre projection back to samples (the end value of the tick is taken),
 /// and the SIMD lanes.
 namespace spacelab.exco
@@ -289,4 +291,236 @@ pub fn Ladder.step(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64, k: f64) ->
         l.v[p] = acc
     }
     c.output_ceiling * tanh(l.v[n - 1] / c.output_ceiling)
+}
+
+// ---- pole kinds and response mixes ---------------------------------------------------------
+
+/// What a pole hands to the next one: its capacitor's voltage, the rest of its input, or its
+/// input untouched (a pole that is not connected).
+pub const LOW: u8 = 0
+pub const HIGH: u8 = 1
+pub const THROUGH: u8 = 2
+
+/// The sign of the resonance loop: negative when every connected pole is of one kind, positive
+/// otherwise, which is the sign that lets the loop oscillate.
+pub fn feedback_sign(poles: [u8; 4]) -> f64 {
+    let first: u8 = THROUGH
+    for p in 0..4 {
+        if poles[p] != THROUGH {
+            if first == THROUGH { first = poles[p] } else if poles[p] != first { return 1.0 }
+        }
+    }
+    -1.0
+}
+
+/// How much of each point of the ladder is heard: the loop's input, then behind each pole.
+/// The named mixes are for four low-pass poles.
+pub fn mix_behind(pole: u64) -> [f64; 5] {
+    let m: [f64; 5] = [0.0; 5]
+    m[pole] = 1.0
+    m
+}
+pub const LOW_PASS_24: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 1.0]
+pub const LOW_PASS_12: [f64; 5] = [0.0, 0.0, 1.0, 0.0, 0.0]
+pub const BAND_PASS_12: [f64; 5] = [0.0, 2.0, -2.0, 0.0, 0.0]
+pub const BAND_PASS_24: [f64; 5] = [0.0, 0.0, 4.0, -8.0, 4.0]
+pub const HIGH_PASS_12: [f64; 5] = [1.0, -2.0, 1.0, 0.0, 0.0]
+pub const HIGH_PASS_24: [f64; 5] = [1.0, -4.0, 6.0, -4.0, 1.0]
+pub const NOTCH: [f64; 5] = [1.0, -2.0, 2.0, 0.0, 0.0]
+pub const ALL_PASS: [f64; 5] = [1.0, -8.0, 24.0, -32.0, 16.0]
+pub const PHASER: [f64; 5] = [1.0, -4.0, 12.0, -16.0, 8.0]
+
+/// Part of the way from one mix to another.
+pub fn mix_toward(from: [f64; 5], to: [f64; 5], amount: f64) -> [f64; 5] {
+    let m: [f64; 5] = [0.0; 5]
+    for i in 0..5 { m[i] = from[i] + (to[i] - from[i]) * amount }
+    m
+}
+
+/// The controls that move: each pole's frequency in radians per tick, the loop gain (four equal
+/// poles oscillate from 4 up) and the mix.
+@repr(C)
+@derive(Copy)
+pub struct Controls {
+    pole: [f64; 4]
+    resonance: f64
+    mix: [f64; 5]
+}
+
+/// The general filter: four poles of any kind, each with its own frequency.
+@repr(C)
+@derive(Copy)
+pub struct Filter {
+    poles: [u8; 4]
+    v: [f64; 4]
+    x_prev: f64
+    w_prev: [f64; 4]
+    loop_in: f64        // the loop's input at the end of the last tick, a starting guess
+}
+
+pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], loop_in: 0.0 } }
+
+/// Whether the loop's input reaches the last pole's output with no capacitor in the way.
+fn direct(poles: [u8; 4]) -> bool {
+    for p in 0..4 { if poles[p] == LOW { return false } }
+    true
+}
+
+/// The loop's input for an input `x` (already saturated) and capacitor voltages `v`, with loop
+/// gain `g` (signed). Where a low-pass pole stands in the loop this is a formula. Where none
+/// does, the input passes straight round and `y = target + g c tanh(y / c)` is solved for the
+/// amplifier's input `y` by Newton's method from `guess`, as the original does: from above the
+/// root's lower bound the iteration climbs to it without overshooting.
+fn loop_input(c: Circuit, poles: [u8; 4], x: f64, v: [f64; 4], g: f64, guess: f64) -> f64 {
+    // What comes out of the last pole when the loop's input is 0.
+    let back: f64 = 0.0
+    for p in 0..4 { back = if poles[p] == LOW { v[p] } else if poles[p] == HIGH { back - v[p] } else { back } }
+    let cf = c.feedback_ceiling
+    if !direct(poles) { return x + g * cf * tanh((back - c.compensation * x) / cf) }
+    let target = x + back - c.compensation * x
+    let size = std.f64.abs(target)
+    let k = std.f64.max(-g, 0.0)
+    let swing = k * cf
+    let least = std.f64.max(size / (1.0 + k), size - swing)
+    let y: f64 = std.f64.max(std.f64.abs(guess), least)
+    for it in 0..12 {
+        let t = tanh(y / cf)
+        let next = std.f64.max(y + (size - y - swing * t) / (k * (1.0 - t * t) + 1.0), least)
+        let moved = std.f64.abs(next - y) / cf
+        y = next
+        if moved < 3.0e-6 { break }
+    }
+    let signed = if target < 0.0 { -y } else { y }
+    // y is the amplifier's input; the loop's input is what the amplifier adds to x
+    x + g * cf * tanh(signed / cf)
+}
+
+/// One tick: input `x` at the end of the tick, the controls at the end of the tick. Returns the
+/// mixed, saturated output at the end of the tick.
+pub fn Filter.tick(mut f: Filter, c: Circuit, x: f64, ctl: Controls) -> f64 {
+    let h = c.headroom
+    let cf = c.feedback_ceiling
+    let poles = f.poles
+    let g = feedback_sign(poles) * ctl.resonance
+    let straight = direct(poles)
+    let xin: [f64; 4] = [0.0; 4]
+    let wn: [f64; 16] = [0.0; 16]           // wn[p * 4 + j]
+    for j in 0..4 {
+        let xr = f.x_prev + (x - f.x_prev) * C[j]
+        xin[j] = c.input_ceiling * tanh(xr / c.input_ceiling)
+        for p in 0..4 { wn[p * 4 + j] = if poles[p] == THROUGH { 0.0 } else { f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * C[j] } }
+    }
+    f.x_prev = x
+    f.w_prev = ctl.pole
+
+    let vv: [f64; 16] = [0.0; 16]
+    for p in 0..4 { for j in 0..4 { vv[p * 4 + j] = f.v[p] } }
+    let gm: [f64; 64] = [0.0; 64]           // per pole: I - (I + A S)^-1
+    let ap: [f64; 16] = [0.0; 16]           // per pole: (I + A S)^-1 r
+    let u0: [f64; 4] = [f.loop_in; 4]
+
+    for pass in 0..12 {
+        let kappa: [f64; 4] = [0.0; 4]
+        for j in 0..4 {
+            let at: [f64; 4] = [vv[j], vv[4 + j], vv[8 + j], vv[12 + j]]
+            u0[j] = loop_input(c, poles, xin[j], at, g, u0[j] - xin[j])
+            // the slope of the amplifier at where it stands
+            let th = if g == 0.0 { 0.0 } else { (u0[j] - xin[j]) / (g * cf) }
+            kappa[j] = g * (1.0 - th * th)
+        }
+        let alpha: [f64; 4] = [0.0; 4]
+        let gamma: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        let point: [f64; 4] = u0
+        for p in 0..4 {
+            if poles[p] == THROUGH { continue }
+            let fl: [f64; 4] = [0.0; 4]
+            let sl: [f64; 4] = [0.0; 4]
+            for j in 0..4 {
+                let th = tanh((point[j] - vv[p * 4 + j]) / h)
+                fl[j] = wn[p * 4 + j] * h * th
+                sl[j] = wn[p * 4 + j] * (1.0 - th * th)
+            }
+            let m: [f64; 16] = [0.0; 16]
+            let r: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = f.v[p] - vv[p * 4 + i]
+                for j in 0..4 {
+                    acc += A[i * 4 + j] * fl[j]
+                    m[i * 4 + j] = A[i * 4 + j] * sl[j] + (if i == j { 1.0 } else { 0.0 })
+                }
+                r[i] = acc
+            }
+            let inv = invert(m)
+            let high = poles[p] == HIGH
+            // The pole's output moves by a + G d(input) behind a low-pass pole and by
+            // -a + (I - G) d(input) behind a high-pass one.
+            let na: [f64; 4] = [0.0; 4]
+            let ng: [f64; 16] = [0.0; 16]
+            for i in 0..4 {
+                let acc: f64 = 0.0
+                for j in 0..4 {
+                    acc += inv[i * 4 + j] * r[j]
+                    gm[p * 16 + i * 4 + j] = (if i == j { 1.0 } else { 0.0 }) - inv[i * 4 + j]
+                }
+                ap[p * 4 + i] = acc
+            }
+            for i in 0..4 {
+                let moved: f64 = ap[p * 4 + i]
+                for j in 0..4 { moved += gm[p * 16 + i * 4 + j] * alpha[j] }
+                na[i] = if high { alpha[i] - moved } else { moved }
+                for j in 0..4 {
+                    let acc: f64 = 0.0
+                    for q in 0..4 { acc += gm[p * 16 + i * 4 + q] * gamma[q * 4 + j] }
+                    ng[i * 4 + j] = if high { gamma[i * 4 + j] - acc } else { acc }
+                }
+            }
+            alpha = na
+            gamma = ng
+            for j in 0..4 { point[j] = if high { point[j] - vv[p * 4 + j] } else { vv[p * 4 + j] } }
+        }
+        // Close the loop: d(last) = alpha + gamma d(u0) and d(u0) = kappa d(last).
+        let du: [f64; 4] = [0.0; 4]
+        if g != 0.0 {
+            let m: [f64; 16] = [0.0; 16]
+            for i in 0..4 { for j in 0..4 { m[i * 4 + j] = (if i == j { 1.0 } else { 0.0 }) - gamma[i * 4 + j] * kappa[j] } }
+            let inv = invert(m)
+            for i in 0..4 {
+                let acc: f64 = 0.0
+                for j in 0..4 { acc += inv[i * 4 + j] * alpha[j] }
+                du[i] = kappa[i] * acc
+            }
+        }
+        let biggest: f64 = 0.0
+        for p in 0..4 {
+            if poles[p] == THROUGH { continue }
+            let d: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = ap[p * 4 + i]
+                for j in 0..4 { acc += gm[p * 16 + i * 4 + j] * du[j] }
+                d[i] = acc
+            }
+            for i in 0..4 {
+                vv[p * 4 + i] += d[i]
+                biggest = std.f64.max(biggest, std.f64.abs(d[i]))
+                du[i] = if poles[p] == HIGH { du[i] - d[i] } else { d[i] }
+            }
+        }
+        if biggest < 1.0e-10 { break }
+    }
+    for p in 0..4 {
+        if poles[p] == THROUGH { continue }
+        let acc: f64 = f.v[p]
+        for j in 0..4 { acc += END[j] * vv[p * 4 + j] }
+        f.v[p] = acc
+    }
+    // The points of the ladder at the end of the tick, mixed.
+    let x_end = c.input_ceiling * tanh(x / c.input_ceiling)
+    let point: f64 = loop_input(c, poles, x_end, f.v, g, u0[3] - xin[3])
+    f.loop_in = point
+    let y: f64 = point * ctl.mix[0]
+    for p in 0..4 {
+        point = if poles[p] == LOW { f.v[p] } else if poles[p] == HIGH { point - f.v[p] } else { point }
+        y += point * ctl.mix[p + 1]
+    }
+    c.output_ceiling * tanh(y / c.output_ceiling)
 }

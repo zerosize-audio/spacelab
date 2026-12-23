@@ -83,3 +83,116 @@ test "the quotient tanh is within 1e-10 of the library's" {
         assert std.f64.abs(tanh(x) - std.f64.tanh(x)) < 1.0e-10
     }
 }
+
+fn peak_of(poles: [u8; 4], c: Circuit, mix: [f64; 5], w: f64, drive: f64, k: f64, amp: f64) -> f64 {
+    let f = filter(poles)
+    let ctl = Controls { pole: [w; 4], resonance: k, mix: mix }
+    f.w_prev = ctl.pole
+    let peak: f64 = 0.0
+    for n in 0..6000 {
+        let y = f.tick(c, amp * std.f64.sin(drive * (n + 1).to_f64()), ctl)
+        if n > 5000 { peak = std.f64.max(peak, std.f64.abs(y)) }
+    }
+    peak
+}
+
+test "the loop has the sign that lets it oscillate" {
+    assert feedback_sign([LOW; 4]) == -1.0
+    assert feedback_sign([HIGH; 4]) == -1.0
+    assert feedback_sign([LOW, HIGH, LOW, LOW]) == 1.0
+    assert feedback_sign([THROUGH, THROUGH, LOW, LOW]) == -1.0
+    assert feedback_sign([THROUGH, HIGH, THROUGH, LOW]) == 1.0
+    assert feedback_sign([THROUGH; 4]) == -1.0
+}
+
+test "the general filter agrees with the ladder on four low-pass poles" {
+    let c = default_circuit()
+    let l = blank()
+    let f = filter([LOW; 4])
+    let ctl = Controls { pole: [0.3; 4], resonance: 3.2, mix: LOW_PASS_24 }
+    for n in 0..600 {
+        let x = 1.5 * std.f64.sin(0.11 * n.to_f64()) + (if n % 97 < 40 { 0.8 } else { -0.8 })
+        let a = l.step(c, 4, x, 0.3, 3.2)
+        let b = f.tick(c, x, ctl)
+        assert std.f64.abs(a - b) < 1.0e-8
+    }
+}
+
+test "poles that are not connected pass their input on" {
+    let c = default_circuit()
+    let l = blank()
+    let f = filter([THROUGH, THROUGH, LOW, LOW])
+    let ctl = Controls { pole: [0.25; 4], resonance: 0.0, mix: LOW_PASS_24 }
+    for n in 0..400 {
+        let x = 1.2 * std.f64.sin(0.2 * n.to_f64())
+        assert std.f64.abs(l.step(c, 2, x, 0.25, 0.0) - f.tick(c, x, ctl)) < 1.0e-8
+    }
+}
+
+test "the mixes have their analog gains at the corner" {
+    // Behind each pole stands 1/(1 + s); at the corner that is (1 - j)/2.
+    let c = linear_circuit()
+    // The input is the chord of the sine across each tick, which is w squared over 12 short of it.
+    let w = 0.1
+    assert std.f64.abs(peak_of([LOW; 4], c, LOW_PASS_24, w, w, 0.0, 1.0) - 0.25) < 2.0e-3
+    assert std.f64.abs(peak_of([LOW; 4], c, BAND_PASS_12, w, w, 0.0, 1.0) - 1.0) < 3.0e-3
+    assert std.f64.abs(peak_of([LOW; 4], c, BAND_PASS_24, w, w, 0.0, 1.0) - 1.0) < 3.0e-3
+    assert std.f64.abs(peak_of([LOW; 4], c, HIGH_PASS_12, w, w, 0.0, 1.0) - 0.5) < 3.0e-3
+    assert std.f64.abs(peak_of([LOW; 4], c, HIGH_PASS_24, w, w, 0.0, 1.0) - 0.25) < 3.0e-3
+    assert peak_of([LOW; 4], c, NOTCH, w, w, 0.0, 1.0) < 3.0e-3
+    assert std.f64.abs(peak_of([LOW; 4], c, ALL_PASS, w, w, 0.0, 1.0) - 1.0) < 5.0e-3
+    // and far from it: the high-pass passes the top, the band-pass neither end
+    assert std.f64.abs(peak_of([LOW; 4], c, HIGH_PASS_24, 0.02, 0.4, 0.0, 1.0) - 1.0) < 2.0e-2
+    assert peak_of([LOW; 4], c, BAND_PASS_24, 0.4, 0.004, 0.0, 1.0) < 1.0e-3
+}
+
+test "four high-pass poles are a high-pass of 24 dB an octave" {
+    let c = linear_circuit()
+    let w = 0.1
+    // s/(1 + s) a pole: 1/sqrt 2 at the corner, 4/sqrt 17 two octaves above, 1/sqrt 17 two below
+    assert std.f64.abs(peak_of([HIGH; 4], c, LOW_PASS_24, w, w, 0.0, 1.0) - 0.25) < 3.0e-3
+    assert std.f64.abs(peak_of([HIGH; 4], c, LOW_PASS_24, w, 4.0 * w, 0.0, 1.0) - 256.0 / 289.0) < 1.0e-2
+    assert std.f64.abs(peak_of([HIGH; 4], c, LOW_PASS_24, w, 0.25 * w, 0.0, 1.0) - 1.0 / 289.0) < 1.0e-3
+}
+
+test "every wiring past the threshold sings and stays bounded" {
+    let c = default_circuit()
+    let wirings: [[u8; 4]; 4] = [[HIGH; 4], [LOW, HIGH, LOW, LOW], [HIGH, HIGH, LOW, LOW], [THROUGH, HIGH, LOW, HIGH]]
+    for q in 0..4 {
+        let f = filter(wirings[q])
+        let ctl = Controls { pole: [0.3; 4], resonance: 6.0, mix: LOW_PASS_24 }
+        f.w_prev = ctl.pole
+        let peak: f64 = 0.0
+        let late: f64 = 0.0
+        for n in 0..6000 {
+            let y = f.tick(c, if n < 40 { 0.5 } else { 0.0 }, ctl)
+            assert y == y
+            peak = std.f64.max(peak, std.f64.abs(y))
+            if n > 5000 { late = std.f64.max(late, std.f64.abs(y)) }
+        }
+        assert peak < 2.2
+        if q != 3 { assert late > 1.0e-3 }
+    }
+}
+
+test "below the threshold every wiring falls silent" {
+    let c = default_circuit()
+    let wirings: [[u8; 4]; 3] = [[HIGH; 4], [LOW, HIGH, LOW, LOW], [HIGH, HIGH, LOW, LOW]]
+    for q in 0..3 {
+        let f = filter(wirings[q])
+        let ctl = Controls { pole: [0.3; 4], resonance: 1.0, mix: LOW_PASS_24 }
+        f.w_prev = ctl.pole
+        let late: f64 = 0.0
+        for n in 0..3000 {
+            let y = f.tick(c, if n < 40 { 0.5 } else { 0.0 }, ctl)
+            if n > 2500 { late = std.f64.max(late, std.f64.abs(y)) }
+        }
+        assert late < 1.0e-6
+    }
+}
+
+test "a mix moves part of the way to another" {
+    let m = mix_toward(LOW_PASS_24, HIGH_PASS_24, 0.25)
+    assert m[0] == 0.25 && m[1] == -1.0 && m[4] == 1.0
+    assert mix_behind(2)[2] == 1.0 && mix_behind(2)[4] == 0.0
+}
