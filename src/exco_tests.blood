@@ -275,3 +275,102 @@ test "a sampled stream is drawn through its samples, one late" {
         }
     }
 }
+
+/// The size of the component at `bin` cycles per 4096 samples.
+fn component(y: [f64; 4096], bin: u64) -> f64 {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for n in 0..4096 {
+        let a = 2.0 * std.f64.PI * (bin * n % 4096).to_f64() / 4096.0
+        re += y[n] * std.f64.cos(a)
+        im += y[n] * std.f64.sin(a)
+    }
+    std.f64.hypot(re, im) / 2048.0
+}
+
+test "the projector passes a steady level and is sixteen ticks late" {
+    let p = projector()
+    let m: [f64; 16] = [0.0; 16]
+    m[0] = 1.0
+    let y: f64 = 0.0
+    for n in 0..40 { y = p.push(m) }
+    assert std.f64.abs(y - 1.0) < 1.0e-12
+    // one tick of a pulse comes out centred sixteen ticks later
+    let q = projector()
+    let best: f64 = 0.0
+    let at: u64 = 0
+    for n in 0..40 {
+        let v = q.push(if n == 0 { m } else { [0.0; 16] })
+        if v > best {
+            best = v
+            at = n
+        }
+    }
+    assert at == 15 || at == 16
+}
+
+test "a saw with exact edges comes out of the projector without aliases" {
+    // A saw of 563 cycles in 4096 ticks through four unconnected poles: the filter passes it
+    // on untouched, so what is tested is the way from edges to samples. Its eighth harmonic
+    // lies above the tick rate and would fold to bin 408; sampled naively it does, at 2/(8 pi).
+    let c = linear_circuit()
+    let f = filter([THROUGH; 4])
+    let ctl = Controls { pole: [0.0; 4], resonance: 0.0, mix: mix_behind(4) }
+    f.mix_prev = ctl.mix
+    let p = projector()
+    let e = excitation()
+    let m: [f64; 16] = [0.0; 16]
+    let y: [f64; 4096] = [0.0; 4096]
+    let naive: [f64; 4096] = [0.0; 4096]
+    let step = 563.0 / 4096.0
+    let phase: f64 = 0.25
+    for n in 0..4160u64 {
+        e.clear()
+        e.add_line(2.0 * phase - 1.0, 2.0 * (phase + step) - 1.0)
+        phase = phase + step
+        if phase >= 1.0 {
+            phase = phase - 1.0
+            e.add_edge(1.0 - phase / step, -2.0, 0.0)
+        }
+        f.walk(c, e, ctl, mut m)
+        let v = p.push(m)
+        if n >= 64 {
+            y[n - 64] = v
+            naive[n - 64] = 2.0 * phase - 1.0
+        }
+    }
+    assert std.f64.abs(component(naive, 408) - 2.0 / (8.0 * std.f64.PI)) < 2.0e-2
+    assert component(y, 408) < 1.0e-6
+    assert std.f64.abs(component(y, 563) - 2.0 / std.f64.PI) < 1.0e-4       // the fundamental is whole
+    assert std.f64.abs(component(y, 1126) - 2.0 / (2.0 * std.f64.PI)) < 1.0e-4
+    // the third harmonic, at 0.41 of the tick rate, is where the kernel begins to roll off
+    assert std.f64.abs(component(y, 1689) / (2.0 / (3.0 * std.f64.PI)) - 1.0) < 0.03
+}
+
+test "a resonant filter through the projector matches its end-of-tick samples in the pass band" {
+    // Far below the tick rate the projected samples are the filter's own output, sixteen ticks late.
+    let c = default_circuit()
+    let a = filter([LOW; 4])
+    let b = filter([LOW; 4])
+    let ctl = Controls { pole: [0.25; 4], resonance: 2.0, mix: LOW_PASS_24 }
+    a.w_prev = ctl.pole
+    b.w_prev = ctl.pole
+    let p = projector()
+    let e = excitation()
+    let m: [f64; 16] = [0.0; 16]
+    let held: [f64; 16] = [0.0; 16]
+    let last: f64 = 0.0
+    let worst: f64 = 0.0
+    for n in 0..800 {
+        let x = 1.2 * std.f64.sin(0.05 * n.to_f64())
+        e.clear()
+        e.add_line(last, x)
+        last = x
+        let direct = a.hear(c, e, ctl)
+        b.walk(c, e, ctl, mut m)
+        let late = p.push(m)
+        if n > 100 { worst = std.f64.max(worst, std.f64.abs(late - held[n % 16])) }
+        held[n % 16] = direct
+    }
+    assert worst < 2.0e-3
+}

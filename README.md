@@ -116,8 +116,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   shadows are baked. Without Metal the window falls back to the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
   frame without a window and compares it with the software frame.
-- The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux. On macOS it is built
-  but not validated.
+- The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
+  CI runs the validator on every push. It has not been loaded in a DAW.
 
 **Not done**
 
@@ -126,10 +126,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
-  EXCO (step-size control, the error check, the eigenvector solve, the projection back to
-  samples). EXCO's pole kinds, per-pole frequencies, loop sign, direct loop, response mixes,
-  excitation (a cubic plus edges at their exact times, with the tick cut at each edge) and
-  sampled input are ported (`Filter` in `src/exco.blood`) and tested, but no module uses them yet.
+  EXCO (step-size control, the error check, the eigenvector solve, pitch hold). Ported and
+  tested in `src/exco.blood`, but not yet used by a module: pole kinds, per-pole frequencies,
+  loop sign, direct loop, response mixes, the excitation (a cubic plus edges at their exact
+  times, the tick cut at each edge), sampled input, and the way back to samples (each step's
+  output as Legendre moments, projected by a 32-tick kernel).
   The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but

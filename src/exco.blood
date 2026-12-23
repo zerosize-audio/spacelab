@@ -7,11 +7,14 @@
 /// method; and, in `Filter`, the three kinds of pole, a frequency for each pole, the sign of the
 /// loop that lets any wiring oscillate, the loop that four high-pass poles close with no pole in
 /// it, and the response mixes.
-/// What is not: exact edges (the input here is a straight line across the tick), step-size
-/// control and the per-step error check, the eigenvector form of the linear solve (this one
-/// inverts a 4 x 4 matrix per pole and one for the loop),
-/// the exponential form of `tanh` (the library's is used past 2.5), pitch hold, the Legendre projection back to samples (the end value of the tick is taken),
-/// and the SIMD lanes.
+/// Also ported, in `Filter`, `Excitation`, `Sampled` and `Projector`: what the filter hears (a
+/// cubic plus edges at their exact times, with the tick cut at every edge), sampled input, and
+/// the way back to samples (each step's output as sixteen Legendre moments against a 32-tick
+/// kernel).
+/// What is not: step-size control and the per-step error check, the eigenvector form of the
+/// linear solve (this one inverts a 4 x 4 matrix per pole and one for the loop), the tables
+/// that shorten the moments of equal steps, the exponential form of `tanh` (the library's is
+/// used past 2.5), capacitor offsets, pitch hold, a stage behind the filter, and the SIMD lanes.
 namespace spacelab.exco
 
 /// Gauss-Legendre nodes, weights `END = b A^-1` and matrix `a[i * 4 + j]`.
@@ -355,10 +358,11 @@ pub struct Filter {
     v: [f64; 4]
     x_prev: f64
     w_prev: [f64; 4]
+    mix_prev: [f64; 5]
     loop_in: f64        // the loop's input at the end of the last tick, a starting guess
 }
 
-pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], loop_in: 0.0 } }
+pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], mix_prev: LOW_PASS_24, loop_in: 0.0 } }
 
 /// Whether the loop's input reaches the last pole's output with no capacitor in the way.
 fn direct(poles: [u8; 4]) -> bool {
@@ -503,8 +507,9 @@ pub fn Sampled.draw(mut s: Sampled, sample: f64, mut tick: Excitation) {
 
 /// One collocation step over part of a tick. `xin` is the input at the step's four nodes, already
 /// through the input stage; `wn[p * 4 + j]` each pole's frequency there times the step's length;
-/// `g` the loop gain with its sign. Moves the capacitors to the end of the step.
-fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f64) {
+/// `g` the loop gain with its sign; `mix[j * 5 + i]` the mix at each node. Moves the capacitors to
+/// the end of the step and returns the mixed, saturated output at the nodes.
+fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f64, mix: [f64; 20]) -> [f64; 4] {
     let h = c.headroom
     let cf = c.feedback_ceiling
     let poles = f.poles
@@ -609,6 +614,17 @@ fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f6
         f.v[p] = acc
     }
     f.loop_in = u0[3]
+    let out: [f64; 4] = [0.0; 4]
+    for j in 0..4 {
+        let point: f64 = u0[j]
+        let y: f64 = point * mix[j * 5]
+        for p in 0..4 {
+            point = if poles[p] == LOW { vv[p * 4 + j] } else if poles[p] == HIGH { point - vv[p * 4 + j] } else { point }
+            y += point * mix[j * 5 + p + 1]
+        }
+        out[j] = c.output_ceiling * tanh(y / c.output_ceiling)
+    }
+    out
 }
 
 /// The mixed, saturated output for an input `x` (not yet through the input stage) and the
@@ -638,16 +654,27 @@ pub fn Filter.tick(mut f: Filter, c: Circuit, x: f64, ctl: Controls) -> f64 {
     }
     f.x_prev = x
     f.w_prev = ctl.pole
-    f.advance(c, xin, wn, g)
+    f.mix_prev = ctl.mix
+    let flat: [f64; 20] = [0.0; 20]
+    let _ = f.advance(c, xin, wn, g, flat)
     f.output(c, x, g, ctl.mix)
 }
 
 /// One tick of an excitation: the smooth curve and its edges at their exact times. The tick is
 /// cut at every edge, so each collocation step sees a smooth input and a jump lands on the
-/// circuit at the instant it happens. The controls move in a straight line to `ctl` across the
+/// circuit at the instant it happens. The controls move in straight lines to `ctl` across the
 /// tick. Returns the output at the end of the tick.
 pub fn Filter.hear(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls) -> f64 {
+    let m: [f64; 16] = [0.0; 16]
+    f.walk(c, e, ctl, mut m)
+    f.output(c, e.value(1.0), feedback_sign(f.poles) * ctl.resonance, ctl.mix)
+}
+
+/// The same tick, with the output handed over as its Legendre moments `m[d]`, the integral of
+/// `P_d(2t - 1)` times the output over the tick: what a `Projector` turns into samples.
+pub fn Filter.walk(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut m: [f64; 16]) {
     let g = feedback_sign(f.poles) * ctl.resonance
+    for d in 0..16 { m[d] = 0.0 }
     let from: f64 = 0.0
     for cut in 0..(e.len + 1) {
         let to = if cut < e.len { e.edges_t[cut] } else { 1.0 }
@@ -656,17 +683,120 @@ pub fn Filter.hear(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls) -> f
         if len > 1.0e-12 {
             let xin: [f64; 4] = [0.0; 4]
             let wn: [f64; 16] = [0.0; 16]
+            let mix: [f64; 20] = [0.0; 20]
             for j in 0..4 {
                 let t = from + len * C[j]
                 xin[j] = c.input_ceiling * tanh(e.value_before(t, cut) / c.input_ceiling)
                 for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len } }
+                for i in 0..5 { mix[j * 5 + i] = f.mix_prev[i] + (ctl.mix[i] - f.mix_prev[i]) * t }
             }
-            f.advance(c, xin, wn, g)
+            let y = f.advance(c, xin, wn, g, mix)
+            add_moments(mut m, from, len, y)
         }
         from = to
     }
-    let x = e.value(1.0)
-    f.x_prev = x
+    f.x_prev = e.value(1.0)
     f.w_prev = ctl.pole
-    f.output(c, x, g, ctl.mix)
+    f.mix_prev = ctl.mix
+}
+
+// ---- from continuous time back to samples --------------------------------------------------
+
+/// The eight-point Gauss-Legendre rule on 0..1, to which a step's output is refined before its
+/// moments are taken: the Legendre polynomials turn too often in a long step for its four nodes.
+const FINE_X: [f64; 8] = [-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498,
+    0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363]
+const FINE_W: [f64; 8] = [0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620,
+    0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763]
+
+/// Adds the moments of one step's output, which starts at `at` and is `length` long: those of
+/// the cubic through its values `y` at the step's four nodes.
+fn add_moments(mut m: [f64; 16], at: f64, length: f64, y: [f64; 4]) {
+    for k in 0..8 {
+        let u = 0.5 * (FINE_X[k] + 1.0)             // where in the step
+        // the cubic through the node values, at u
+        let v: f64 = 0.0
+        for j in 0..4 {
+            let basis: f64 = 1.0
+            for q in 0..4 { if q != j { basis = basis * (u - C[q]) / (C[j] - C[q]) } }
+            v += basis * y[j]
+        }
+        let weight = 0.5 * FINE_W[k] * length * v
+        let x = 2.0 * (at + length * u) - 1.0       // where in the tick, from -1 to 1
+        let below: f64 = 0.0
+        let here: f64 = 1.0
+        for d in 0..16 {
+            m[d] += weight * here
+            let n = d.to_f64()
+            let next = ((2.0 * n + 1.0) * x * here - n * below) / (n + 1.0)
+            below = here
+            here = next
+        }
+    }
+}
+
+/// Ticks the projection kernel spans. A sample is that many ticks' moments against the kernel,
+/// so the output is half as many ticks late.
+pub const RING_TICKS: u64 = 32
+
+/// Kaiser-windowed sinc over 0..32 ticks, with its -6 dB point at half the tick rate: the same
+/// kernel and moment format as CB-SPMP's.
+fn kernel(tau: f64) -> f64 {
+    let x = tau - 16.0
+    let r = std.f64.clamp(x / 16.0, -1.0, 1.0)
+    let window = spacelab.cbspmp.bessel_i0(21.0 * std.f64.sqrt(std.f64.max(1.0 - r * r, 0.0))) / spacelab.cbspmp.bessel_i0(21.0)
+    let sinc = if std.f64.abs(x) < 1.0e-12 { 1.0 } else { std.f64.sin(std.f64.PI * x) / (std.f64.PI * x) }
+    sinc * window
+}
+
+/// The last 32 ticks' moments and the way from them to samples. This is the only place where
+/// the signal is sampled, and so the only place where it could alias.
+@repr(C)
+pub struct Projector {
+    table: [f64; 512]       // the kernel against each Legendre polynomial, by lag: table[lag * 16 + d]
+    ring: [f64; 512]        // moments by slot
+    pos: u64
+}
+
+pub fn projector() -> Projector {
+    let p = Projector { table: [0.0; 512], ring: [0.0; 512], pos: 0 }
+    // Composite four-point Gauss over 32 slices of each tick.
+    let b: [f64; 4] = [0.17392742256872692, 0.32607257743127305, 0.32607257743127305, 0.17392742256872692]
+    let dc: f64 = 0.0
+    for lag in 0..32 {
+        for slice in 0..32 {
+            for q in 0..4 {
+                let u = (slice.to_f64() + C[q]) / 32.0
+                let h = b[q] / 32.0 * kernel(lag.to_f64() + 1.0 - u)
+                let x = 2.0 * u - 1.0
+                let below: f64 = 0.0
+                let here: f64 = 1.0
+                for d in 0..16 {
+                    let n = d.to_f64()
+                    p.table[lag * 16 + d] += (2.0 * n + 1.0) * h * here
+                    let next = ((2.0 * n + 1.0) * x * here - n * below) / (n + 1.0)
+                    below = here
+                    here = next
+                }
+            }
+        }
+        dc += p.table[lag * 16]
+    }
+    for i in 0..512 { p.table[i] = p.table[i] / dc }
+    p
+}
+
+/// Takes a tick's moments and returns the sample at that tick's end, sixteen ticks late.
+pub fn Projector.push(mut p: Projector, m: [f64; 16]) -> f64 {
+    let slot = p.pos % 32
+    for d in 0..16 { p.ring[slot * 16 + d] = m[d] }
+    p.pos = (slot + 1) % 32
+    let sum: f64 = 0.0
+    for lag in 0..32 {
+        let at = ((p.pos + 63 - lag) % 32) * 16      // the slot that many ticks back
+        let acc: f64 = 0.0
+        for d in 0..16 { acc += p.ring[at + d] * p.table[lag * 16 + d] }
+        sum += acc
+    }
+    sum
 }
