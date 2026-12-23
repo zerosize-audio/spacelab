@@ -2,7 +2,7 @@
 /// Every control and socket on the SpaceLab panel, as indices into flat arrays.
 namespace spacelab.engine
 
-pub const NP: u64 = 194      // controls: knobs, switches and buttons
+pub const NP: u64 = 204      // controls: knobs, switches and buttons
 pub const NIN: u64 = 89     // input sockets
 pub const NOUT: u64 = 87    // output sockets
 
@@ -200,6 +200,16 @@ pub const B_VECTOR_ARP_ON: u64 = 190
 pub const B_VECTOR_HOLD: u64 = 191
 pub const B_VECTOR_LATCH: u64 = 192
 pub const B_VECTOR_TO_BUS_A: u64 = 193
+pub const B_HELIX_HEADER_RECALL: u64 = 194
+pub const B_PRISM_HEADER_RECALL: u64 = 195
+pub const B_FLUX_HEADER_RECALL: u64 = 196
+pub const B_SIDEBAND_HEADER_RECALL: u64 = 197
+pub const B_APERTURE_HEADER_RECALL: u64 = 198
+pub const B_RELAY_HEADER_RECALL: u64 = 199
+pub const B_CADENCE_HEADER_RECALL: u64 = 200
+pub const B_ARC_HEADER_RECALL: u64 = 201
+pub const B_DOCK_HEADER_RECALL: u64 = 202
+pub const B_VECTOR_HEADER_RECALL: u64 = 203
 
 pub const I_HELIX_MOD_FM: u64 = 0
 pub const I_HELIX_MOD_CV: u64 = 1
@@ -379,7 +389,7 @@ pub const O_VECTOR_ARP_PITCH: u64 = 84
 pub const O_VECTOR_ARP_VEL: u64 = 85
 pub const O_VECTOR_ARP_GATE: u64 = 86
 
-pub const PARAM_DEFAULT: [f64; 194] = [
+pub const PARAM_DEFAULT: [f64; 204] = [
     0.5, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.0, 0.0,
     0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0,
     1.0, 0.0, 0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
@@ -396,10 +406,10 @@ pub const PARAM_DEFAULT: [f64; 194] = [
     0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.7, 0.7, 0.7,
     0.7, 0.7, 0.7, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.0, 0.2, 0.04,
     0.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-    0.0, 1.0,
+    0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 ]
 
-pub const PARAM_MAX: [f64; 194] = [
+pub const PARAM_MAX: [f64; 204] = [
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
@@ -416,10 +426,10 @@ pub const PARAM_MAX: [f64; 194] = [
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0,
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0,
-    1.0, 1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
 ]
 
-pub const PARAM_STEPPED: [bool; 194] = [
+pub const PARAM_STEPPED: [bool; 204] = [
     false, false, false, false, false, false, false, false, false, false, false, false,
     false, false, false, false, false, false, true, true, true, true, true, true,
     true, true, false, false, false, false, false, false, false, false, false, false,
@@ -436,14 +446,37 @@ pub const PARAM_STEPPED: [bool; 194] = [
     true, true, true, true, true, true, true, true, true, false, false, false,
     false, false, false, false, false, false, false, false, false, true, false, false,
     false, false, false, false, false, false, false, true, true, true, true, true,
-    true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true,
 ]
 
 pub const PANEL_W: u64 = 2232
 pub const PANEL_H: u64 = 1512
 
 /// Control kinds: 0 large knob, 1 small knob, 2 switch, 3 button.
-pub const PARAM_KIND: [u8; 194] = [
+/// Which module each control belongs to, in panel order.
+pub const PARAM_MODULE: [u8; 204] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+    4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5,
+    5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+]
+
+pub const HEADER_FIRST: u64 = 194     // the ten header RECALL buttons start here
+
+pub const PARAM_KIND: [u8; 204] = [
     0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0,
     0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3,
     3, 3, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1,
@@ -460,10 +493,10 @@ pub const PARAM_KIND: [u8; 194] = [
     3, 3, 3, 3, 3, 3, 3, 3, 3, 1, 1, 1,
     1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1,
     1, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3,
-    3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
 ]
 
-pub const PARAM_X: [f64; 194] = [
+pub const PARAM_X: [f64; 204] = [
     97.3, 236.0, 374.7, 62.7, 132.0, 201.3, 270.7, 340.0, 409.3, 80.0, 184.0, 288.0,
     392.0, 69.6, 152.8, 236.0, 319.2, 402.4, 127.3, 266.0, 404.7, 97.3, 236.0, 374.7,
     132.0, 340.0, 520.0, 624.0, 520.0, 624.0, 728.0, 832.0, 537.3, 676.0, 814.7, 509.6,
@@ -480,10 +513,10 @@ pub const PARAM_X: [f64; 194] = [
     1289.3, 942.7, 1012.0, 1081.3, 1150.7, 1220.0, 1289.3, 942.7, 1150.7, 1400.0, 1504.0, 1608.0,
     1712.0, 1417.3, 1556.0, 1694.7, 1400.0, 1504.0, 1608.0, 1712.0, 1452.0, 1690.0, 1857.3, 1996.0,
     2134.7, 1857.3, 1996.0, 2134.7, 1857.3, 1857.3, 1996.0, 2026.0, 2164.7, 2164.7, 1840.0, 1944.0,
-    2048.0, 2152.0,
+    2048.0, 2152.0, 413.0, 853.0, 1293.0, 1733.0, 2173.0, 413.0, 853.0, 1293.0, 1733.0, 2173.0,
 ]
 
-pub const PARAM_Y: [f64; 194] = [
+pub const PARAM_Y: [f64; 204] = [
     153.0, 153.0, 153.0, 249.0, 249.0, 249.0, 249.0, 249.0, 249.0, 519.7, 519.7, 519.7,
     519.7, 615.7, 615.7, 615.7, 615.7, 615.7, 315.0, 315.0, 315.0, 426.8, 426.8, 426.8,
     673.2, 673.2, 153.0, 153.0, 249.0, 249.0, 249.0, 249.0, 400.7, 400.7, 400.7, 496.7,
@@ -500,7 +533,7 @@ pub const PARAM_Y: [f64; 194] = [
     951.5, 1236.5, 1236.5, 1236.5, 1236.5, 1236.5, 1236.5, 1433.5, 1433.5, 866.0, 866.0, 866.0,
     866.0, 946.0, 946.0, 946.0, 1026.0, 1026.0, 1026.0, 1026.0, 1325.3, 1329.3, 866.0, 866.0,
     866.0, 1058.3, 1058.3, 1058.3, 1154.3, 1414.7, 1414.7, 1158.3, 1158.3, 1418.7, 1211.8, 1211.8,
-    1211.8, 1211.8,
+    1211.8, 1211.8, 69.0, 69.0, 69.0, 69.0, 69.0, 794.0, 794.0, 794.0, 794.0, 794.0,
 ]
 
 pub const IN_X: [f64; 89] = [
@@ -850,6 +883,16 @@ pub fn param_name(i: u64) -> str {
         191 => "VECTOR Hold"
         192 => "VECTOR Latch"
         193 => "VECTOR To Bus A"
+        194 => "HELIX Header Recall"
+        195 => "PRISM Header Recall"
+        196 => "FLUX Header Recall"
+        197 => "SIDEBAND Header Recall"
+        198 => "APERTURE Header Recall"
+        199 => "RELAY Header Recall"
+        200 => "CADENCE Header Recall"
+        201 => "ARC Header Recall"
+        202 => "DOCK Header Recall"
+        203 => "VECTOR Header Recall"
         _ => ""
     }
 }

@@ -71,9 +71,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 **Works, and is tested in CI**
 
 - CLAP: stereo out, stereo in (to DOCK's external input), notes, MIDI, note expression, pitch
-  bend, pressure, controllers, host tempo, 194 automatable controls, sample-accurate events,
+  bend, pressure, controllers, host tempo, 204 automatable controls, sample-accurate events,
   latency reporting (32 samples, from the output decimator).
-- State: every control, every cable, thirty preset slots, CADENCE's sequences and RELAY's
+- State: every control, every cable, thirty preset slots (each module's header RECALL button
+  decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
   while audio runs.
@@ -110,8 +111,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
 - A real-time GPU renderer. The software compositor is the fallback the spec allows.
 - An editor window on Linux and Windows. Windows is not built at all.
-- RELAY's MIDI channel filter and mono/poly bus pools, per-module preset recall, and the full
-  display pages.
+- The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
+  assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
 - Speed: four voices with every module patched run at about 1.3 times real time on a two-core
   cloud machine. That is too slow, and has not been measured on a Mac.
@@ -127,7 +128,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension and the macOS view |
-| `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 194 controls, 89 inputs, 87 outputs |
+| `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
 | `panel.json`, `panel_geometry.json` | The panel definition and the position of every part, exported from the design |
 | `assets/` | The rendered panel, knob film strips and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |

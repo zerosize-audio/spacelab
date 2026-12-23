@@ -408,6 +408,15 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             disc(fb, x, y, 7.5, 58.0, 60.0, 64.0)
             stroke(fb, x, y, x + off, y, 4.0, 210.0, 212.0, 216.0)
             disc(fb, x + off, y, 5.0, 232.0, 234.0, 238.0)
+        } else if k == 3 && v > 0.5 && i >= spacelab.engine.HEADER_FIRST {
+            // A module's header button is smaller: a short amber bar.
+            for gy in 0..7 {
+                for gx in 0..14 {
+                    let dx = std.f64.max(0.0, std.f64.abs(gx.to_f64() - 6.5) - 4.0)
+                    let dy = std.f64.max(0.0, std.f64.abs(gy.to_f64() - 3.0) - 0.8)
+                    blend(fb, (x - 7.0).to_u64() + gx, (y - 6.0).to_u64() + gy, 255.0, 178.0, 96.0, std.f64.clamp(1.0 - std.f64.hypot(dx, dy) / 2.2, 0.0, 1.0))
+                }
+            }
         } else if k == 3 && v > 0.5 {
             // Lit button: amber bar with a soft glow.
             for gy in 0..9 {
@@ -453,13 +462,15 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
             let n = put(mut buf, 0, "BUS ")
             buf[n] = 'E' + (s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u8()
             draw_text(fb, ed.font, x, y, buf[0..(n + 1)], false, 69.0, 224.0, 216.0)
-            let set = (s.params[spacelab.engine.K_RELAY_SETTING] * 3.0 + 0.5).to_u64()
-            let val = s.bus_set[(s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u64() * 4 + set]
-            let m0 = put(mut buf, 0, if set == 0 { "TRANSPOSE " } else if set == 1 { "FINE " } else if set == 2 { "VELOCITY " } else { "BEND " })
+            let set = (s.params[spacelab.engine.K_RELAY_SETTING] * 4.0 + 0.5).to_u64()
+            let val = s.bus_set[(s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u64() * 5 + set]
+            let m0 = put(mut buf, 0, if set == 0 { "TRANSPOSE " } else if set == 1 { "FINE " } else if set == 2 { "VELOCITY " } else if set == 3 { "BEND " } else { "CHANNEL " })
             let m1 = if set == 2 {
                 put(mut buf, m0, if val < 0.5 { "SOFT" } else if val > 1.5 { "HARD" } else { "LINEAR" })
             } else if set == 3 {
                 put(mut buf, m0, if val > 0.5 { "ON" } else { "OFF" })
+            } else if set == 4 {
+                if val < 0.5 { put(mut buf, m0, "ANY") } else { put_2(mut buf, m0, val.to_u64()) }
             } else {
                 let sign = put(mut buf, m0, if val < 0.0 { "-" } else { "+" })
                 put_2(mut buf, sign, (std.f64.abs(val) + 0.5).to_u64())
