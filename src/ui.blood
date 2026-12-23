@@ -132,7 +132,9 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
             let next = if s.params[h.id] >= spacelab.engine.PARAM_MAX[h.id] { 0.0 } else { s.params[h.id] + 1.0 }
             ed.push(ACT_PARAM, h.id, 0, next)
         } else {
-            ed.push(ACT_PARAM, h.id, 0, if s.params[h.id] > 0.5 { 0.0 } else { 1.0 })
+            // A button toggles; one with more than two states steps and wraps.
+            let top = spacelab.engine.PARAM_MAX[h.id]
+            ed.push(ACT_PARAM, h.id, 0, if top > 1.5 { if s.params[h.id] >= top { 0.0 } else { s.params[h.id] + 1.0 } } else if s.params[h.id] > 0.5 { 0.0 } else { 1.0 })
         }
     } else if h.kind == 3 {
         ed.drag = 2
@@ -556,8 +558,13 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
         let y = spacelab.engine.DISPLAY_Y[d]
         let xr = x + spacelab.engine.DISPLAY_W
         if d == 0 {
-            let n_at = put(mut buf, 0, "TABLE POS ")
-            let n = put_2(mut buf, n_at, 1 + (s.params[spacelab.engine.K_PRISM_WARP] * 7.0 + 0.5).to_u64())
+            // Tables 1 to 5, then scan banks a to c, for each side.
+            let names: [u8; 8] = ['1', '2', '3', '4', '5', 'a', 'b', 'c']
+            let n0 = put(mut buf, 0, "TABLE A ")
+            buf[n0] = names[std.num.min(s.params[spacelab.engine.B_PRISM_TABLE_A].to_u64(), 7)]
+            let n1 = put(mut buf, n0 + 1, " / B ")
+            buf[n1] = names[std.num.min(s.params[spacelab.engine.B_PRISM_TABLE_B].to_u64(), 7)]
+            let n = n1 + 1
             draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
             draw_text(fb, ed.font, xr, y, if s.params[spacelab.engine.B_PRISM_NOTES] > 0.5 { "NOTES ON" } else { "NOTES OFF" }, true, 243.0, 237.0, 220.0)
         } else if d == 1 {

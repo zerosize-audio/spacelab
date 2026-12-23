@@ -37,6 +37,8 @@ pub struct Voice {
     hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
     hx_mod: spacelab.cbspmp.Saw    // HELIX's modulation oscillator
     pr_mod: spacelab.cbspmp.Saw    // PRISM's modulation oscillator
+    pr_osc: spacelab.cbspmp.Osc    // PRISM's principal oscillator
+    pr_dc: [f64; 2]
     pr_pm: f64
     pr_p: f64
     rng: u64
@@ -75,7 +77,7 @@ pub struct Shared {
     comp: [f64; 17]         // fold level compensation
     fold_dc: [f64; 17]      // mean of the folded wave, removed
     bus_set: [f64; 20]      // RELAY note buses E..H x (transpose in semitones, fine in cents, velocity curve 0..2, follow bend 0/1, channel 0 = any or 1..16)
-    ptab: [f64; 4096]       // PRISM tables: 2 banks x 8 positions x 256 samples
+    ptab: [f64; 4096]       // PRISM's three scan banks, 1024 values each
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
     circuit: spacelab.exco.Circuit // APERTURE's filter circuit
     cad_out: [f64; 8]       // CADENCE outputs this tick
@@ -272,22 +274,26 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     }
     e.shared.cb.build()
     e.shared.circuit = spacelab.exco.default_circuit()
-    // PRISM tables. Bank A adds every harmonic, bank B odd harmonics only; position sets how many.
-    for bank in 0..2 {
-        for pos in 0..8 {
-            let top = 1 + 2 * pos
-            let norm: f64 = 0.0
-            for k in 0..256 {
-                let ph = k.to_f64() / 256.0
-                let acc: f64 = 0.0
-                for h in 1..=top {
-                    let n = if bank == 0 { h.to_f64() } else { (2 * h - 1).to_f64() }
-                    acc = acc + spacelab.cbspmp.fast_sin_cycles(n * ph) / n
-                }
-                e.shared.ptab[(bank * 8 + pos) * 256 + k] = acc
-                norm = std.f64.max(norm, std.f64.abs(acc))
+    // PRISM's three scan banks: material made here from a fixed seed, never from any other
+    // source. Each is 1024 values of noise bursts, held steps and silences.
+    let seed: u64 = 0x5350414345
+    for bank in 0..3 {
+        loop (k: u64 = 0, rng: u64 = seed + 7919 * (bank + 1)) {
+            if k >= 1024 { break }
+            let r1 = xorshift(rng)
+            let r2 = xorshift(r1)
+            let r3 = xorshift(r2)
+            let kind = r1 % 10                      // 0..3 silence, 4..6 held step, 7..9 noise
+            let run = 4 + r2 % (if kind < 4 { 96 } else if kind < 7 { 48 } else { 160 })
+            let level = (r3 % 2001).to_f64() / 1000.0 - 1.0
+            let stop = std.num.min(k + run, 1024)
+            loop (i: u64 = k, n: u64 = r3) {
+                if i >= stop { break }
+                let nn = xorshift(n)
+                e.shared.ptab[bank * 1024 + i] = if kind < 4 { 0.0 } else if kind < 7 { level } else { (nn % 2001).to_f64() / 1000.0 - 1.0 }
+                continue(i + 1, nn)
             }
-            for k in 0..256 { e.shared.ptab[(bank * 8 + pos) * 256 + k] = e.shared.ptab[(bank * 8 + pos) * 256 + k] / norm }
+            continue(stop, r3)
         }
     }
     // The 2x to 1x decimator: CB-SPMP's 127-tap Kaiser half-band (beta 12.7), whose stopband
@@ -326,6 +332,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.hx_osc = spacelab.cbspmp.blank_osc()
     v.hx_mod = spacelab.cbspmp.blank_saw()
     v.pr_mod = spacelab.cbspmp.blank_saw()
+    v.pr_osc = spacelab.cbspmp.blank_osc()
+    v.pr_dc = [0.0, 0.0]
     v.pr_pm = 0.0
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
@@ -950,19 +958,45 @@ fn helix(mut v: Voice, s: Shared) {
     v.out[O_HELIX_MAIN_WAVE] = 5.0 * wave * am
 }
 
-@inline
-fn table_read(s: Shared, bank: u64, pos: f64, ph: f64) -> f64 {
-    let p = std.f64.clamp(pos, 0.0, 1.0) * 7.0
-    let p0 = std.num.min(p.to_u64(), 6)
-    let pf = p - p0.to_f64()
-    let x = ph * 256.0
-    let i0 = x.to_u64() % 256
-    let i1 = (i0 + 1) % 256
-    let xf = x - std.f64.floor(x)
-    let a = s.ptab[(bank * 8 + p0) * 256 + i0] + (s.ptab[(bank * 8 + p0) * 256 + i1] - s.ptab[(bank * 8 + p0) * 256 + i0]) * xf
-    let b = s.ptab[(bank * 8 + p0 + 1) * 256 + i0] + (s.ptab[(bank * 8 + p0 + 1) * 256 + i1] - s.ptab[(bank * 8 + p0 + 1) * 256 + i0]) * xf
-    a + (b - a) * pf
+@inline fn xorshift(x: u64) -> u64 {
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 7)
+    b ^ (b << 17)
 }
+
+/// One of PRISM's shaping tables at `x` in -1..1. A table is a transfer function that the sine,
+/// scaled by WARP, is put through; these are SpaceLab's own, made from Chebyshev polynomials and
+/// sine folds. Choice 0 is a straight line on both sides; 1 to 4 differ between side A (0) and
+/// side B (1) and get busier as they go.
+@inline fn shaping(side: u64, choice: u64, x: f64) -> f64 {
+    let x2 = x * x
+    if choice == 0 {
+        x
+    } else if choice == 1 {
+        if side == 0 { (x + 0.5 * (2.0 * x2 - 1.0) + 0.33 * (4.0 * x2 - 3.0) * x) / 1.6 }
+        else { (x + 0.5 * (4.0 * x2 - 3.0) * x + 0.25 * ((16.0 * x2 - 20.0) * x2 + 5.0) * x) / 1.4 }
+    } else if choice == 2 {
+        if side == 0 { spacelab.cbspmp.fast_sin_cycles(0.75 * x) }
+        else { spacelab.cbspmp.fast_sin_cycles(x) * (1.0 - 0.3 * x2) }
+    } else if choice == 3 {
+        if side == 0 { 0.8 * spacelab.cbspmp.fast_sin_cycles(1.25 * x) + 0.2 * x }
+        else { (x - 0.6 * ((8.0 * x2 - 8.0) * x2 + 1.0) + 0.4 * (((64.0 * x2 - 112.0) * x2 + 56.0) * x2 - 7.0) * x) / 1.6 }
+    } else {
+        if side == 0 { spacelab.cbspmp.fast_sin_cycles(2.0 * x) }
+        else { (x + 0.3 * spacelab.cbspmp.fast_sin_cycles(3.0 * x)) / 1.3 }
+    }
+}
+
+/// A scan bank read at a window: `pos` places the window in the bank, `width` is how much of
+/// the bank the sine sweeps across.
+@inline fn scan(s: Shared, bank: u64, pos: f64, width: f64, sine: f64) -> f64 {
+    let at = (clamp01(pos) + 0.5 * (sine + 1.0) * (0.01 + 0.5 * width)) * 1023.0
+    let i0 = at.to_u64() % 1024
+    let i1 = (i0 + 1) % 1024
+    let f = at - std.f64.floor(at)
+    s.ptab[bank * 1024 + i0] + (s.ptab[bank * 1024 + i1] - s.ptab[bank * 1024 + i0]) * f
+}
+
 
 /// PRISM: wavetable oscillator with MORPH between two banks and WARP through each bank.
 @inline
@@ -974,7 +1008,7 @@ fn prism(mut v: Voice, s: Shared) {
     let pm = s.params[K_PRISM_MOD_PITCH]
     let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * spacelab.dsp.exp2(bip(pm) * 2.0) }
     let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
-        + v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod
+        + (if s.params[B_PRISM_TABLE_A] >= 5.0 { 0.0 } else { v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod })
     let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
     let soft = s.params[B_PRISM_SOFT_SYNC] > 0.5
     if hard || soft {
@@ -990,17 +1024,39 @@ fn prism(mut v: Voice, s: Shared) {
         else if range == 0 { if shape == 0 { 2.0 * v.pr_pm - 1.0 } else if v.pr_pm < 0.5 { 1.0 } else { -1.0 } }
         else if shape == 0 { edges.saw } else { edges.pulse }
     let depth = clamp01(s.params[K_PRISM_MOD_DEPTH] + v.inp[I_PRISM_DEPTH_IN] / 10.0 * bip(s.params[K_PRISM_DEPTH_CV]))
-    let fm = v.inp[I_PRISM_FM_IN] / 5.0 * bip(s.params[K_PRISM_FM]) * f + (if s.params[B_PRISM_TO_PITCH] > 0.5 { depth * 4.0 * f_mod * m } else { 0.0 })
-    v.pr_p = wrap(v.pr_p + (f + fm) / s.sr2)
+    let ta = s.params[B_PRISM_TABLE_A].to_u64()
+    let tb = s.params[B_PRISM_TABLE_B].to_u64()
+    // With a scan bank chosen on side B, the FM knob and input place its window instead of
+    // modulating the pitch.
+    let fm_in = if tb >= 5 { 0.0 } else { v.inp[I_PRISM_FM_IN] / 5.0 * bip(s.params[K_PRISM_FM]) * f }
+    let fm = fm_in + (if s.params[B_PRISM_TO_PITCH] > 0.5 { depth * 4.0 * f_mod * m } else { 0.0 })
     let morph = clamp01(s.params[K_PRISM_MORPH] + v.inp[I_PRISM_MORPH_IN] / 10.0 * bip(s.params[K_PRISM_MORPH_CV]) + (if s.params[B_PRISM_TO_MORPH] > 0.5 { 0.5 * depth * m } else { 0.0 }))
     let warp = clamp01(s.params[K_PRISM_WARP] + v.inp[I_PRISM_WARP_IN] / 10.0 * bip(s.params[K_PRISM_WARP_CV]) + (if s.params[B_PRISM_TO_WARP] > 0.5 { 0.5 * depth * m } else { 0.0 }))
-    let ph = if v.pr_p < 0.0 { 0.0 } else { v.pr_p }
-    let a = table_read(s, 0, warp, ph)
-    let b = table_read(s, 1, warp, ph)
+    // An exact-phase sine, scaled by WARP, goes through table A and table B side by side, and
+    // MORPH fades between them. The shaping is done at the oscillator's twelve quadrature points
+    // and projected onto the band, so a busy table does not alias.
+    let gain = 0.15 + 0.85 * warp
+    let pos_a = s.params[K_PRISM_MOD_FM] + v.inp[I_PRISM_MOD_FM_IN] / 10.0
+    let pos_b = s.params[K_PRISM_FM] + v.inp[I_PRISM_FM_IN] / 10.0
+    let phases = v.pr_osc.phases(s.cb, (f + fm) / s.sr2)
+    v.pr_p = v.pr_osc.phi_end
+    let vals: [f64; 12] = [0.0; 12]
+    for q in 0..12 {
+        let sine = spacelab.cbspmp.fast_sin_cycles(phases[q])
+        let a = if ta >= 5 { scan(s, ta - 5, pos_a, warp, sine) } else { shaping(0, ta, gain * sine) }
+        let b = if tb >= 5 { scan(s, tb - 5, pos_b, warp, sine) } else { shaping(1, tb, gain * sine) }
+        vals[q] = a + (b - a) * morph
+    }
+    let raw = v.pr_osc.put(s.cb, vals)
+    // DC blocker at about 5 Hz: several tables are not symmetric.
+    let k = 1.0 - 31.4 / s.sr2
+    let y = raw - v.pr_dc[0] + k * v.pr_dc[1]
+    v.pr_dc[0] = raw
+    v.pr_dc[1] = y
     v.out[O_PRISM_MOD_OUT] = 5.0 * m
     v.out[O_PRISM_MOD_CV_OUT] = 5.0 + 5.0 * m
-    v.out[O_PRISM_OUT_1] = 5.0 * (a + (b - a) * morph)
-    v.out[O_PRISM_OUT_2] = 5.0 * b
+    v.out[O_PRISM_OUT_1] = 5.0 * y
+    v.out[O_PRISM_OUT_2] = 5.0 * y
 }
 
 /// FLUX: three noise colours, two random voltages and two band-pass filters.

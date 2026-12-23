@@ -397,6 +397,41 @@ pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
     o.w_0 = freq_per_2x
 }
 
+/// Advance the phase by one tick at signed frequency `w` and give the phase at the twelve
+/// quadrature points, for a caller that shapes the sine itself.
+pub fn Osc.phases(mut o: Osc, t: Tables, w: f64) -> [f64; 12] {
+    let wm2 = o.w_m2
+    let wm1 = o.w_m1
+    let w0 = o.w_0
+    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
+    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
+    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
+    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
+    let dphi = w_mid + a2 / 24.0
+    let phi_start = o.phi_end
+    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
+    let phi_end = phi_start + dphi
+    o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.w_m2 = wm1
+    o.w_m1 = w0
+    o.w_0 = w
+    let out: [f64; 12] = [0.0; 12]
+    for q in 0..12 {
+        let v = t.gl_v[q]
+        out[q] = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+    }
+    out
+}
+
+/// Project the values a caller computed at those twelve points and take the finished sample.
+pub fn Osc.put(mut o: Osc, t: Tables, vals: [f64; 12]) -> f64 {
+    let mu: [f64; 8] = [0.0; 8]
+    for q in 0..12 {
+        for d in 0..8 { mu[d] += t.gl_proj[q * 8 + d] * vals[q] }
+    }
+    push(mut o.ring_wave, t, mu)
+}
+
 /// The shaping HELIX applies to its sine: its own fold curve with drive and bias, the mean removed,
 /// level compensation,
 /// then a blend toward the thinner high-order curve.

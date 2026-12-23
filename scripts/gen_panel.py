@@ -28,7 +28,11 @@ for row in d['order']:
                     elif k == 'switch':
                         group['switch'].append((m, 'S', name, label, float(it.get('pos', 0)), float(len(it.get('positions', [0, 1])) - 1), True))
                     else:
-                        group['button'].append((m, 'B', name, label, 1.0 if it.get('lit') else 0.0, 1.0, True))
+                        if m == 'prism' and name in ('TABLE_A', 'TABLE_B'):
+                            # A table button steps through eight choices: tables 1 to 5, scan banks a to c.
+                            group['button'].append((m, 'B', name, label, 1.0 if name == 'TABLE_A' else 3.0, 7.0, True))
+                        else:
+                            group['button'].append((m, 'B', name, label, 1.0 if it.get('lit') else 0.0, 1.0, True))
         params += group['knob'] + group['switch'] + group['button']
 # One more button per module, in its header: lit means the module takes part in preset recall.
 # They go after every other control, so adding them moved no index.

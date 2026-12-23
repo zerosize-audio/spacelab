@@ -22,7 +22,7 @@ own.
 | Module | What it is |
 |---|---|
 | HELIX | Complex oscillator: principal and modulation oscillators, wave folder, FM, AM, sync |
-| PRISM | Wavetable oscillator with two table banks and a modulation oscillator |
+| PRISM | Waveshaping oscillator: a sine through two shaping tables, with morph, warp and a modulation oscillator |
 | FLUX | Random voltages, noise, sample and hold, slew |
 | SIDEBAND | Frequency shifter and balanced modulator |
 | APERTURE | Four low-pass gates with a mix output |
@@ -89,6 +89,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): through-zero FM is projected onto the
   band and does not alias. The modulation oscillators of HELIX and PRISM use its saw path, with
   wraps placed at their exact times, for their saw, square and pulse.
+- PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables
+  side by side and MORPH fades between them. The tables are SpaceLab's own, made from Chebyshev
+  polynomials and sine folds, and the three scan banks are made from a fixed seed. The shaping
+  is projected onto the band with CB-SPMP's kernel.
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
 - The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
@@ -115,8 +119,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
   EXCO (exact edges, step-size control, the error check, high-pass poles, response mixes).
-  PRISM's wavetables are read naively, and the softened square edge the spec measured is not
-  modelled.
+  The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
   its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
