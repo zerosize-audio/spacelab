@@ -196,8 +196,9 @@ pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
 }
 
 /// One 2x tick at signed frequency `w` (cycles per tick; it may pass through zero).
-/// Returns the band-limited sine and shaped wave, both eight ticks late.
-pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64) -> Pair {
+/// Returns the band-limited sine and shaped wave, both eight ticks late. With `want_wave` false
+/// the shaping is skipped and the wave is silent.
+pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64, want_wave: bool) -> Pair {
     // C2 phase stencil: a cubic in frequency through the last three values and the new one.
     let wm2 = o.w_m2
     let wm1 = o.w_m1
@@ -216,7 +217,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
     o.w_0 = w
 
     let rate = std.f64.abs(w_mid) + 0.5 * std.f64.abs(a1)
-    let eff = std.f64.max(drive, 1.0) * rate
+    let eff = if want_wave { std.f64.max(drive, 1.0) * rate } else { rate }
     let mu_s: [f64; 8] = [0.0; 8]
     let mu_w: [f64; 8] = [0.0; 8]
     if eff <= 1.15 {
@@ -224,7 +225,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             let v = t.gl_v[q]
             let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
             let s = fast_sin_cycles(phi)
-            let f = shape(s, drive, bias, comp, order)
+            let f = if want_wave { shape(s, drive, bias, comp, order) } else { 0.0 }
             for d in 0..8 {
                 let wq = t.gl_proj[q * 8 + d]
                 mu_s[d] += wq * s
@@ -241,7 +242,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
                 let v = u - 0.5
                 let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
                 let s = fast_sin_cycles(phi)
-                let f = shape(s, drive, bias, comp, order)
+                let f = if want_wave { shape(s, drive, bias, comp, order) } else { 0.0 }
                 let wq = t.gl_proj[q * 8] * inv_n
                 let leg = legendre_p8(2.0 * u - 1.0)
                 for d in 0..8 {

@@ -27,7 +27,7 @@ test "a steady sine comes out at full level, eight ticks late" {
     o.seed(0.0, w)
     let worst: f64 = 0.0
     for n in 0..2000 {
-        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0)
+        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0, true)
         // Tick n ends at phase (n+1)*w; the sample that completes is the one eight ticks before that.
         let want = std.f64.sin(6.283185307179586 * w * (n.to_f64() - 7.0))
         if n > 40 { worst = std.f64.max(worst, std.f64.abs(p.sine - want)) }
@@ -42,7 +42,7 @@ test "frequency can pass through zero and reverse" {
     let peak: f64 = 0.0
     for n in 0..4000 {
         let w = 0.01 * std.f64.sin(6.283185307179586 * n.to_f64() / 500.0)
-        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0)
+        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0, true)
         peak = std.f64.max(peak, std.f64.abs(p.sine))
         assert p.sine == p.sine
     }
@@ -56,14 +56,14 @@ test "a tone above the band is removed, not folded back" {
     o.seed(0.0, 0.8)
     let peak: f64 = 0.0
     for n in 0..2000 {
-        let p = o.tick(t, 0.8, 1.0, 0.0, 1.0, 0.0)
+        let p = o.tick(t, 0.8, 1.0, 0.0, 1.0, 0.0, true)
         if n > 40 { peak = std.f64.max(peak, std.f64.abs(p.sine)) }
     }
     assert peak < 1.0e-5
 }
 
 @budget(max_heap_allocs: 0)
-fn one_tick(mut o: Osc, t: Tables) -> f64 { o.tick(t, 0.3, 9.5, 0.4, 0.5, 0.5).wave }
+fn one_tick(mut o: Osc, t: Tables) -> f64 { o.tick(t, 0.3, 9.5, 0.4, 0.5, 0.5, true).wave }
 
 test "a tick does not allocate" {
     let t = built()

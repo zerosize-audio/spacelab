@@ -40,6 +40,7 @@ harmonics and aliasing in that file.
 | `src/dsp.blood` | Folder, time law and small helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
+| `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
 | `src/gui.blood` | CLAP's GUI extension and the macOS view (never run) |
 | `assets/` | Pre-rendered panel plate and knob film strips (64 angles each) |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
@@ -88,7 +89,12 @@ Done and tested (Linux):
   output meter from live engine state, with a bundled font atlas (Inter SemiBold, OFL).
 - HELIX's principal oscillator is CB-SPMP's sine and shaped-sine path, ported to Blood in
   `src/cbspmp.blood` (phase stencil, projection tables, quadrature, output ring). Its saw,
-  triangle, pulse, sync and exact-event paths are not ported, and EXCO is not ported at all.
+  triangle, pulse, sync and exact-event paths are not ported.
+- APERTURE's gates filter through a scalar port of EXCO in `src/exco.blood`: the saturating
+  cells, input stage, resonance amplifier and output, solved per tick by four-node
+  Gauss-Legendre collocation with no delay in the loop. Exact edges, step-size control, the
+  error check, high-pass poles, response mixes and the SIMD lanes are not ported. APERTURE
+  uses two poles and no resonance; the resonant four-pole path is tested but not on the panel.
 
 Written but never run:
 - **The macOS editor window.** `src/gui.blood` implements CLAP's GUI extension and a layer-backed
@@ -108,5 +114,5 @@ Not done:
 - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use twelve
   fixed MIDI controller numbers; presets cover the whole instrument (no per-module RECALL).
 - No VST3. The macOS build has not been attempted on a Mac.
-- CPU: about 1.8x real time for four voices with every module patched on a two-core cloud
+- CPU: about 1.3x real time for four voices with every module patched on a two-core cloud
   machine. Too heavy; the engine port is where that gets fixed.

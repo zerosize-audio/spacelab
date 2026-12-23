@@ -1,0 +1,312 @@
+/// A scalar port of EXCO's circuit and step to Blood, from github.com/zerosize-audio/exco
+/// (MATH_SPEC.md sections 1, 3 and 4; MIT OR Apache-2.0, Zerosize Audio).
+///
+/// What is ported: the saturating cell, the saturating input stage and resonance amplifier, the
+/// output saturator, and one four-node Gauss-Legendre collocation step (order 8) per tick with
+/// every pole and the resonance loop solved together, with no delay in the loop, by Newton's
+/// method.
+/// What is not: exact edges (the input here is a straight line across the tick), step-size
+/// control and the per-step error check, the eigenvector form of the linear solve (this one
+/// inverts a 4 x 4 matrix per pole and one for the loop), high-pass poles and response mixes,
+/// the exponential form of `tanh` (the library's is used past 2.5), pitch hold, the Legendre projection back to samples (the end value of the tick is taken),
+/// and the SIMD lanes.
+namespace spacelab.exco
+
+/// Gauss-Legendre nodes, weights `END = b A^-1` and matrix `a[i * 4 + j]`.
+const C: [f64; 4] = [0.06943184420297371, 0.33000947820757187, 0.6699905217924281, 0.9305681557970263]
+const END: [f64; 4] = [-1.6407053217392567, 1.2143939697985777, -1.2143939697985777, 1.6407053217392567]
+const A: [f64; 16] = [
+    0.08696371128436346, -0.026604180084998794, 0.012627462689404725, -0.003555149685795683,
+    0.18811811749986807, 0.16303628871563653, -0.027880428602470895, 0.006735500594538155,
+    0.16719192197418877, 0.35395300603374397, 0.16303628871563653, -0.014190694931141143,
+    0.1774825722545226, 0.31344511474186835, 0.35267675751627186, 0.08696371128436346,
+]
+
+/// The circuit's fixed parts, in the units of the input. A level of 1e6 never saturates.
+@repr(C)
+@derive(Copy)
+pub struct Circuit {
+    headroom: f64
+    input_ceiling: f64
+    feedback_ceiling: f64
+    output_ceiling: f64
+    compensation: f64
+}
+
+/// The original's default circuit.
+pub fn default_circuit() -> Circuit {
+    Circuit { headroom: 2.0, input_ceiling: 2.4, feedback_ceiling: 0.35, output_ceiling: 2.1, compensation: 0.0 }
+}
+
+/// Nothing saturates: the textbook filter.
+pub fn linear_circuit() -> Circuit {
+    Circuit { headroom: 1.0e6, input_ceiling: 1.0e6, feedback_ceiling: 1.0e6, output_ceiling: 1.0e6, compensation: 0.0 }
+}
+
+/// One filter: capacitor voltages and the input and frequency at the end of the last tick.
+@repr(C)
+@derive(Copy)
+pub struct Ladder {
+    v: [f64; 4]
+    x_prev: f64
+    w_prev: f64
+}
+
+pub fn blank() -> Ladder { Ladder { v: [0.0; 4], x_prev: 0.0, w_prev: 0.0 } }
+
+/// `tanh`: the original's quotient of two cubics in x squared up to 2.5 (within 5e-11), and the
+/// library function beyond.
+@inline pub fn tanh(x: f64) -> f64 {
+    if std.f64.abs(x) > 2.5 { return std.f64.tanh(x) }
+    let s = x * x
+    let s2 = s * s
+    let top = (6.678188100829844e-6 * s + 2.716237038208381e-3) * s2 + (0.1274675852821254 * s + 0.9999999999605367)
+    let bottom = (1.9587586012510193e-4 * s + 2.2983212922197003e-2) * s2 + (0.46080091772305006 * s + 1.0)
+    x * top / bottom
+}
+
+/// Solve the 4 x 4 system m d = r by elimination with row pivoting.
+fn solve(m: [f64; 16], r: [f64; 4]) -> [f64; 4] {
+    let a: [f64; 16] = m
+    let b: [f64; 4] = r
+    for col in 0..4 {
+        let best: u64 = col
+        for q in (col + 1)..4 {
+            if std.f64.abs(a[q * 4 + col]) > std.f64.abs(a[best * 4 + col]) { best = q }
+        }
+        if best != col {
+            for k in col..4 {
+                let t = a[col * 4 + k]
+                a[col * 4 + k] = a[best * 4 + k]
+                a[best * 4 + k] = t
+            }
+            let u = b[col]
+            b[col] = b[best]
+            b[best] = u
+        }
+        let p = 1.0 / a[col * 4 + col]
+        for q in (col + 1)..4 {
+            let f = a[q * 4 + col] * p
+            if f != 0.0 {
+                for k in (col + 1)..4 { a[q * 4 + k] -= f * a[col * 4 + k] }
+                b[q] -= f * b[col]
+            }
+        }
+    }
+    let d: [f64; 4] = [0.0; 4]
+    d[3] = b[3] / a[15]
+    d[2] = (b[2] - a[11] * d[3]) / a[10]
+    d[1] = (b[1] - a[6] * d[2] - a[7] * d[3]) / a[5]
+    d[0] = (b[0] - a[1] * d[1] - a[2] * d[2] - a[3] * d[3]) / a[0]
+    d
+}
+
+/// One tick with no resonance. Without a loop the poles do not act back on each other, so each is
+/// solved to the end before the next one starts: four unknowns at a time.
+pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f64 {
+    // At rest with no input there is nothing to solve, and nothing decays into denormals.
+    if x == 0.0 && l.x_prev == 0.0 && std.f64.abs(l.v[0]) + std.f64.abs(l.v[1]) + std.f64.abs(l.v[2]) + std.f64.abs(l.v[3]) < 1.0e-12 {
+        l.v = [0.0; 4]
+        l.w_prev = w
+        return 0.0
+    }
+    let h = c.headroom
+    let u: [f64; 4] = [0.0; 4]
+    let wn: [f64; 4] = [0.0; 4]
+    for j in 0..4 {
+        let xr = l.x_prev + (x - l.x_prev) * C[j]
+        u[j] = c.input_ceiling * tanh(xr / c.input_ceiling)
+        wn[j] = l.w_prev + (w - l.w_prev) * C[j]
+    }
+    l.x_prev = x
+    l.w_prev = w
+    for p in 0..n {
+        let v0 = l.v[p]
+        let vv: [f64; 4] = [v0, v0, v0, v0]
+        for pass in 0..10 {
+            let f: [f64; 4] = [0.0; 4]
+            let s: [f64; 4] = [0.0; 4]
+            for j in 0..4 {
+                let th = tanh((u[j] - vv[j]) / h)
+                f[j] = wn[j] * h * th
+                s[j] = wn[j] * (1.0 - th * th)
+            }
+            let m: [f64; 16] = [0.0; 16]
+            let r: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = v0 - vv[i]
+                for j in 0..4 {
+                    acc += A[i * 4 + j] * f[j]
+                    m[i * 4 + j] = A[i * 4 + j] * s[j] + (if i == j { 1.0 } else { 0.0 })
+                }
+                r[i] = acc
+            }
+            let d = solve(m, r)
+            let biggest: f64 = 0.0
+            for i in 0..4 {
+                vv[i] += d[i]
+                biggest = std.f64.max(biggest, std.f64.abs(d[i]))
+            }
+            // Newton's method squares its error: after an update this small the next one would be
+            // below 1e-11, so it is not made.
+            if biggest < 3.0e-6 { break }
+        }
+        l.v[p] = v0 + END[0] * vv[0] + END[1] * vv[1] + END[2] * vv[2] + END[3] * vv[3]
+        u = vv
+    }
+    c.output_ceiling * tanh(l.v[n - 1] / c.output_ceiling)
+}
+
+/// Inverse of a 4 x 4 matrix by Gauss-Jordan elimination with row pivoting.
+fn invert(m: [f64; 16]) -> [f64; 16] {
+    let a: [f64; 16] = m
+    let inv: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    for col in 0..4 {
+        let best: u64 = col
+        for r in (col + 1)..4 {
+            if std.f64.abs(a[r * 4 + col]) > std.f64.abs(a[best * 4 + col]) { best = r }
+        }
+        if best != col {
+            for k in 0..4 {
+                let t = a[col * 4 + k]
+                a[col * 4 + k] = a[best * 4 + k]
+                a[best * 4 + k] = t
+                let u = inv[col * 4 + k]
+                inv[col * 4 + k] = inv[best * 4 + k]
+                inv[best * 4 + k] = u
+            }
+        }
+        let p = 1.0 / a[col * 4 + col]
+        for k in 0..4 {
+            a[col * 4 + k] = a[col * 4 + k] * p
+            inv[col * 4 + k] = inv[col * 4 + k] * p
+        }
+        for r in 0..4 {
+            if r != col {
+                let f = a[r * 4 + col]
+                if f != 0.0 {
+                    for k in 0..4 {
+                        a[r * 4 + k] -= f * a[col * 4 + k]
+                        inv[r * 4 + k] -= f * inv[col * 4 + k]
+                    }
+                }
+            }
+        }
+    }
+    inv
+}
+
+/// One tick. `n` low-pass poles (1 to 4) in series, input `x` and pole frequency `w` (radians per
+/// tick) at the end of the tick, loop gain `k` (four equal poles oscillate from 4 up).
+/// Returns the saturated output at the end of the tick.
+pub fn Ladder.step(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64, k: f64) -> f64 {
+    let h = c.headroom
+    // Input and frequency move in straight lines across the tick.
+    let xin: [f64; 4] = [0.0; 4]
+    let wn: [f64; 4] = [0.0; 4]
+    for j in 0..4 {
+        let xr = l.x_prev + (x - l.x_prev) * C[j]
+        xin[j] = c.input_ceiling * tanh(xr / c.input_ceiling)
+        wn[j] = l.w_prev + (w - l.w_prev) * C[j]
+    }
+    l.x_prev = x
+    l.w_prev = w
+
+    let vv: [f64; 16] = [0.0; 16]           // node voltages, vv[p * 4 + j]
+    for p in 0..n { for j in 0..4 { vv[p * 4 + j] = l.v[p] } }
+    let g: [f64; 64] = [0.0; 64]            // per pole: I - (I + A S)^-1
+    let ap: [f64; 16] = [0.0; 16]           // per pole: (I + A S)^-1 r
+    let last = (n - 1) * 4
+
+    for pass in 0..10 {
+        let kappa: [f64; 4] = [0.0; 4]
+        let u0: [f64; 4] = [0.0; 4]
+        for j in 0..4 {
+            let th = tanh((vv[last + j] - c.compensation * xin[j]) / c.feedback_ceiling)
+            u0[j] = xin[j] - k * c.feedback_ceiling * th
+            kappa[j] = k * (1.0 - th * th)
+        }
+        let alpha: [f64; 4] = [0.0; 4]
+        let gamma: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        for p in 0..n {
+            let f: [f64; 4] = [0.0; 4]
+            let s: [f64; 4] = [0.0; 4]
+            for j in 0..4 {
+                let u = if p == 0 { u0[j] } else { vv[(p - 1) * 4 + j] }
+                let th = tanh((u - vv[p * 4 + j]) / h)
+                f[j] = wn[j] * h * th
+                s[j] = wn[j] * (1.0 - th * th)
+            }
+            let m: [f64; 16] = [0.0; 16]
+            let r: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = l.v[p] - vv[p * 4 + i]
+                for j in 0..4 {
+                    acc += A[i * 4 + j] * f[j]
+                    m[i * 4 + j] = A[i * 4 + j] * s[j] + (if i == j { 1.0 } else { 0.0 })
+                }
+                r[i] = acc
+            }
+            let inv = invert(m)
+            let na: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = 0.0
+                for j in 0..4 {
+                    acc += inv[i * 4 + j] * r[j]
+                    g[p * 16 + i * 4 + j] = (if i == j { 1.0 } else { 0.0 }) - inv[i * 4 + j]
+                }
+                ap[p * 4 + i] = acc
+                na[i] = acc
+            }
+            // alpha <- a_p + G_p alpha ; gamma <- G_p gamma
+            let ng: [f64; 16] = [0.0; 16]
+            for i in 0..4 {
+                for j in 0..4 {
+                    na[i] += g[p * 16 + i * 4 + j] * alpha[j]
+                    let acc: f64 = 0.0
+                    for q in 0..4 { acc += g[p * 16 + i * 4 + q] * gamma[q * 4 + j] }
+                    ng[i * 4 + j] = acc
+                }
+            }
+            alpha = na
+            gamma = ng
+        }
+        // Close the loop: delta_last = alpha + gamma dU0 and dU0 = -kappa delta_last.
+        let du: [f64; 4] = [0.0; 4]
+        if k != 0.0 {
+            let m: [f64; 16] = [0.0; 16]
+            for i in 0..4 {
+                for j in 0..4 {
+                    m[i * 4 + j] = gamma[i * 4 + j] * kappa[j] + (if i == j { 1.0 } else { 0.0 })
+                }
+            }
+            let inv = invert(m)
+            for i in 0..4 {
+                let acc: f64 = 0.0
+                for j in 0..4 { acc += inv[i * 4 + j] * alpha[j] }
+                du[i] = -kappa[i] * acc
+            }
+        }
+        let biggest: f64 = 0.0
+        for p in 0..n {
+            let d: [f64; 4] = [0.0; 4]
+            for i in 0..4 {
+                let acc: f64 = ap[p * 4 + i]
+                for j in 0..4 { acc += g[p * 16 + i * 4 + j] * du[j] }
+                d[i] = acc
+            }
+            for i in 0..4 {
+                vv[p * 4 + i] += d[i]
+                biggest = std.f64.max(biggest, std.f64.abs(d[i]))
+            }
+            du = d
+        }
+        if biggest < 1.0e-10 { break }
+    }
+    for p in 0..n {
+        let acc: f64 = l.v[p]
+        for j in 0..4 { acc += END[j] * vv[p * 4 + j] }
+        l.v[p] = acc
+    }
+    c.output_ceiling * tanh(l.v[n - 1] / c.output_ceiling)
+}

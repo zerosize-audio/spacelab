@@ -47,8 +47,7 @@ pub struct Voice {
     sb_ph: f64
     sb_car: f64
     ap_g: [f64; 4]
-    ap_l1: [f64; 4]
-    ap_l2: [f64; 4]
+    ap_f: [spacelab.exco.Ladder; 4]    // the gates' two-pole filters
     arc_env: [f64; 4]
     arc_stage: [u64; 4]     // 0 idle, 1 rise, 2 hold, 3 fall
     arc_trig: [f64; 4]
@@ -72,7 +71,9 @@ pub struct Shared {
     comp: [f64; 17]         // fold level compensation
     ptab: [f64; 4096]       // PRISM tables: 2 banks x 8 positions x 256 samples
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
+    circuit: spacelab.exco.Circuit // APERTURE's filter circuit
     cad_out: [f64; 8]       // CADENCE outputs this tick
+    used: [u8; 87]          // cables leaving each output
     need: [u8; 5]           // 1 when a cable leaves PRISM, FLUX, SIDEBAND, CADENCE, DOCK's input section
     ctrl: [f64; 12]         // RELAY controller buses 1A..6B, volts
     arp_out: [f64; 3]       // VECTOR arpeggiator pitch, velocity, gate
@@ -203,6 +204,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
     for i in 0..17 { e.shared.comp[i] = 0.5 / fold_rms(1.0 + 8.5 * i.to_f64() / 16.0) }
     e.shared.cb.build()
+    e.shared.circuit = spacelab.exco.default_circuit()
     // PRISM tables. Bank A adds every harmonic, bank B odd harmonics only; position sets how many.
     for bank in 0..2 {
         for pos in 0..8 {
@@ -262,8 +264,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
     for i in 0..4 {
         v.svf[i] = 0.0
         v.ap_g[i] = 0.0
-        v.ap_l1[i] = 0.0
-        v.ap_l2[i] = 0.0
+        v.ap_f[i] = spacelab.exco.blank()
         v.arc_env[i] = 0.0
         v.arc_stage[i] = 0
         v.arc_trig[i] = 0.0
@@ -322,8 +323,10 @@ pub fn Engine.init_patch(mut e: Engine) {
 /// Work out which optional modules any cable listens to, so the rest can be skipped.
 fn Engine.mark_needed(mut e: Engine) {
     for m in 0..5 { e.shared.need[m] = 0 }
+    for o in 0..NOUT { e.shared.used[o] = 0 }
     for c in 0..e.shared.ncab {
         let o = e.shared.src[c].to_u64()
+        e.shared.used[o] = 1
         if o >= O_PRISM_MOD_OUT && o <= O_PRISM_OUT_2 { e.shared.need[0] = 1 }
         if o >= O_FLUX_LOW && o <= O_FLUX_OUT_B { e.shared.need[1] = 1 }
         if o >= O_SIDEBAND_DOWN_1 && o <= O_SIDEBAND_BLEND_2 { e.shared.need[2] = 1 }
@@ -733,7 +736,7 @@ fn helix(mut v: Voice, s: Shared) {
     let order = clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0)
     // The principal oscillator is CB-SPMP: sine and folded wave are projected onto the band,
     // so through-zero FM and deep folding do not alias. Both come out eight ticks late.
-    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + 8.5 * timbre, bias, comp, order)
+    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + 8.5 * timbre, bias, comp, order, s.used[O_HELIX_MAIN_WAVE] > 0)
     v.hx_p = v.hx_osc.phi_end
     let sine = pair.sine
     let wave = pair.wave
@@ -910,10 +913,11 @@ fn aperture(mut v: Voice, s: Shared) {
             x * v.ap_g[c]
         } else {
             let hz = std.f64.min(20.0 * std.f64.exp2(v.ap_g[c] * 10.0), 0.45 * s.sr2)
-            let g = 1.0 - std.f64.exp(-TAU * hz / s.sr2)
-            v.ap_l1[c] = v.ap_l1[c] + (x - v.ap_l1[c]) * g
-            v.ap_l2[c] = v.ap_l2[c] + (v.ap_l1[c] - v.ap_l2[c]) * g
-            if mode == 1 { v.ap_l2[c] * v.ap_g[c] } else { v.ap_l2[c] }
+            // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
+            // so a full-level signal sits well inside the cells' range. Nothing runs while no
+            // cable feeds the gate.
+            let lp = if s.patched[I_APERTURE_IN_A + c] > 0 { 20.0 * v.ap_f[c].step_open(s.circuit, 2, x / 20.0, TAU * hz / s.sr2) } else { 0.0 }
+            if mode == 1 { lp * v.ap_g[c] } else { lp }
         }
         v.out[O_APERTURE_OUT_A + c] = y
         mix = mix + y
