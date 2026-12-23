@@ -5,7 +5,6 @@
 /// of 64 rendered angles, and cables drawn on top. Pixel buffers live outside the record, behind
 /// raw addresses, so the record stays flat and can sit behind a C pointer.
 ///
-/// Not drawn yet: display text, switch position legends, lamps, level meters.
 namespace spacelab.ui
 
 pub const FB_W: u64 = 2232
@@ -16,6 +15,7 @@ pub const BIG_CELL: u64 = 92                // knob strips: 8 x 8 cells
 pub const SMALL_CELL: u64 = 68
 pub const BIG_BYTES: u64 = 1625088
 pub const SMALL_BYTES: u64 = 887808
+pub const FONT_BYTES: u64 = 23940            // 95 glyphs x 14 x 18, one coverage byte each
 
 pub const ACT_PARAM: u64 = 1        // a = control, v = value
 pub const ACT_CONNECT: u64 = 2      // a = output, b = input
@@ -29,6 +29,7 @@ pub struct Editor {
     plate: u64          // RGB plate, PLATE_BYTES
     big: u64            // RGB strip of the large knob
     small: u64          // RGB strip of the small knob
+    font: u64           // glyph coverage, FONT_BYTES
     drag: u64           // 0 none, 1 knob, 2 cable held by its output end, 3 cable held by its input end
     drag_id: u64
     drag_y: f64
@@ -40,6 +41,23 @@ pub struct Editor {
     act_a: [u64; 16]
     act_b: [u64; 16]
     act_v: [f64; 16]
+}
+
+/// What the engine is doing right now, for lamps, meters and displays.
+@repr(C)
+@derive(Copy)
+pub struct Live {
+    meter: [f64; 2]         // output peak, 0..1, left and right
+    arc: [f64; 4]           // generator levels, 0..1
+    gate: [f64; 4]          // APERTURE openings, 0..1
+    pulse: [f64; 4]         // CADENCE pulses, 0 or 1
+    hold: [f64; 2]          // FLUX held voltages, 0..10
+    arp_gate: f64
+    stage: [u64; 4]         // CADENCE stage per sequencer
+    stage_volts: f64        // voltage of the stage STAGE selects, sequencer A
+    slot: u64
+    slot_used: bool
+    voices: u64
 }
 
 /// What a point on the panel is over. kind: 0 nothing, 1 control, 2 input socket, 3 output socket.
@@ -219,18 +237,110 @@ fn cable(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, colour: u64
         stroke_flat(fb, px + 4.0 + lift * 0.5, py + 6.0 + lift, qx + 4.0 + lift * 0.5, qy + 6.0 + lift, 5.0, 0.10)
         continue(i + 1, qx, qy)
     }
-    loop (i: u64 = 0, px: f64 = ax, py: f64 = ay) {
-        if i >= 32 { break }
-        let t = (i + 1).to_f64() / 32.0
-        let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
-        let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
-        stroke(fb, px, py, qx, qy, 5.0, pal[c], pal[c + 1], pal[c + 2])
-        continue(i + 1, qx, qy)
+    // The jacket in two uniform passes, a dark edge and a lighter core, so segments do not show.
+    for pass in 0..2 {
+        let rad = if pass == 0 { 5.0 } else { 2.6 }
+        let k = if pass == 0 { 0.62 } else { 1.0 }
+        loop (i: u64 = 0, px: f64 = ax, py: f64 = ay) {
+            if i >= 48 { break }
+            let t = (i + 1).to_f64() / 48.0
+            let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
+            let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
+            let off = if pass == 0 { 0.0 } else { -1.0 }
+            stroke_plain(fb, px + off, py + off, qx + off, qy + off, rad, pal[c] * k, pal[c + 1] * k, pal[c + 2] * k)
+            continue(i + 1, qx, qy)
+        }
     }
     disc(fb, ax, ay, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
     disc(fb, ax, ay, 8.0, pal[c], pal[c + 1], pal[c + 2])
     disc(fb, bx, by, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
     disc(fb, bx, by, 8.0, pal[c], pal[c + 1], pal[c + 2])
+}
+
+/// A round-ended stroke in one flat colour.
+fn stroke_plain(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    let x0 = std.f64.max(0.0, std.f64.min(ax, bx) - rad - 1.0).to_u64()
+    let y0 = std.f64.max(0.0, std.f64.min(ay, by) - rad - 1.0).to_u64()
+    let dx = bx - ax
+    let dy = by - ay
+    let len2 = std.f64.max(dx * dx + dy * dy, 1.0e-9)
+    for y in y0..=(std.f64.max(ay, by) + rad + 1.0).to_u64() {
+        for x in x0..=(std.f64.max(ax, bx) + rad + 1.0).to_u64() {
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let t = std.f64.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0.0, 1.0)
+            let d = std.f64.hypot(px - (ax + t * dx), py - (ay + t * dy))
+            if d < rad + 0.5 { blend(fb, x, y, r, g, b, std.f64.clamp(rad + 0.5 - d, 0.0, 1.0)) }
+        }
+    }
+}
+
+/// Width of `text` in pixels.
+fn text_width(text: [u8]) -> u64 {
+    let w: u64 = 0
+    for ch in text {
+        if ch >= 32 && ch <= 126 { w += spacelab.engine.FONT_ADVANCE[(ch - 32).to_u64()].to_u64() }
+    }
+    w
+}
+
+/// Draw `text` with its left edge (or right edge, when `right`) at x and its middle at y.
+fn draw_text(fb: std.ffi.MutPtr<u8>, font: u64, x: f64, y: f64, text: [u8], right: bool, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    if font == 0 { return }
+    let glyphs = std.ffi.Ptr<u8>.from_raw(font)
+    let cw = spacelab.engine.FONT_CW
+    let ch_h = spacelab.engine.FONT_CH
+    let start = if right { x - text_width(text).to_f64() } else { x }
+    if start < 0.0 || y < 10.0 { return }
+    let top = (y - 9.0).to_u64()
+    loop (i: u64 = 0, pen: u64 = start.to_u64()) {
+        if i >= text.len() { break }
+        let ch = text[i]
+        if ch < 32 || ch > 126 { continue(i + 1, pen) }
+        let gi = (ch - 32).to_u64()
+        for gy in 0..ch_h {
+            for gx in 0..cw {
+                let a = glyphs.read_at(gy * cw * 95 + gi * cw + gx)
+                if a > 0 { blend(fb, pen + gx, top + gy, r, g, b, a.to_f64() / 255.0) }
+            }
+        }
+        continue(i + 1, pen + spacelab.engine.FONT_ADVANCE[gi].to_u64())
+    }
+}
+
+/// A small lamp: dark when `level` is 0, glowing in the given colour as it rises to 1.
+fn lamp(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, level: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    let k = std.f64.clamp(level, 0.0, 1.0)
+    if k > 0.02 {
+        // glow
+        for y in 0..23 {
+            for x in 0..23 {
+                let d = std.f64.hypot(x.to_f64() - 11.0, y.to_f64() - 11.0)
+                blend(fb, (cx - 11.0).to_u64() + x, (cy - 11.0).to_u64() + y, r, g, b, 0.35 * k * std.f64.clamp(1.0 - d / 11.0, 0.0, 1.0))
+            }
+        }
+        disc(fb, cx, cy, 4.2, 40.0 + (r - 40.0) * k, 40.0 + (g - 40.0) * k, 40.0 + (b - 40.0) * k)
+    }
+}
+
+/// Text builders for the displays: fixed buffers, no allocation.
+fn put(mut buf: [u8], at: u64, s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = at
+    for ch in b {
+        if n < buf.len() {
+            buf[n] = ch
+            n += 1
+        }
+    }
+    n
+}
+
+fn put_2(mut buf: [u8], at: u64, v: u64) -> u64 {
+    if at + 2 > buf.len() { return at }
+    buf[at] = '0' + ((v / 10) % 10).to_u8()
+    buf[at + 1] = '0' + (v % 10).to_u8()
+    at + 2
 }
 
 /// A flat translucent black stroke, for shadows.
@@ -274,7 +384,7 @@ fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f
 }
 
 /// Compose the whole frame for the patch `s`.
-pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared) needs { std.Unsafe } {
+pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {
     if ed.fb == 0 || ed.plate == 0 { return }
     let fb = std.ffi.MutPtr<u8>.from_raw(ed.fb)
     let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
@@ -310,6 +420,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared) needs { std.Unsafe 
             }
         }
     }
+    ed.dress(fb, s, live)
     for c in 0..s.ncab {
         let o = s.src[c].to_u64()
         let i = s.dst[c].to_u64()
@@ -317,4 +428,116 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared) needs { std.Unsafe 
     }
     if ed.drag == 2 { cable(fb, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, ed.drag_id) }
     if ed.drag == 3 { cable(fb, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], ed.drag_id) }
+}
+
+/// Everything that is neither plate nor knob nor cable: switch legends, displays, lamps, meters.
+fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {
+    // Switch legends, in the panel's value colour, left of each lever.
+    for i in 0..spacelab.engine.NP {
+        if spacelab.engine.PARAM_KIND[i] == 2 {
+            draw_text(fb, ed.font, spacelab.engine.PARAM_X[i] - 74.0, spacelab.engine.PARAM_Y[i] + 6.5, spacelab.engine.switch_text(i, s.params[i].to_u64()), false, 138.0, 46.0, 0.0)
+        }
+    }
+    // Displays: teal on the left, warm white on the right.
+    let buf: [u8; 32] = [0; 32]
+    for d in 0..6 {
+        let x = spacelab.engine.DISPLAY_X[d]
+        let y = spacelab.engine.DISPLAY_Y[d]
+        let xr = x + spacelab.engine.DISPLAY_W
+        if d == 0 {
+            let n_at = put(mut buf, 0, "TABLE POS ")
+            let n = put_2(mut buf, n_at, 1 + (s.params[spacelab.engine.K_PRISM_WARP] * 7.0 + 0.5).to_u64())
+            draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+            draw_text(fb, ed.font, xr, y, if s.params[spacelab.engine.B_PRISM_NOTES] > 0.5 { "NOTES ON" } else { "NOTES OFF" }, true, 243.0, 237.0, 220.0)
+        } else if d == 1 {
+            let n = put(mut buf, 0, "BUS ")
+            buf[n] = 'E' + (s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u8()
+            draw_text(fb, ed.font, x, y, buf[0..(n + 1)], false, 69.0, 224.0, 216.0)
+            let m_at = put(mut buf, 0, "SETTING ")
+            let m = put_2(mut buf, m_at, 1 + (s.params[spacelab.engine.K_RELAY_SETTING] * 6.0 + 0.5).to_u64())
+            draw_text(fb, ed.font, xr, y, buf[0..m], true, 243.0, 237.0, 220.0)
+        } else if d == 2 {
+            let n_at = put(mut buf, 0, "SLOT ")
+            let n = put_2(mut buf, n_at, live.slot + 1)
+            draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+            draw_text(fb, ed.font, xr, y, if live.slot_used { "STORED" } else { "EMPTY" }, true, 243.0, 237.0, 220.0)
+        } else if d == 3 {
+            let a_at = put(mut buf, 0, "A ")
+            let a = put_2(mut buf, a_at, live.stage[0] + 1)
+            let n_at = put(mut buf, a, "   B ")
+            let n = put_2(mut buf, n_at, live.stage[1] + 1)
+            draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+            let c_at = put(mut buf, 0, "C ")
+            let c = put_2(mut buf, c_at, live.stage[2] + 1)
+            let m_at = put(mut buf, c, "   D ")
+            let m = put_2(mut buf, m_at, live.stage[3] + 1)
+            draw_text(fb, ed.font, xr, y, buf[0..m], true, 243.0, 237.0, 220.0)
+        } else if d == 4 {
+            let n_at = put(mut buf, 0, "STAGE ")
+            let n = put_2(mut buf, n_at, 1 + (s.params[spacelab.engine.K_CADENCE_STAGE] * 15.0 + 0.5).to_u64())
+            draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+            let tenths = (std.f64.clamp(live.stage_volts, 0.0, 10.0) * 10.0 + 0.5).to_u64()
+            let m = put_2(mut buf, 0, tenths / 10)
+            buf[m] = '.'
+            buf[m + 1] = '0' + (tenths % 10).to_u8()
+            let e = put(mut buf, m + 2, " V")
+            draw_text(fb, ed.font, xr, y, buf[0..e], true, 243.0, 237.0, 220.0)
+        } else {
+            buf[0] = '0' + live.voices.to_u8()
+            let n = put(mut buf, 1, if live.voices == 1 { " VOICE" } else { " VOICES" })
+            draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+            draw_text(fb, ed.font, xr, y, spacelab.engine.switch_text(spacelab.engine.S_VECTOR_ASSIGN, s.params[spacelab.engine.S_VECTOR_ASSIGN].to_u64()), true, 243.0, 237.0, 220.0)
+        }
+    }
+    // The case strip's display.
+    let strip: [u8; 16] = [0; 16]
+    let sn_at = put(mut strip, 0, "SLOT ")
+    let sn = put_2(mut strip, sn_at, live.slot + 1)
+    draw_text(fb, ed.font, FB_W.to_f64() - 316.0, 23.0, strip[0..sn], false, 69.0, 224.0, 216.0)
+    // Route lamps, amber, upper left of an input an internal route is feeding.
+    let note_vel = s.params[spacelab.engine.B_APERTURE_NOTE_VEL] > 0.5
+    for g in 0..4 {
+        let trig = spacelab.engine.I_ARC_TRIG_A + 3 * g
+        if s.patched[trig] == 0 { lamp(fb, spacelab.engine.IN_X[trig] - 21.0, spacelab.engine.IN_Y[trig] - 21.0, 1.0, 255.0, 178.0, 96.0) }
+        let vel = spacelab.engine.I_APERTURE_VEL_A + g
+        if s.patched[vel] == 0 && note_vel { lamp(fb, spacelab.engine.IN_X[vel] - 21.0, spacelab.engine.IN_Y[vel] - 21.0, 1.0, 255.0, 178.0, 96.0) }
+    }
+    for q in 0..2 {
+        let inp = spacelab.engine.I_FLUX_IN_A + 5 * q
+        if s.patched[inp] == 0 { lamp(fb, spacelab.engine.IN_X[inp] - 21.0, spacelab.engine.IN_Y[inp] - 21.0, 1.0, 255.0, 178.0, 96.0) }
+    }
+    if s.patched[spacelab.engine.I_DOCK_EXT_IN] == 0 {
+        lamp(fb, spacelab.engine.IN_X[spacelab.engine.I_DOCK_EXT_IN] - 21.0, spacelab.engine.IN_Y[spacelab.engine.I_DOCK_EXT_IN] - 21.0, 1.0, 255.0, 178.0, 96.0)
+    }
+    // Activity lamps, teal, upper right of an output.
+    for g in 0..4 {
+        let a = spacelab.engine.O_ARC_OUT_A + 2 * g
+        lamp(fb, spacelab.engine.OUT_X[a] + 21.0, spacelab.engine.OUT_Y[a] - 21.0, live.arc[g], 69.0, 224.0, 216.0)
+        let p = spacelab.engine.O_APERTURE_OUT_A + g
+        lamp(fb, spacelab.engine.OUT_X[p] + 21.0, spacelab.engine.OUT_Y[p] - 21.0, live.gate[g], 69.0, 224.0, 216.0)
+        let c = spacelab.engine.O_CADENCE_PULSE_A + 2 * g
+        lamp(fb, spacelab.engine.OUT_X[c] + 21.0, spacelab.engine.OUT_Y[c] - 21.0, live.pulse[g], 69.0, 224.0, 216.0)
+    }
+    for q in 0..2 {
+        let h = spacelab.engine.O_FLUX_HOLD_A + 2 * q
+        lamp(fb, spacelab.engine.OUT_X[h] + 21.0, spacelab.engine.OUT_Y[h] - 21.0, live.hold[q] / 10.0, 69.0, 224.0, 216.0)
+    }
+    let ag = spacelab.engine.O_VECTOR_ARP_GATE
+    lamp(fb, spacelab.engine.OUT_X[ag] + 21.0, spacelab.engine.OUT_Y[ag] - 21.0, live.arp_gate, 69.0, 224.0, 216.0)
+    // DOCK's output meter: thirty segments per channel on a 60 dB scale; teal, amber, then red.
+    for c in 0..2 {
+        let db = 20.0 * std.f64.log10(std.f64.max(live.meter[c], 1.0e-6))
+        let lit = (std.f64.clamp((db + 54.0) / 54.0, 0.0, 1.0) * spacelab.engine.METER_LEDS.to_f64() + 0.5).to_u64()
+        for q in 0..std.num.min(lit, spacelab.engine.METER_LEDS) {
+            let x0 = spacelab.engine.METER_X[0] + q.to_f64() * 11.0
+            let y0 = spacelab.engine.METER_Y[0] + c.to_f64() * 13.0
+            let hot = q * 100 > spacelab.engine.METER_LEDS * 88
+            let warm = q * 100 > spacelab.engine.METER_LEDS * 70
+            for yy in 0..7 {
+                for xx in 0..8 {
+                    blend(fb, x0.to_u64() + xx, y0.to_u64() + yy, if hot { 255.0 } else if warm { 255.0 } else { 69.0 }, if hot { 80.0 } else if warm { 178.0 } else { 224.0 }, if hot { 60.0 } else if warm { 96.0 } else { 216.0 }, 0.95)
+                }
+            }
+        }
+    }
 }

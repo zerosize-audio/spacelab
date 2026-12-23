@@ -32,6 +32,7 @@ pub struct Voice {
     inp: [f64; 89]
     hx_pm: f64
     hx_p: f64
+    hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
     pr_pm: f64
     pr_p: f64
     rng: u64
@@ -70,6 +71,7 @@ pub struct Shared {
     patched: [u8; 89]       // cables arriving at each input
     comp: [f64; 17]         // fold level compensation
     ptab: [f64; 4096]       // PRISM tables: 2 banks x 8 positions x 256 samples
+    cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
     cad_out: [f64; 8]       // CADENCE outputs this tick
     need: [u8; 5]           // 1 when a cable leaves PRISM, FLUX, SIDEBAND, CADENCE, DOCK's input section
     ctrl: [f64; 12]         // RELAY controller buses 1A..6B, volts
@@ -91,6 +93,7 @@ pub struct Engine {
     ring_l: [f64; 16]
     ring_r: [f64; 16]
     ring_pos: u64
+    meter: [f64; 2]         // output peak with decay, for the editor
     cad_phase: f64
     cad_stage: [u64; 4]
     cad_pulse: [u64; 4]
@@ -157,6 +160,8 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.counter = 0
     e.rotate = 0
     e.ring_pos = 0
+    e.meter[0] = 0.0
+    e.meter[1] = 0.0
     e.cad_phase = 0.0
     for i in 0..NP { e.shared.params[i] = PARAM_DEFAULT[i] }
     e.shared.ncab = 0
@@ -197,6 +202,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     }
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
     for i in 0..17 { e.shared.comp[i] = 0.5 / fold_rms(1.0 + 8.5 * i.to_f64() / 16.0) }
+    e.shared.cb.build()
     // PRISM tables. Bank A adds every harmonic, bank B odd harmonics only; position sets how many.
     for bank in 0..2 {
         for pos in 0..8 {
@@ -242,6 +248,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
     for i in 0..NIN { v.inp[i] = 0.0 }
     v.hx_pm = 0.0
     v.hx_p = 0.0
+    v.hx_osc = spacelab.cbspmp.blank_osc()
     v.pr_pm = 0.0
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
@@ -718,17 +725,18 @@ fn helix(mut v: Voice, s: Shared) {
     let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
     let fm_in = v.inp[I_HELIX_MAIN_FM] / 5.0 * s.params[K_HELIX_MAIN_FM_AMT] * f_main
     let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
-    v.hx_p = wrap(v.hx_p + (f_main + fm_in + fm_mod) / s.sr2)
-    let sine = std.f64.sin(TAU * v.hx_p)
     let t_mod = if s.params[B_HELIX_TO_TIMBRE] > 0.5 { 0.5 * index * m_wave } else { 0.0 }
     let timbre = clamp01(s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]) + t_mod)
     let ci = (timbre * 16.0).to_u64()
     let comp = if ci >= 16 { s.comp[16] } else { s.comp[ci] + (s.comp[ci + 1] - s.comp[ci]) * (timbre * 16.0 - ci.to_f64()) }
     let bias = 1.2 * clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0)
-    let folded = spacelab.dsp.fold((1.0 + 8.5 * timbre) * sine + bias) * comp
     let order = clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0)
-    let thin = folded * folded * folded * 4.0
-    let wave = folded + (std.f64.clamp(thin, -1.0, 1.0) - folded) * order
+    // The principal oscillator is CB-SPMP: sine and folded wave are projected onto the band,
+    // so through-zero FM and deep folding do not alias. Both come out eight ticks late.
+    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + 8.5 * timbre, bias, comp, order)
+    v.hx_p = v.hx_osc.phi_end
+    let sine = pair.sine
+    let wave = pair.wave
     let am = if s.params[B_HELIX_TO_AMP] > 0.5 { 1.0 - index * (0.5 - 0.5 * m_wave) * 2.0 } else { 1.0 }
     v.out[O_HELIX_MOD_SINE] = 5.0 * m_sine
     v.out[O_HELIX_MOD_WAVE] = 5.0 * m_wave
@@ -1126,8 +1134,14 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                     ar = ar + e.hb[k] * e.ring_r[idx]
                 }
                 // 5 V is full scale; leave 6 dB of headroom for four voices, then limit.
-                left[i] = limit(al * 0.1).to_f32()
-                right[i] = limit(ar * 0.1).to_f32()
+                let ol = limit(al * 0.1)
+                let or_ = limit(ar * 0.1)
+                left[i] = ol.to_f32()
+                right[i] = or_.to_f32()
+                // Peak hold with a 300 ms fall, read by the editor's meter.
+                let fall = 1.0 - 1.0 / (0.3 * e.sr)
+                e.meter[0] = std.f64.max(std.f64.abs(ol), e.meter[0] * fall)
+                e.meter[1] = std.f64.max(std.f64.abs(or_), e.meter[1] * fall)
             }
         }
     }

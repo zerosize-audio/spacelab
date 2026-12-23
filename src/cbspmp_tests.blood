@@ -1,0 +1,74 @@
+namespace spacelab.cbspmp
+
+fn built() -> Tables {
+    let t = blank_tables()
+    t.build()
+    t
+}
+
+test "fast sine matches the library sine" {
+    for i in 0..400 {
+        let c = i.to_f64() * 0.013 - 2.6
+        assert std.f64.abs(fast_sin_cycles(c) - std.f64.sin(6.283185307179586 * c)) < 2.0e-7
+    }
+}
+
+test "the kernel has unit gain at zero frequency" {
+    let t = built()
+    let sum: f64 = 0.0
+    for i in 0..16 { sum += t.a_t[i] }
+    assert std.f64.abs(sum - 1.0) < 1.0e-12
+}
+
+test "a steady sine comes out at full level, eight ticks late" {
+    let t = built()
+    let o = blank_osc()
+    let w = 440.0 / 96000.0
+    o.seed(0.0, w)
+    let worst: f64 = 0.0
+    for n in 0..2000 {
+        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0)
+        // Tick n ends at phase (n+1)*w; the sample that completes is the one eight ticks before that.
+        let want = std.f64.sin(6.283185307179586 * w * (n.to_f64() - 7.0))
+        if n > 40 { worst = std.f64.max(worst, std.f64.abs(p.sine - want)) }
+    }
+    assert worst < 1.0e-4
+}
+
+test "frequency can pass through zero and reverse" {
+    let t = built()
+    let o = blank_osc()
+    o.seed(0.0, 0.01)
+    let peak: f64 = 0.0
+    for n in 0..4000 {
+        let w = 0.01 * std.f64.sin(6.283185307179586 * n.to_f64() / 500.0)
+        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0)
+        peak = std.f64.max(peak, std.f64.abs(p.sine))
+        assert p.sine == p.sine
+    }
+    assert peak < 1.05
+}
+
+test "a tone above the band is removed, not folded back" {
+    let t = built()
+    let o = blank_osc()
+    // 0.8 cycles per 2x tick is 76.8 kHz at 96 kHz: out of band, in the kernel's stopband.
+    o.seed(0.0, 0.8)
+    let peak: f64 = 0.0
+    for n in 0..2000 {
+        let p = o.tick(t, 0.8, 1.0, 0.0, 1.0, 0.0)
+        if n > 40 { peak = std.f64.max(peak, std.f64.abs(p.sine)) }
+    }
+    assert peak < 1.0e-5
+}
+
+@budget(max_heap_allocs: 0)
+fn one_tick(mut o: Osc, t: Tables) -> f64 { o.tick(t, 0.3, 9.5, 0.4, 0.5, 0.5).wave }
+
+test "a tick does not allocate" {
+    let t = built()
+    let o = blank_osc()
+    o.seed(0.0, 0.3)
+    let w = one_tick(mut o, t)
+    assert w == w
+}

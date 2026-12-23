@@ -779,6 +779,8 @@ fn release_editor(mut st: State) needs { std.Unsafe, Files } {
     if st.editor.plate != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.plate)) }
     if st.editor.big != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big)) }
     if st.editor.small != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small)) }
+    if st.editor.font != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.font)) }
+    st.editor.font = 0
     st.editor.fb = 0
     st.editor.plate = 0
     st.editor.big = 0
@@ -822,9 +824,10 @@ fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
     st.editor.plate = load_file(dir, "plate.rgb", spacelab.ui.PLATE_BYTES)
     st.editor.big = load_file(dir, "knob_big.rgb", spacelab.ui.BIG_BYTES)
     st.editor.small = load_file(dir, "knob_small.rgb", spacelab.ui.SMALL_BYTES)
+    st.editor.font = load_file(dir, "font.a8", spacelab.ui.FONT_BYTES)
     let fb = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), std.ffi.CSize.from_u64(1))
     st.editor.fb = fb.raw()
-    if st.editor.plate == 0 || st.editor.big == 0 || st.editor.small == 0 || st.editor.fb == 0 {
+    if st.editor.plate == 0 || st.editor.big == 0 || st.editor.small == 0 || st.editor.font == 0 || st.editor.fb == 0 {
         release_editor(mut st)
         return false
     }
@@ -894,6 +897,22 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
 /// has no images). The buffer belongs to the instance and is reused by the next call.
 @export("spl_editor_frame")
 pub fn editor_frame(mut st: State) -> u64 {
-    provide { std.Unsafe } { st.editor.compose(st.engine.shared) }
+    let v = st.engine.voices[0]
+    let stage = (std.f64.clamp(st.engine.param(spacelab.engine.K_CADENCE_STAGE), 0.0, 1.0) * 15.0 + 0.5).to_u64()
+    let slot = (std.f64.clamp(st.engine.param(spacelab.engine.K_RELAY_PRESET), 0.0, 1.0) * 29.0 + 0.5).to_u64()
+    let live = spacelab.ui.Live {
+        meter: st.engine.meter,
+        arc: v.arc_env,
+        gate: v.ap_g,
+        pulse: [st.engine.shared.cad_out[0] / 10.0, st.engine.shared.cad_out[2] / 10.0, st.engine.shared.cad_out[4] / 10.0, st.engine.shared.cad_out[6] / 10.0],
+        hold: v.fx_hold,
+        arp_gate: st.engine.shared.arp_out[2] / 10.0,
+        stage: st.engine.cad_stage,
+        stage_volts: st.engine.cad_table[stage],
+        slot: slot,
+        slot_used: st.engine.slot_used[slot] == 1,
+        voices: 1 + (std.f64.clamp(st.engine.param(spacelab.engine.K_VECTOR_VOICES), 0.0, 1.0) * 3.0 + 0.5).to_u64(),
+    }
+    provide { std.Unsafe } { st.editor.compose(st.engine.shared, live) }
     st.editor.fb
 }

@@ -79,6 +79,34 @@ b += ['pub const PANEL_W: u64 = %d' % g['w'], 'pub const PANEL_H: u64 = %d' % g[
 b += arr('PARAM_KIND', 'u8', pk, str) + arr('PARAM_X', 'f64', px, f1) + arr('PARAM_Y', 'f64', py, f1)
 b += arr('IN_X', 'f64', ix, f1) + arr('IN_Y', 'f64', iy, f1) + arr('IN_AUDIO', 'bool', ia, lambda v: 'true' if v else 'false')
 b += arr('OUT_X', 'f64', ox, f1) + arr('OUT_Y', 'f64', oy, f1) + arr('OUT_AUDIO', 'bool', oa, lambda v: 'true' if v else 'false')
+# Displays, meters, lamps, switch legends and the font, for the editor.
+disp = [(m, x, y, w) for (m, k, lab, x, y, w) in g['items'] if k == 'display']
+met = [(x, y, n) for (m, k, lab, x, y, n) in g['items'] if k == 'meter']
+b += ['/// Displays, in order: PRISM, RELAY note buses, RELAY presets, CADENCE sequencers, CADENCE stage, VECTOR.']
+b += arr('DISPLAY_X', 'f64', [q[1] for q in disp], f1) + arr('DISPLAY_Y', 'f64', [q[2] for q in disp], f1)
+b += ['pub const DISPLAY_W: f64 = %.1f' % disp[0][3], '']
+b += arr('METER_X', 'f64', [q[0] for q in met], f1) + arr('METER_Y', 'f64', [q[1] for q in met], f1)
+b += ['pub const METER_LEDS: u64 = %d' % met[0][2], '']
+font = json.load(open(os.path.join(root, 'assets', 'font.json')))
+b += ['pub const FONT_CW: u64 = %d' % font['cw'], 'pub const FONT_CH: u64 = %d' % font['ch'], '']
+b += arr('FONT_ADVANCE', 'u8', font['advance'], str)
+# switch position names
+sw = {}
+for row in d['order']:
+    for m in row:
+        seen = {}
+        for s_ in d['mods'][m]['sections']:
+            for r_ in s_['rows']:
+                for it in r_.get('items', []):
+                    k = it.get('kind') or {'switches': 'switch'}.get(r_['type'])
+                    if k == 'switch':
+                        key = ident(it['label']); seen[key] = seen.get(key, 0) + 1
+                        sw[(m, key + ('_%d' % seen[key] if seen[key] > 1 else ''))] = it.get('positions', ['OFF', 'ON'])
+b += ['/// The legend of switch `i` at position `pos`.', 'pub fn switch_text(i: u64, pos: u64) -> str {', '    match i * 4 + pos {']
+for i, (m, kind, name, label, dflt, mx, st) in enumerate(params):
+    if kind == 'S':
+        for q, t in enumerate(sw[(m, name)]): b.append('        %d => "%s"' % (i * 4 + q, t))
+b += ['        _ => ""', '    }', '}', '']
 b += ['/// Display name of control `i`, module first.', 'pub fn param_name(i: u64) -> str {', '    match i {']
 for i, (m, kind, name, label, dflt, mx, st) in enumerate(params):
     b.append('        %d => "%s %s"' % (i, m.upper(), label))

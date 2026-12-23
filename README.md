@@ -39,6 +39,7 @@ harmonics and aliasing in that file.
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
 | `src/dsp.blood` | Folder, time law and small helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
+| `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/gui.blood` | CLAP's GUI extension and the macOS view (never run) |
 | `assets/` | Pre-rendered panel plate and knob film strips (64 angles each) |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
@@ -83,6 +84,12 @@ Done and tested (Linux):
   takes mouse events and returns composed frames; knob and cable gestures reach the audio thread
   through the edit queue and the host is told about control changes (value, begin, end).
 
+- The editor draws switch legends, the six displays, route and activity lamps and DOCK's
+  output meter from live engine state, with a bundled font atlas (Inter SemiBold, OFL).
+- HELIX's principal oscillator is CB-SPMP's sine and shaped-sine path, ported to Blood in
+  `src/cbspmp.blood` (phase stencil, projection tables, quadrature, output ring). Its saw,
+  triangle, pulse, sync and exact-event paths are not ported, and EXCO is not ported at all.
+
 Written but never run:
 - **The macOS editor window.** `src/gui.blood` implements CLAP's GUI extension and a layer-backed
   NSView made through the Objective-C runtime, with a 30 Hz redraw timer and mouse handling. It
@@ -90,7 +97,7 @@ Written but never run:
   Apple's `libtool`), but it has not been linked or opened in a host. Expect to debug it.
 
 Not done:
-- Display text, switch legends, lamps and meters are not drawn, and cables look segmented.
+- The displays show live values, but not yet the full pages the spec describes.
 - The spec's Metal renderer is not started; the software compositor is the spec's fallback path.
 - No editor window on Linux.
 - **The engine is not the spec's engine.** Signals are plain samples at twice the host rate and a
@@ -101,5 +108,5 @@ Not done:
 - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use twelve
   fixed MIDI controller numbers; presets cover the whole instrument (no per-module RECALL).
 - No VST3. The macOS build has not been attempted on a Mac.
-- CPU: about 2.3x real time for four voices with every module patched on a two-core cloud
+- CPU: about 1.8x real time for four voices with every module patched on a two-core cloud
   machine. Too heavy; the engine port is where that gets fixed.

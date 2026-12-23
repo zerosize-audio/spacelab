@@ -8,7 +8,7 @@ BLOOD=${BLOOD:-blood}
 CC=${CC:-clang}
 mkdir -p build
 # The editor loads raw pixel files; make them from the PNGs if they are missing.
-[ -f assets/plate.rgb ] || python3 scripts/make_assets.py
+[ -f assets/plate.rgb ] && [ -f assets/font.a8 ] || python3 scripts/make_assets.py
 "$BLOOD" build spacelab --emit staticlib --emit-header build/spacelab.h -o build/libspacelab.a
 case "$(uname -s)" in
   Darwin)
@@ -18,13 +18,13 @@ case "$(uname -s)" in
       -framework Cocoa -framework QuartzCore -framework CoreGraphics
     cp scripts/Info.plist build/SpaceLab.clap/Contents/Info.plist
     mkdir -p build/SpaceLab.clap/Contents/Resources
-    cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb build/SpaceLab.clap/Contents/Resources/
+    cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb assets/font.a8 build/SpaceLab.clap/Contents/Resources/
     ;;
   *)
     "$CC" -shared -o build/SpaceLab.clap -Wl,--whole-archive build/libspacelab.a -Wl,--no-whole-archive \
       -Wl,--version-script=scripts/exports.map -lm -lpthread -ldl
     mkdir -p build/SpaceLab.clap.assets
-    cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb build/SpaceLab.clap.assets/
+    cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb assets/font.a8 build/SpaceLab.clap.assets/
     ;;
 esac
 echo "built build/SpaceLab.clap"

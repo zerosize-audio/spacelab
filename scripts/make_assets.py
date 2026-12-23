@@ -8,3 +8,6 @@ for n in ('plate', 'knob_big', 'knob_small'):
     im = Image.open(os.path.join(d, n + '.png')).convert('RGB')
     open(os.path.join(d, n + '.rgb'), 'wb').write(im.tobytes())
     print(n, im.size)
+im = Image.open(os.path.join(d, 'font.png')).convert('L')
+open(os.path.join(d, 'font.a8'), 'wb').write(im.tobytes())
+print('font', im.size)

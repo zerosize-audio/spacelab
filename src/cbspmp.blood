@@ -1,0 +1,255 @@
+/// CB-SPMP's sine and shaped-sine oscillator, ported to Blood from
+/// github.com/zerosize-audio/cb-spmp (src/lib.rs, v2.2; MIT OR Apache-2.0, Zerosize Audio).
+///
+/// What is ported: the C2 phase stencil (`C2PhaseState::step`), the Kaiser-windowed-sinc
+/// projection tables (L = 16, D = 7, fc = 0.415, beta = 12.2), the twelve-point Gauss-Legendre
+/// moment projection with its subdivided path for fast phase, the sixteen-slot output ring,
+/// `fast_sin_cycles` and the five-cell folder.
+/// What is not: the saw, triangle and pulse paths, sync events, self and cross TZFM, the exact
+/// event engine in exact.rs, the SIMD lanes, and the 127-tap decimator (the engine decimates
+/// its whole mix once).
+namespace spacelab.cbspmp
+
+const PI: f64 = 3.141592653589793
+const TAU: f64 = 6.283185307179586
+
+const GL24_X: [f64; 12] = [
+    0.06405689286260563, 0.1911188674736163, 0.3150426796961634, 0.4337935076260451,
+    0.5454214713888396, 0.6480936519369755, 0.7401241915785544, 0.820001985973903,
+    0.8864155270044011, 0.9382745520027328, 0.9747285559713095, 0.9951872199970213,
+]
+const GL24_W: [f64; 12] = [
+    0.12793819534675216, 0.1258374563468283, 0.12167047292780339, 0.1155056680537256,
+    0.10744427011596563, 0.09761865210411388, 0.08619016153195328, 0.0733464814110803,
+    0.05929858491543678, 0.04427743881741981, 0.02853138862893366, 0.0123412297999872,
+]
+const GL12_XI: [f64; 12] = [
+    -0.9815606342467192, -0.9041172563704749, -0.7699026741943047,
+    -0.5873179542866175, -0.3678314989981802, -0.1252334085114689,
+    0.1252334085114689, 0.3678314989981802, 0.5873179542866175,
+    0.7699026741943047, 0.9041172563704749, 0.9815606342467192,
+]
+const GL12_WT: [f64; 12] = [
+    0.04717533638651183, 0.10693932599531843, 0.16007832854334622,
+    0.20316742672306592, 0.2334925365383548, 0.2491470458134028,
+    0.2491470458134028, 0.2334925365383548, 0.20316742672306592,
+    0.16007832854334622, 0.10693932599531843, 0.04717533638651183,
+]
+
+/// Projection tables. `a_t[d * 16 + i]` is the kernel row for moment d at ring slot i;
+/// `gl_proj[q * 8 + d]` is quadrature weight q times Legendre polynomial d.
+@repr(C)
+@derive(Copy)
+pub struct Tables {
+    a_t: [f64; 128]
+    gl_v: [f64; 12]
+    gl_proj: [f64; 96]
+}
+
+/// One oscillator: the phase stencil and two output rings (the plain sine and the shaped wave).
+@repr(C)
+@derive(Copy)
+pub struct Osc {
+    phi_end: f64
+    w_m2: f64
+    w_m1: f64
+    w_0: f64
+    ring_sine: [f64; 16]
+    ring_wave: [f64; 16]
+}
+
+/// The two 2x-rate samples one tick produces.
+@derive(Copy)
+pub struct Pair {
+    sine: f64
+    wave: f64
+}
+
+pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96] } }
+pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
+
+pub fn legendre_p8(x: f64) -> [f64; 8] {
+    let p0 = 1.0
+    let p1 = x
+    let p2 = 1.5 * x * p1 - 0.5 * p0
+    let p3 = (5.0 * x * p2 - 2.0 * p1) / 3.0
+    let p4 = (7.0 * x * p3 - 3.0 * p2) / 4.0
+    let p5 = (9.0 * x * p4 - 4.0 * p3) / 5.0
+    let p6 = (11.0 * x * p5 - 5.0 * p4) / 6.0
+    let p7 = (13.0 * x * p6 - 6.0 * p5) / 7.0
+    [p0, p1, p2, p3, p4, p5, p6, p7]
+}
+
+pub fn bessel_i0(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    let half_x2 = 0.25 * x * x
+    for k in 1..36 {
+        let kf = k.to_f64()
+        term = term * half_x2 / (kf * kf)
+        sum += term
+        if term < 1.0e-17 * sum { break }
+    }
+    sum
+}
+
+/// sin(2 pi cycles), by range reduction to a quarter turn and an odd polynomial.
+@inline pub fn fast_sin_cycles(cycles: f64) -> f64 {
+    let p = cycles - std.f64.floor(cycles + 0.5)
+    let q = if p > 0.25 { 0.5 - p } else if p < -0.25 { -0.5 - p } else { p }
+    let x = TAU * q
+    let x2 = x * x
+    let poly = ((((-2.505210838544172e-8 * x2 + 2.755731922398589e-6) * x2 - 1.984126984126984e-4) * x2 + 8.333333333333333e-3) * x2 - 1.6666666666666666e-1) * x2 + 1.0
+    x * poly
+}
+
+@inline fn cell_clip(u: f64) -> f64 {
+    let uc = std.f64.clamp(u, -3.0, 3.0)
+    let u2 = uc * uc
+    uc * (27.0 + u2) / (27.0 + 9.0 * u2)
+}
+
+@inline fn cell(x: f64, threshold: f64, slope: f64, weight: f64) -> f64 {
+    weight * (cell_clip(std.f64.max(x - threshold, 0.0) * slope) + cell_clip(std.f64.min(x + threshold, 0.0) * slope))
+}
+
+/// The five-cell folder, same cell table as the original.
+@inline pub fn fold(x: f64) -> f64 {
+    let acc = 0.45 * x
+        + cell(x, 1.0, 2.6, -1.85)
+        + cell(x, 2.15, 2.4, 1.75)
+        + cell(x, 3.45, 2.3, -1.70)
+        + cell(x, 4.85, 2.2, 1.65)
+        + cell(x, 6.35, 2.1, -1.60)
+    cell_clip(0.55 * acc)
+}
+
+/// Build the tables. Called once, off the audio thread.
+pub fn Tables.build(mut t: Tables) {
+    let fc = 0.415
+    let beta = 12.2
+    let i0_beta = bessel_i0(beta)
+    let raw: [f64; 128] = [0.0; 128]        // raw[m * 8 + d]
+    for m in 0..16 {
+        let t_base = m.to_f64() - 8.0
+        for k in 0..12 {
+            for side in 0..2 {
+                let xi = if side == 0 { -GL24_X[k] } else { GL24_X[k] }
+                let w = 0.5 * GL24_W[k]
+                let tt = t_base + 0.5 * (xi + 1.0)
+                let ratio = std.f64.clamp(tt / 8.0, -1.0, 1.0)
+                let win = bessel_i0(beta * std.f64.sqrt(std.f64.max(1.0 - ratio * ratio, 0.0))) / i0_beta
+                let arg = 2.0 * PI * fc * tt
+                let sinc = if std.f64.abs(arg) < 1.0e-12 { 1.0 } else { std.f64.sin(arg) / arg }
+                let h = 2.0 * fc * sinc * win
+                let p = legendre_p8(xi)
+                for d in 0..8 {
+                    raw[m * 8 + d] += (2 * d + 1).to_f64() * w * h * p[d]
+                }
+            }
+        }
+    }
+    let dc: f64 = 0.0
+    for m in 0..16 { dc += raw[m * 8] }
+    // Ring slot i is read out i ticks after it is written, so it holds designed row 15 - i.
+    for d in 0..8 {
+        for m in 0..16 {
+            t.a_t[d * 16 + 15 - m] = raw[m * 8 + d] / dc
+        }
+    }
+    for q in 0..12 {
+        t.gl_v[q] = 0.5 * GL12_XI[q]
+        let p = legendre_p8(GL12_XI[q])
+        for d in 0..8 {
+            t.gl_proj[q * 8 + d] = 0.5 * GL12_WT[q] * p[d]
+        }
+    }
+}
+
+/// Add one tick's moments to the ring and take the sample that is now complete.
+@inline fn push(mut ring: [f64; 16], t: Tables, mu: [f64; 8]) -> f64 {
+    for d in 0..8 {
+        let m = mu[d]
+        for i in 0..16 {
+            ring[i] += t.a_t[d * 16 + i] * m
+        }
+    }
+    let out = ring[0]
+    for i in 0..15 { ring[i] = ring[i + 1] }
+    ring[15] = 0.0
+    out
+}
+
+pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
+    o.phi_end = phase - std.f64.floor(phase)
+    o.w_m2 = freq_per_2x
+    o.w_m1 = freq_per_2x
+    o.w_0 = freq_per_2x
+}
+
+/// The shaping HELIX applies to its sine: fold with drive and bias, level compensation,
+/// then a blend toward the thinner high-order curve.
+@inline fn shape(s: f64, drive: f64, bias: f64, comp: f64, order: f64) -> f64 {
+    let folded = fold(drive * s + bias) * comp
+    let thin = std.f64.clamp(folded * folded * folded * 4.0, -1.0, 1.0)
+    folded + (thin - folded) * order
+}
+
+/// One 2x tick at signed frequency `w` (cycles per tick; it may pass through zero).
+/// Returns the band-limited sine and shaped wave, both eight ticks late.
+pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64) -> Pair {
+    // C2 phase stencil: a cubic in frequency through the last three values and the new one.
+    let wm2 = o.w_m2
+    let wm1 = o.w_m1
+    let w0 = o.w_0
+    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
+    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
+    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
+    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
+    let dphi = w_mid + a2 / 24.0
+    let phi_start = o.phi_end
+    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
+    let phi_end = phi_start + dphi
+    o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.w_m2 = wm1
+    o.w_m1 = w0
+    o.w_0 = w
+
+    let rate = std.f64.abs(w_mid) + 0.5 * std.f64.abs(a1)
+    let eff = std.f64.max(drive, 1.0) * rate
+    let mu_s: [f64; 8] = [0.0; 8]
+    let mu_w: [f64; 8] = [0.0; 8]
+    if eff <= 1.15 {
+        for q in 0..12 {
+            let v = t.gl_v[q]
+            let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+            let s = fast_sin_cycles(phi)
+            let f = shape(s, drive, bias, comp, order)
+            for d in 0..8 {
+                let wq = t.gl_proj[q * 8 + d]
+                mu_s[d] += wq * s
+                mu_w[d] += wq * f
+            }
+        }
+    } else {
+        let n_sub = std.num.clamp(std.f64.ceil(eff * 0.85).to_u64(), 2, 32)
+        let inv_n = 1.0 / n_sub.to_f64()
+        for sub in 0..n_sub {
+            let u_base = sub.to_f64() * inv_n
+            for q in 0..12 {
+                let u = u_base + (t.gl_v[q] + 0.5) * inv_n
+                let v = u - 0.5
+                let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+                let s = fast_sin_cycles(phi)
+                let f = shape(s, drive, bias, comp, order)
+                let wq = t.gl_proj[q * 8] * inv_n
+                let leg = legendre_p8(2.0 * u - 1.0)
+                for d in 0..8 {
+                    mu_s[d] += wq * leg[d] * s
+                    mu_w[d] += wq * leg[d] * f
+                }
+            }
+        }
+    }
+    Pair { sine: push(mut o.ring_sine, t, mu_s), wave: push(mut o.ring_wave, t, mu_w) }
+}
