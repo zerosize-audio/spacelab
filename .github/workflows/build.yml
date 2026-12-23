@@ -28,11 +28,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, name: linux-x86_64 }
-          - { os: macos-26, name: macos-arm64 }
+          - { os: ubuntu-24.04, name: linux-x86_64, pkg: linux-x86_64 }
+          - { os: macos-26, name: macos-arm64, pkg: macos-arm64 }
           # The same build on the other macOS image: hosted macOS runners are often not
           # available, and either one is enough.
-          - { os: macos-15, name: macos-arm64-b }
+          - { os: macos-15, name: macos-arm64-b, pkg: macos-arm64 }
     steps:
       - uses: actions/checkout@v4
 
@@ -67,7 +67,7 @@ jobs:
         run: sh scripts/build_vst3.sh
 
       - name: Package
-        run: sh scripts/package.sh "${{ matrix.name }}"
+        run: sh scripts/package.sh "${{ matrix.pkg }}"
 
       - uses: actions/upload-artifact@v4
         with:

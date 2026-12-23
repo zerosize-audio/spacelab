@@ -10,7 +10,7 @@ wrapper.
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
-macOS only and is new, and the sound will change. Read [What works and what does not](#what-works-and-what-does-not)
+macOS only and has not been tried in a DAW, and the sound will change. Read [What works and what does not](#what-works-and-what-does-not)
 before relying on it.
 
 SpaceLab is an independent project in the tradition of West Coast modular synthesis. It is not
@@ -102,7 +102,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 **New and lightly tested**
 
 - The macOS editor window (`src/gui.blood`): a layer-backed view made through the Objective-C
-  runtime. CI builds and links it; nobody has yet used it in a DAW.
+  runtime. CI builds it on Apple Silicon and checks, without a screen, that the plugin accepts a
+  parent view, adds its own view and puts a frame on it. Nobody has yet used it in a DAW.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux. On macOS it is built
   but not validated.
 
@@ -125,8 +126,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
-- Speed: four voices with every module patched run at about 1.3 times real time on a two-core
-  cloud machine. That is too slow, and has not been measured on a Mac.
+- Speed: four voices with every module patched run at about 1.2 times real time on CI's macOS
+  and Linux machines. That is too slow, and has not been measured on a real Mac.
 
 ## Layout
 
