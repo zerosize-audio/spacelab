@@ -1,0 +1,92 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: macos-15, name: macos-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.19
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Python packages for the asset and check scripts
+        run: python3 -m pip install --user --break-system-packages pillow numpy
+
+      - name: Editor assets
+        run: python3 scripts/make_assets.py
+
+      - name: Unit tests
+        run: blood test
+
+      - name: Build SpaceLab.clap
+        run: sh scripts/build.sh
+
+      - name: Load the plugin in the test host
+        run: |
+          if [ "$(uname -s)" = Darwin ]; then BIN=build/SpaceLab.clap/Contents/MacOS/SpaceLab; LIBS="-lm"; else BIN=build/SpaceLab.clap; LIBS="-ldl -lm"; fi
+          clang -O1 -Wall -Ithird_party/clap-include host/host.c host/panel_points.c -o build/host $LIBS
+          ./build/host "$BIN"
+          python3 host/check_render.py
+
+      - name: Build the VST3 wrapper
+        id: vst3
+        continue-on-error: true
+        run: sh scripts/build_vst3.sh
+
+      - name: Package
+        run: sh scripts/package.sh "${{ matrix.name }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpaceLab-${{ matrix.name }}
+          path: build/dist/*
+          if-no-files-found: error
+
+  release:
+    name: pre-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          generate_release_notes: true
+          files: dist/*
+          body: |
+            Pre-alpha build of SpaceLab. Expect bugs and sound changes between versions; saved
+            states from one pre-release may not load in the next.
+
+            Built and checked by CI on Linux x86-64 and macOS on Apple Silicon: unit tests, a
+            load-and-play run in a command-line CLAP host, and render checks. The editor
+            window exists on macOS only and has not been tried in a DAW by CI. The macOS
+            build is signed ad hoc and not notarised, so macOS will quarantine a downloaded
+            copy: run `xattr -dr com.apple.quarantine SpaceLab.clap` after unpacking.
+
+            See the README for what works and what does not.

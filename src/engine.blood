@@ -102,9 +102,20 @@ pub struct Engine {
     cad_len: [u8; 64]       // clock ticks each stage lasts, 1..8
     cad_gate: [u8; 64]      // pulse of each stage: 0 none, 1 trigger, 2 quarter, 3 half, 4 three quarters, 5 full
     cad_cents: [f64; 64]    // fine tuning of each stage, volts
-    cad_clip: [f64; 4]      // copied stage: voltage, length, pulse, cents
+    cad_clip: [f64; 9]      // copied stage
     ctrl_cc: [u8; 12]       // MIDI controller number feeding each RELAY controller bus
-    cad_left: [u8; 4]       // ticks left in the current stage
+    cad_time: [f64; 4]      // clock steps left in the current stage
+    cad_mult: [u8; 64]      // 0 plain, 1 dotted, 2 triplet
+    cad_sync: [u8; 64]      // 1: arriving here sends the next sequencer to its first stage
+    cad_lstart: [u8; 64]    // 1: a place loops return to
+    cad_loop: [u8; 64]      // loop end: 0 off, 1..9 times, 10 for ever
+    cad_count: [u8; 64]     // how often a loop start is honoured: 1..9, 10 always
+    cad_end: [u8; 4]        // last stage of each sequence
+    cad_cycle: [u8; 4]      // 1: back to the first stage after the last
+    cad_loops_left: [u8; 64]
+    cad_starts: [u8; 64]
+    cad_wait: [u64; 4]      // ticks of DELAY still to run
+    cad_copy: u64           // COPY SEQ in progress: source sequencer + 1
     cad_run: [u8; 4]        // started by a START pulse
     cad_trig: [f64; 8]      // START and STOP inputs last tick
     tempo: f64              // host tempo, beats per minute
@@ -182,10 +193,23 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     for i in 0..64 { e.cad_len[i] = 1 }
     for i in 0..64 { e.cad_gate[i] = 1 }
     for i in 0..64 { e.cad_cents[i] = 0.0 }
-    e.cad_clip = [0.0, 1.0, 1.0, 0.0]
+    e.cad_clip = [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0]
+    for i in 0..64 {
+        e.cad_mult[i] = 0
+        e.cad_sync[i] = 0
+        e.cad_lstart[i] = 0
+        e.cad_loop[i] = 0
+        e.cad_count[i] = 10
+        e.cad_loops_left[i] = 0
+        e.cad_starts[i] = 0
+    }
+    e.cad_copy = 0
     e.ctrl_cc = [1, 2, 11, 7, 71, 72, 73, 75, 76, 77, 78, 79]
     for i in 0..4 {
-        e.cad_left[i] = 1
+        e.cad_time[i] = 1.0
+        e.cad_end[i] = 15
+        e.cad_cycle[i] = 1
+        e.cad_wait[i] = 0
         e.cad_run[i] = 0
     }
     for i in 0..8 { e.cad_trig[i] = 0.0 }
@@ -560,31 +584,7 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
         let bus = (v * 11.0 + 0.5).to_u64()
         e.shared.params[K_RELAY_VALUE_2] = e.ctrl_cc[bus].to_f64() / 127.0
     }
-    if v > 0.5 && e.cadence_button(i) { return }
-    if i == K_CADENCE_STAGE || (i >= B_CADENCE_EDIT_A && i <= B_CADENCE_EDIT_D && (i - B_CADENCE_EDIT_A) % 2 == 0) { e.show_stage() }
-    // CENTS tunes the selected stage by up to half a semitone either way.
-    if i == K_CADENCE_CENTS {
-        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
-        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 { e.cad_cents[q * 16 + stage] = 0.1 * (v - 0.5) }
-        }
-    }
-    if i == K_CADENCE_INTERVAL {
-        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
-        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 { e.cad_len[q * 16 + stage] = 1 + (v * 7.0 + 0.5).to_u8() }
-        }
-    }
-    // CADENCE: turning VOLTAGE writes the selected stage of every sequencer whose EDIT is lit.
-    if i == K_CADENCE_VOLTAGE {
-        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
-        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 { e.cad_table[q * 16 + stage] = 10.0 * v }
-        }
-    }
+    e.cadence_edit(i, v)
 }
 
 /// Set a control without side effects (no preset button actions, no sequencer edits).
@@ -992,6 +992,20 @@ fn Voice.tick(mut v: Voice, s: Shared) -> (f64, f64) {
 
 /// CADENCE, shared by all voices: a clock and four sequences of stage voltages and lengths.
 /// START and STOP pulses and CLOCK CV are read from the first voice's sockets.
+/// CADENCE's clock in stages a second: its own tempo, or the host's in MIDI mode.
+fn Engine.clock_hz(e: Engine) -> f64 {
+    let div = spacelab.dsp.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
+    if e.shared.params[B_CADENCE_MIDI] > 0.5 { return e.tempo / 60.0 * div }
+    let bpm = 30.0 * spacelab.dsp.exp2(3.321928094887362 * clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
+    bpm / 60.0 * div
+}
+
+/// How many clock steps the stage at table index `at` lasts: its length, dotted or as a triplet.
+fn Engine.stage_steps(e: Engine, at: u64) -> f64 {
+    let n = e.cad_len[at].to_f64()
+    if e.cad_mult[at] == 1 { n * 1.5 } else if e.cad_mult[at] == 2 { n * 2.0 / 3.0 } else { n }
+}
+
 /// Length in oversampled ticks of the pulse the current stage of sequencer `q` sends, at a
 /// clock of `hz` steps a second: 5 ms for a trigger, else a share of the stage's length.
 fn Engine.stage_pulse(e: Engine, q: u64, hz: f64) -> u64 {
@@ -999,109 +1013,309 @@ fn Engine.stage_pulse(e: Engine, q: u64, hz: f64) -> u64 {
     let kind = e.cad_gate[at]
     if kind == 0 { return 0 }
     if kind == 1 { return (0.005 * e.shared.sr2).to_u64() }
-    let whole = e.cad_len[at].to_f64() * e.shared.sr2 / std.f64.max(hz, 0.01)
+    let whole = e.stage_steps(at) * e.shared.sr2 / std.f64.max(hz, 0.01)
     // A full-length pulse stops one millisecond short, so the next stage has an edge.
     let share = if kind == 5 { 1.0 } else { (kind - 1).to_f64() * 0.25 }
     std.f64.max(whole * share - 0.001 * e.shared.sr2, 1.0).to_u64()
 }
 
-/// Light the pulse button that belongs to the stage being edited.
-fn Engine.show_stage(mut e: Engine) {
-    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
-    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
-    let kind: u64 = 99
-    for q in 0..4 {
-        if kind == 99 && e.shared.params[edits[q]] > 0.5 { kind = e.cad_gate[q * 16 + stage].to_u64() }
+/// Put sequencer `q` on `stage`: its time starts, its pulse fires and, if the stage is flagged
+/// SYNC NEXT and `chain` allows, the following sequencer goes back to its first stage.
+fn Engine.enter(mut e: Engine, q: u64, stage: u64, chain: bool) {
+    let hz = e.clock_hz()
+    e.cad_stage[q] = stage % 16
+    e.cad_time[q] = e.stage_steps(q * 16 + stage % 16)
+    e.cad_pulse[q] = e.stage_pulse(q, hz)
+    if chain && e.cad_sync[q * 16 + stage % 16] == 1 {
+        let other = (q + 1) % 4
+        e.rewind(other)
+        e.enter(other, 0, false)
     }
-    for b in 0..6 { e.shared.params[B_CADENCE_OFF + b] = if b == kind { 1.0 } else { 0.0 } }
-    e.shared.params[B_CADENCE_REST] = if kind == 0 { 1.0 } else { 0.0 }
 }
 
-/// CADENCE's stage buttons. Returns true when `i` was one of them.
-fn Engine.cadence_button(mut e: Engine, i: u64) -> bool {
-    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
-    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
-    if (i >= B_CADENCE_OFF && i <= B_CADENCE_FULL) || i == B_CADENCE_REST {
-        let kind = if i == B_CADENCE_REST { 0 } else { (i - B_CADENCE_OFF).to_u8() }
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 { e.cad_gate[q * 16 + stage] = kind }
-        }
-        e.show_stage()
-        return true
+/// Forget how often sequencer `q`'s loops have run.
+fn Engine.rewind(mut e: Engine, q: u64) {
+    for st in 0..16 {
+        e.cad_loops_left[q * 16 + st] = e.cad_loop[q * 16 + st]
+        e.cad_starts[q * 16 + st] = 0
     }
-    if i == B_CADENCE_CLEAR_SEQ {
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 {
-                for st in 0..16 {
-                    e.cad_table[q * 16 + st] = 0.0
-                    e.cad_cents[q * 16 + st] = 0.0
-                    e.cad_len[q * 16 + st] = 1
-                    e.cad_gate[q * 16 + st] = 1
+}
+
+/// The stage after the current one of sequencer `q`, or 99 when a sequence that does not cycle
+/// has played its last stage. Loop ends send playback back to the nearest loop start that is
+/// still honoured, or to the first stage.
+fn Engine.next_stage(mut e: Engine, q: u64) -> u64 {
+    let cur = e.cad_stage[q] % 16
+    let at = q * 16 + cur
+    let le = e.cad_loop[at]
+    if le > 0 {
+        if le == 10 || e.cad_loops_left[at] > 0 {
+            if le != 10 { e.cad_loops_left[at] = e.cad_loops_left[at] - 1 }
+            for k in 0..(cur + 1) {
+                let st = cur - k
+                let a2 = q * 16 + st
+                if e.cad_lstart[a2] == 1 && (e.cad_count[a2] == 10 || e.cad_starts[a2] < e.cad_count[a2]) {
+                    if e.cad_starts[a2] < 200 { e.cad_starts[a2] = e.cad_starts[a2] + 1 }
+                    return st
                 }
             }
+            return 0
         }
-        e.shared.params[i] = 0.0
+        e.cad_loops_left[at] = le
+    }
+    if cur >= e.cad_end[q].to_u64() {
+        if e.cad_cycle[q] == 0 { return 99 }
+        e.rewind(q)
+        return 0
+    }
+    cur + 1
+}
+
+/// The stage before the current one, for REVERSE and for STEP mode's stop input. Loops are not
+/// followed backwards.
+fn Engine.prev_stage(e: Engine, q: u64) -> u64 {
+    let cur = e.cad_stage[q] % 16
+    if cur == 0 { e.cad_end[q].to_u64() } else { cur - 1 }
+}
+
+/// The first sequencer whose EDIT is lit, or 99.
+fn Engine.edited(e: Engine) -> u64 {
+    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+    for q in 0..4 {
+        if e.shared.params[edits[q]] > 0.5 { return q }
+    }
+    99
+}
+
+/// Show the stage being edited: its buttons light and its knobs take its values.
+pub fn Engine.show_stage(mut e: Engine) {
+    let q = e.edited()
+    if q == 99 { return }
+    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+    let at = q * 16 + stage
+    let kind = e.cad_gate[at].to_u64()
+    for b in 0..6 { e.shared.params[B_CADENCE_OFF + b] = if b == kind { 1.0 } else { 0.0 } }
+    e.shared.params[B_CADENCE_REST] = if kind == 0 { 1.0 } else { 0.0 }
+    e.shared.params[B_CADENCE_DOTTED] = if e.cad_mult[at] == 1 { 1.0 } else { 0.0 }
+    e.shared.params[B_CADENCE_TRIPLET] = if e.cad_mult[at] == 2 { 1.0 } else { 0.0 }
+    e.shared.params[B_CADENCE_SYNC_NEXT] = e.cad_sync[at].to_f64()
+    e.shared.params[B_CADENCE_LOOP_START] = e.cad_lstart[at].to_f64()
+    e.shared.params[B_CADENCE_END] = if e.cad_end[q].to_u64() == stage { 1.0 } else { 0.0 }
+    e.shared.params[B_CADENCE_CYCLE] = e.cad_cycle[q].to_f64()
+    e.shared.params[K_CADENCE_VOLTAGE] = e.cad_table[at] / 10.0
+    e.shared.params[K_CADENCE_CENTS] = 0.5 + e.cad_cents[at] / 0.1
+    e.shared.params[K_CADENCE_INTERVAL] = (e.cad_len[at] - 1).to_f64() / 7.0
+    e.shared.params[K_CADENCE_LOOP_END] = e.cad_loop[at].to_f64() / 10.0
+    e.shared.params[K_CADENCE_START_COUNT] = (e.cad_count[at] - 1).to_f64() / 9.0
+}
+
+/// Copy every stage and setting of sequencer `from` to sequencer `to`.
+fn Engine.copy_sequence(mut e: Engine, from: u64, to: u64) {
+    for st in 0..16 {
+        let a = from * 16 + st
+        let b = to * 16 + st
+        e.cad_table[b] = e.cad_table[a]
+        e.cad_cents[b] = e.cad_cents[a]
+        e.cad_len[b] = e.cad_len[a]
+        e.cad_gate[b] = e.cad_gate[a]
+        e.cad_mult[b] = e.cad_mult[a]
+        e.cad_sync[b] = e.cad_sync[a]
+        e.cad_lstart[b] = e.cad_lstart[a]
+        e.cad_loop[b] = e.cad_loop[a]
+        e.cad_count[b] = e.cad_count[a]
+    }
+    e.cad_end[to] = e.cad_end[from]
+    e.cad_cycle[to] = e.cad_cycle[from]
+}
+
+/// Everything CADENCE does when one of its controls is set to `v`.
+fn Engine.cadence_edit(mut e: Engine, i: u64, v: f64) {
+    if i < K_CADENCE_TEMPO || i > B_CADENCE_PASTE_STAGE { return }
+    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+    let runs: [u64; 4] = [B_CADENCE_RUN_A, B_CADENCE_RUN_B, B_CADENCE_RUN_C, B_CADENCE_RUN_D]
+    let on = v > 0.5
+    // RUN: the stage the sequencer stands on starts again, with its pulse.
+    for q in 0..4 {
+        if i == runs[q] && on { e.enter(q, e.cad_stage[q], false) }
+    }
+    // The six modes are one choice.
+    if i >= B_CADENCE_NORMAL && i <= B_CADENCE_MIDI {
+        for b in B_CADENCE_NORMAL..(B_CADENCE_MIDI + 1) { e.shared.params[b] = if b == i { 1.0 } else { 0.0 } }
+        return
+    }
+    if i == K_CADENCE_STAGE || i == B_CADENCE_EDIT_A || i == B_CADENCE_EDIT_B || i == B_CADENCE_EDIT_C || i == B_CADENCE_EDIT_D {
         e.show_stage()
-        return true
+        return
     }
-    if i == B_CADENCE_COPY_STAGE {
-        let taken = false
-        for q in 0..4 {
-            if !taken && e.shared.params[edits[q]] > 0.5 {
-                let at = q * 16 + stage
-                e.cad_clip = [e.cad_table[at], e.cad_len[at].to_f64(), e.cad_gate[at].to_f64(), e.cad_cents[at]]
-                taken = true
+    // COPY SEQ: press, light the destination's EDIT, press again.
+    if i == B_CADENCE_COPY_SEQ {
+        if e.cad_copy == 0 {
+            let q = e.edited()
+            if q != 99 { e.cad_copy = q + 1 }
+            e.shared.params[i] = if q != 99 { 1.0 } else { 0.0 }
+        } else {
+            let from = e.cad_copy - 1
+            for q in 0..4 {
+                if q != from && e.shared.params[edits[q]] > 0.5 { e.copy_sequence(from, q) }
             }
+            e.cad_copy = 0
+            e.shared.params[i] = 0.0
+            e.show_stage()
         }
-        e.shared.params[i] = 0.0
-        return true
+        return
     }
-    if i == B_CADENCE_PASTE_STAGE {
-        for q in 0..4 {
-            if e.shared.params[edits[q]] > 0.5 {
-                let at = q * 16 + stage
+    // Everything below writes the selected stage of every sequencer whose EDIT is lit.
+    for q in 0..4 {
+        if e.shared.params[edits[q]] > 0.5 {
+            let at = q * 16 + stage
+            if i == K_CADENCE_VOLTAGE { e.cad_table[at] = 10.0 * v }
+            if i == K_CADENCE_CENTS { e.cad_cents[at] = 0.1 * (v - 0.5) }
+            if i == K_CADENCE_INTERVAL { e.cad_len[at] = 1 + (v * 7.0 + 0.5).to_u8() }
+            if i == K_CADENCE_LOOP_END {
+                e.cad_loop[at] = (v * 10.0 + 0.5).to_u8()
+                e.cad_loops_left[at] = e.cad_loop[at]
+            }
+            if i == K_CADENCE_START_COUNT { e.cad_count[at] = 1 + (v * 9.0 + 0.5).to_u8() }
+            if on && ((i >= B_CADENCE_OFF && i <= B_CADENCE_FULL) || i == B_CADENCE_REST) {
+                e.cad_gate[at] = if i == B_CADENCE_REST { 0 } else { (i - B_CADENCE_OFF).to_u8() }
+            }
+            if i == B_CADENCE_DOTTED { e.cad_mult[at] = if on { 1 } else { 0 } }
+            if i == B_CADENCE_TRIPLET { e.cad_mult[at] = if on { 2 } else { 0 } }
+            if i == B_CADENCE_SYNC_NEXT { e.cad_sync[at] = if on { 1 } else { 0 } }
+            if i == B_CADENCE_LOOP_START { e.cad_lstart[at] = if on { 1 } else { 0 } }
+            if i == B_CADENCE_END && on { e.cad_end[q] = stage.to_u8() }
+            if i == B_CADENCE_CYCLE { e.cad_cycle[q] = if on { 1 } else { 0 } }
+            if i == B_CADENCE_CLEAR_SEQ && on {
+                for st in 0..16 {
+                    let a = q * 16 + st
+                    e.cad_table[a] = 0.0
+                    e.cad_cents[a] = 0.0
+                    e.cad_len[a] = 1
+                    e.cad_gate[a] = 1
+                    e.cad_mult[a] = 0
+                    e.cad_sync[a] = 0
+                    e.cad_lstart[a] = 0
+                    e.cad_loop[a] = 0
+                    e.cad_count[a] = 10
+                }
+                e.cad_end[q] = 15
+                e.cad_cycle[q] = 1
+                e.rewind(q)
+            }
+            if i == B_CADENCE_PASTE_STAGE && on {
                 e.cad_table[at] = e.cad_clip[0]
                 e.cad_len[at] = e.cad_clip[1].to_u8()
                 e.cad_gate[at] = e.cad_clip[2].to_u8()
                 e.cad_cents[at] = e.cad_clip[3]
+                e.cad_mult[at] = e.cad_clip[4].to_u8()
+                e.cad_loop[at] = e.cad_clip[5].to_u8()
+                e.cad_count[at] = e.cad_clip[6].to_u8()
+                e.cad_sync[at] = e.cad_clip[7].to_u8()
+                e.cad_lstart[at] = e.cad_clip[8].to_u8()
             }
         }
-        e.shared.params[i] = 0.0
-        e.show_stage()
-        return true
     }
-    false
+    if i == B_CADENCE_COPY_STAGE && on {
+        let q = e.edited()
+        if q != 99 {
+            let at = q * 16 + stage
+            e.cad_clip = [e.cad_table[at], e.cad_len[at].to_f64(), e.cad_gate[at].to_f64(), e.cad_cents[at], e.cad_mult[at].to_f64(),
+                e.cad_loop[at].to_f64(), e.cad_count[at].to_f64(), e.cad_sync[at].to_f64(), e.cad_lstart[at].to_f64()]
+        }
+    }
+    // Momentary buttons let go, and the lights follow the stage.
+    if i == B_CADENCE_CLEAR_SEQ || i == B_CADENCE_COPY_STAGE || i == B_CADENCE_PASTE_STAGE { e.shared.params[i] = 0.0 }
+    if i >= B_CADENCE_SYNC_NEXT && i != B_CADENCE_REVERSE { e.show_stage() }
 }
 
+/// One oversampled tick of the four sequencers.
 fn Engine.cadence(mut e: Engine) {
-    let bpm = 30.0 * spacelab.dsp.exp2(3.321928094887362 * clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
-    let div = spacelab.dsp.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
-    e.cad_phase = e.cad_phase + bpm / 60.0 * div / e.shared.sr2
-    let step = e.cad_phase >= 1.0
-    if step { e.cad_phase = e.cad_phase - 1.0 }
-    let last = 1 + (clamp01(e.shared.params[K_CADENCE_LOOP_END]) * 15.0 + 0.5).to_u64()
+    let mode: u64 = 0
+    for b in 0..6 {
+        if e.shared.params[B_CADENCE_NORMAL + b] > 0.5 { mode = b }
+    }
+    let step = e.clock_hz() / e.shared.sr2
     let reverse = e.shared.params[B_CADENCE_REVERSE] > 0.5
+    let delay = e.shared.params[K_CADENCE_DELAY]
     let runs: [u64; 4] = [B_CADENCE_RUN_A, B_CADENCE_RUN_B, B_CADENCE_RUN_C, B_CADENCE_RUN_D]
     for q in 0..4 {
         let start = e.voices[0].inp[I_CADENCE_START_A + 2 * q]
         let stop = e.voices[0].inp[I_CADENCE_STOP_A + 2 * q]
-        if start > 2.5 && e.cad_trig[2 * q] <= 2.5 {
-            e.cad_run[q] = 1
-            e.cad_stage[q] = if reverse { last - 1 } else { 0 }
-            e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
-            e.cad_pulse[q] = e.stage_pulse(q, bpm / 60.0 * div)
-        }
-        if stop > 2.5 && e.cad_trig[2 * q + 1] <= 2.5 { e.cad_run[q] = 0 }
+        let started = start > 2.5 && e.cad_trig[2 * q] <= 2.5
+        let stopped = stop > 2.5 && e.cad_trig[2 * q + 1] <= 2.5
         e.cad_trig[2 * q] = start
         e.cad_trig[2 * q + 1] = stop
-        if step && (e.shared.params[runs[q]] > 0.5 || e.cad_run[q] == 1) {
-            if e.cad_left[q] > 1 {
-                e.cad_left[q] = e.cad_left[q] - 1
+        let picked = (clamp01(stop / 10.0) * 15.0 + 0.5).to_u64()
+        let clocked = if mode == 0 {
+            // NORMAL: start runs it (after DELAY from the first stage, or from here with no delay).
+            if started {
+                if delay < 0.005 {
+                    e.cad_run[q] = 1
+                } else {
+                    e.cad_run[q] = 0
+                    e.cad_wait[q] = 1 + ((0.01 + 0.98 * delay) * e.shared.sr2).to_u64()
+                }
+            }
+            if stopped {
+                e.cad_run[q] = 0
+                e.cad_wait[q] = 0
+            }
+            if e.cad_wait[q] > 0 {
+                e.cad_wait[q] = e.cad_wait[q] - 1
+                if e.cad_wait[q] == 0 {
+                    e.rewind(q)
+                    e.enter(q, if reverse { e.cad_end[q].to_u64() } else { 0 }, true)
+                    e.cad_run[q] = 1
+                }
+            }
+            e.shared.params[runs[q]] > 0.5 || e.cad_run[q] == 1
+        } else if mode == 5 {
+            // MIDI: the host's clock, and the inputs are ignored.
+            e.shared.params[runs[q]] > 0.5
+        } else {
+            if mode == 1 {
+                // STEP: start goes one stage on, stop one back.
+                if started {
+                    let nx = e.next_stage(q)
+                    e.enter(q, if nx == 99 { 0 } else { nx }, true)
+                }
+                if stopped { e.enter(q, e.prev_stage(q), true) }
+            } else if mode == 2 {
+                // JUMP: start goes one stage on, stop skips to the next loop start, or the beginning.
+                if started {
+                    let nx = e.next_stage(q)
+                    e.enter(q, if nx == 99 { 0 } else { nx }, true)
+                }
+                if stopped {
+                    let target: u64 = 0
+                    for k in 0..16 {
+                        let st = 15 - k
+                        if st > e.cad_stage[q] && e.cad_lstart[q * 16 + st] == 1 { target = st }
+                    }
+                    e.enter(q, target, true)
+                }
+            } else if mode == 3 {
+                // SAMPLE: a start pulse reads the stop input and goes to the matching stage.
+                if started { e.enter(q, picked, true) }
             } else {
-                let cur = e.cad_stage[q] % last
-                e.cad_stage[q] = if reverse { (cur + last - 1) % last } else { (cur + 1) % last }
-                e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
-                e.cad_pulse[q] = e.stage_pulse(q, bpm / 60.0 * div)
+                // DIRECT: the stop input picks the stage all the time; start held high freezes it.
+                if start <= 2.5 && picked != e.cad_stage[q] { e.enter(q, picked, true) }
+            }
+            false
+        }
+        if clocked {
+            e.cad_time[q] = e.cad_time[q] - step
+            if e.cad_time[q] <= 0.0 {
+                let nx = if reverse { e.prev_stage(q) } else { e.next_stage(q) }
+                if nx == 99 {
+                    // Played once: stop, and let the RUN button go.
+                    e.cad_run[q] = 0
+                    e.shared.params[runs[q]] = 0.0
+                    e.cad_time[q] = 0.0
+                } else {
+                    e.enter(q, nx, true)
+                }
             }
         }
         e.shared.cad_out[2 * q] = if e.cad_pulse[q] > 0 { 10.0 } else { 0.0 }

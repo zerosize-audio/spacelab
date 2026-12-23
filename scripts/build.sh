@@ -19,6 +19,8 @@ case "$(uname -s)" in
     cp scripts/Info.plist build/SpaceLab.clap/Contents/Info.plist
     mkdir -p build/SpaceLab.clap/Contents/Resources
     cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb assets/font.a8 build/SpaceLab.clap/Contents/Resources/
+    # Apple Silicon only loads signed code; an ad hoc signature is enough for a local build.
+    codesign --force --sign - build/SpaceLab.clap
     ;;
   *)
     "$CC" -shared -o build/SpaceLab.clap -Wl,--whole-archive build/libspacelab.a -Wl,--no-whole-archive \

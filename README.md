@@ -1,120 +1,154 @@
 # SpaceLab
 
-A patchable modular synthesizer plugin (CLAP), written in [Blood](https://github.com/anomalyco/blood).
+[![build](https://github.com/zerosize-audio/spacelab/actions/workflows/build.yml/badge.svg)](https://github.com/zerosize-audio/spacelab/actions/workflows/build.yml)
 
-Status: **early scaffolding that plays**. The plugin loads, takes notes and parameter automation
-sample-accurately, runs ten modules with cables across four voices, and saves and restores its
-state. The editor exists as a model (hit testing, mouse interaction, a software compositor that
-draws the panel) but is not yet shown in a window, and the sound engine is a placeholder for
-the one the spec describes. See "What is and is not done".
+A patchable modular synthesizer plugin, written in [Blood](https://github.com/anomalyco/blood).
+Ten modules, 176 sockets, cables you drag between them, four voices. CLAP first; VST3 through a
+wrapper.
+
+![The SpaceLab panel, as the plugin's own compositor draws it](docs/editor.jpg)
+
+**Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
+that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
+macOS only and is new, and the sound will change. Read [What works and what does not](#what-works-and-what-does-not)
+before relying on it.
+
+SpaceLab is an independent project in the tradition of West Coast modular synthesis. It is not
+affiliated with or endorsed by any hardware maker. Its panel artwork, names and legends are its
+own.
+
+## Modules
+
+| Module | What it is |
+|---|---|
+| HELIX | Complex oscillator: principal and modulation oscillators, wave folder, FM, AM, sync |
+| PRISM | Wavetable oscillator with two table banks and a modulation oscillator |
+| FLUX | Random voltages, noise, sample and hold, slew |
+| SIDEBAND | Frequency shifter and balanced modulator |
+| APERTURE | Four low-pass gates with a mix output |
+| ARC | Four envelope generators, with quadrature pairs |
+| CADENCE | Four sixteen-stage sequencers with loops, modes and a shared clock |
+| RELAY | Note buses, MIDI controller buses, thirty presets |
+| VECTOR | Per-note expression, arpeggiator, voice count and assignment |
+| DOCK | Mixer, outputs, external input with preamp and envelope follower |
+
+Audio runs at ±5 V and control at 0 to 10 V. Pitch is 1.2 V per octave. Audio sockets and
+control sockets look different, and any output can feed several inputs.
+
+## Install
+
+Pre-release builds are on the [releases page](https://github.com/zerosize-audio/spacelab/releases).
+
+- **macOS (Apple Silicon):** copy `SpaceLab.clap` to `~/Library/Audio/Plug-Ins/CLAP/`. The
+  build is signed ad hoc and not notarised, so clear the quarantine flag first:
+  `xattr -dr com.apple.quarantine SpaceLab.clap`.
+- **Linux (x86-64):** copy `SpaceLab.clap` and the folder `SpaceLab.clap.assets` to `~/.clap/`.
+  There is no editor window on Linux yet; the host's generic parameter view works.
+- **VST3:** `SpaceLab.vst3` is a thin wrapper that loads the CLAP, so install the CLAP too.
 
 ## Build
 
-Needs Blood 0.0.19 and Clang 16 or newer.
+Needs Blood 0.0.19, Clang 16 or newer, and Python 3 with Pillow (for the editor's image files).
 
-    sh scripts/build.sh
-
-- macOS (Apple Silicon): produces the bundle `build/SpaceLab.clap`. Copy it to
-  `~/Library/Audio/Plug-Ins/CLAP/`. **Not yet built or run on macOS**: everything so far was
-  built and tested on Linux x86-64.
-- Linux: produces `build/SpaceLab.clap`. Copy it to `~/.clap/`.
+    sh scripts/build.sh          # build/SpaceLab.clap
+    sh scripts/build_vst3.sh     # optional: build/vst3/.../SpaceLab.vst3 (needs CMake and git)
 
 ## Test
 
-    python3 scripts/make_assets.py    # once: raw pixel files for the editor tests (needs Pillow)
-    blood test                        # 23 unit tests, including a zero-allocation check on rendering
-    sh scripts/build.sh
+    blood test
     clang -O1 -Ithird_party/clap-include host/host.c host/panel_points.c -o build/host -ldl -lm
-    ./build/host && python3 host/check_render.py
+    ./build/host && python3 host/check_render.py     # needs numpy
 
-`host/host.c` loads the plugin the way a CLAP host does, plays notes, edits cables, round-trips
-state and writes `build/render.wav`. `host/check_render.py` measures pitch, onset, release,
-harmonics and aliasing in that file.
+`blood test` runs the unit tests, including checks that rendering never allocates.
+`host/host.c` loads the plugin the way a CLAP host does: it plays notes, edits cables, drags a
+knob through the editor, round-trips the state and writes `build/render.wav`.
+`host/check_render.py` measures pitch, onset, release, harmonics and aliasing in that file.
+On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/Contents/MacOS/SpaceLab`
+(and drop `-ldl`).
+
+## What works and what does not
+
+**Works, and is tested in CI**
+
+- CLAP: stereo out, stereo in (to DOCK's external input), notes, MIDI, note expression, pitch
+  bend, pressure, controllers, host tempo, 194 automatable controls, sample-accurate events.
+- State: every control, every cable, thirty preset slots, CADENCE's sequences and RELAY's
+  controller numbers.
+- Patching: cables are edited through a lock-free queue, so the editor never touches the engine
+  while audio runs.
+- All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
+  spec closely; the others are simpler than the spec in places (below).
+- HELIX's principal oscillator is a Blood port of the sine and shaped-sine path of
+  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): through-zero FM and deep folding are
+  projected onto the band and do not alias.
+- APERTURE's gates filter through a Blood port of the circuit and collocation step of
+  [EXCO](https://github.com/zerosize-audio/exco).
+- The editor's drawing: the rendered panel, 64-frame knob strips, switches, lit buttons,
+  displays, lamps, a level meter and cables, composed in software.
+
+**New and lightly tested**
+
+- The macOS editor window (`src/gui.blood`): a layer-backed view made through the Objective-C
+  runtime. CI builds and links it; nobody has yet used it in a DAW.
+- The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux. On macOS it is built
+  but not validated.
+
+**Not done**
+
+- The engine the spec describes. Signals are plain samples at twice the host rate and a cable
+  carries the previous sample; the polynomial-and-events signal model and delay-free feedback
+  between modules are not started.
+- The rest of CB-SPMP (saw, triangle, pulse, sync, exact events) and of EXCO (exact edges,
+  step-size control, the error check, high-pass poles, response mixes). PRISM and HELIX's
+  modulation oscillator are naive.
+- HELIX's folder uses CB-SPMP's cell table, which does not yet match the measured targets in
+  `docs/module-specs.md`.
+- A real-time GPU renderer. The software compositor is the fallback the spec allows.
+- An editor window on Linux and Windows. Windows is not built at all.
+- RELAY's note-bus settings, per-module preset recall, and the full display pages.
+- CADENCE does not follow loops when it runs in reverse.
+- Speed: four voices with every module patched run at about 1.3 times real time on a two-core
+  cloud machine. That is too slow, and has not been measured on a Mac.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, cable editing |
+| `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
-| `src/dsp.blood` | Folder, time law and small helpers |
-| `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
-| `src/gui.blood` | CLAP's GUI extension and the macOS view (never run) |
-| `assets/` | Pre-rendered panel plate and knob film strips (64 angles each) |
+| `src/dsp.blood` | Small maths helpers |
+| `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
+| `src/gui.blood` | CLAP's GUI extension and the macOS view |
+| `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 194 controls, 89 inputs, 87 outputs |
+| `panel.json`, `panel_geometry.json` | The panel definition and the position of every part, exported from the design |
+| `assets/` | The rendered panel, knob film strips and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
-| `panel_geometry.json` | Position of every control and socket, exported from the design |
-| `src/panel_gen.blood` | Generated: indices, defaults and names for 194 controls, 89 inputs, 87 outputs |
-| `shim/clap_tables.c` | The one C file: constant tables CLAP needs as exported data |
-| `panel.json` | The panel definition exported from the design |
-| `scripts/gen_panel.py` | Regenerates `panel_gen.blood` and `host/panel_ids.h` from `panel.json` |
-| `host/` | Test host and render checks (test tooling, not shipped) |
-| `third_party/clap-include` | CLAP headers (MIT), used by the C tables and the test host |
+| `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
+| `host/` | Test host and render checks (not shipped) |
+| `scripts/` | Build, packaging and code generation |
+| `docs/module-specs.md` | What each module does, with sources |
+| `third_party/clap-include` | CLAP headers |
 
 ## Where it is not Blood, and why
 
-The rule is everything in Blood; these are the exceptions.
+The rule is everything in Blood. These are the exceptions.
 
-1. `shim/clap_tables.c` (about 100 lines, no headers, no logic beyond one string compare and
-   copying the plugin path). CLAP finds a
-   plugin through the exported **data** symbol `clap_entry` and constant tables of function
-   pointers. Blood 0.0.19 exports functions, not data. Every function in those tables is Blood.
+1. `shim/clap_tables.c`: about 100 lines, no headers, no logic beyond one string compare and
+   copying the plugin path. A host finds a CLAP plugin through the exported data symbol
+   `clap_entry` and constant tables of function pointers. Blood 0.0.19 exports functions, not
+   data. Every function in those tables is Blood.
 2. `scripts/build.sh` links the final binary with the system linker, because Blood's own
-   shared-library link exports functions only and its manifest refuses the linker flags that
-   would keep `clap_entry`.
-3. `scripts/gen_panel.py` and `host/` are development tooling in Python and C.
+   shared-library link exports functions only.
+3. The VST3 binary is the open-source clap-wrapper and Steinberg's VST3 SDK, built unchanged.
+   The instrument stays in the CLAP.
+4. `scripts/`, `tools/` and `host/` are development tooling in shell, Python and C.
 
-## What is and is not done
+## Licence
 
-Done and tested (Linux):
-- CLAP entry, factory, lifecycle, stereo output, stereo input (to DOCK's external input), note
-  input (CLAP notes, MIDI, note expression, pitch bend, pressure, controllers), host tempo, 194
-  automatable controls, state save and load including cables and thirty preset slots.
-- Cable editing through the `spacelab.patch/1` extension, queued so the main thread never
-  touches the engine while audio runs.
-- Engine: HELIX (with sync), PRISM (with sync), FLUX, SIDEBAND, APERTURE, ARC (with quadrature),
-  DOCK (with preamp and envelope follower), RELAY (note buses, controller buses, presets),
-  CADENCE (clock, four sequences, per-stage voltage, cents, length and pulse type, rest,
-  copy, paste and clear, start, stop, reverse), VECTOR
-  (expression, arpeggiator, voice count, assignment, unison spread). A limiter on the output.
-- Editor model: every control and socket is found at its drawn position; knob drags, switch
-  steps, button toggles and cable drags produce actions; a frame composes from the rendered
-  plate, knob strips and cables.
+MIT or Apache-2.0, at your option. See `LICENSE-MIT`, `LICENSE-APACHE` and `THIRD_PARTY.md`.
 
-- The editor is connected to the plugin: the `spacelab.editor/1` extension loads the images,
-  takes mouse events and returns composed frames; knob and cable gestures reach the audio thread
-  through the edit queue and the host is told about control changes (value, begin, end).
-
-- The editor draws switch legends, the six displays, route and activity lamps and DOCK's
-  output meter from live engine state, with a bundled font atlas (Inter SemiBold, OFL).
-- HELIX's principal oscillator is CB-SPMP's sine and shaped-sine path, ported to Blood in
-  `src/cbspmp.blood` (phase stencil, projection tables, quadrature, output ring). Its saw,
-  triangle, pulse, sync and exact-event paths are not ported.
-- APERTURE's gates filter through a scalar port of EXCO in `src/exco.blood`: the saturating
-  cells, input stage, resonance amplifier and output, solved per tick by four-node
-  Gauss-Legendre collocation with no delay in the loop. Exact edges, step-size control, the
-  error check, high-pass poles, response mixes and the SIMD lanes are not ported. APERTURE
-  uses two poles and no resonance; the resonant four-pole path is tested but not on the panel.
-
-Written but never run:
-- **The macOS editor window.** `src/gui.blood` implements CLAP's GUI extension and a layer-backed
-  NSView made through the Objective-C runtime, with a 30 Hz redraw timer and mouse handling. It
-  type-checks and compiles for `macos-arm64` on Linux (up to the final archive step, which needs
-  Apple's `libtool`), but it has not been linked or opened in a host. Expect to debug it.
-
-Not done:
-- The displays show live values, but not yet the full pages the spec describes.
-- The spec's Metal renderer is not started; the software compositor is the spec's fallback path.
-- No editor window on Linux.
-- **The engine is not the spec's engine.** Signals are plain samples at twice the host rate and a
-  cable carries the previous sample. The polynomial-and-events model, delay-free feedback, and
-  the ports of CB-SPMP and EXCO are not started.
-- **HELIX's folder is a placeholder** (CB-SPMP's cell table), which measurements showed does not
-  match the reference.
-- Simplified: CADENCE has no dotted or triplet lengths, sequence copy, or step, jump and sample
-  modes; RELAY's note-bus settings are not wired; presets cover the whole instrument (no
-  per-module RECALL).
-- No VST3. The macOS build has not been attempted on a Mac.
-- CPU: about 1.3x real time for four voices with every module patched on a two-core cloud
-  machine. Too heavy; the engine port is where that gets fixed.
+Module behaviour was researched from published manuals, reviews and public documentation only;
+`docs/module-specs.md` lists the sources. VST is a registered trademark of Steinberg Media
+Technologies GmbH.
