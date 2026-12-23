@@ -170,7 +170,7 @@ static float3 shade(float2 xy, float3 base, constant Cables &u) {
     return mix(base * 0.72, surface, hit_plug > 0.5 ? max(hit_alpha, 0.9) : hit_alpha);
 }
 
-fragment float4 fmain(VOut in, texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]]) {
+fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]]) {
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
     float3 base = panel.sample(smp, in.uv).rgb;
     float2 xy = in.uv * float2(2232.0, 1512.0);

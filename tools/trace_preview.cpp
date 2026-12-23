@@ -61,7 +61,7 @@ template <typename T> struct texture2d {
 
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
-    FILE *f = fopen(argv[1], "rb"); if (!f) return 1;
+    FILE *f = fopen(argv[1], "rb"); if (!f) { printf("FAIL no frame at %s: run the unit tests first\n", argv[1]); return 1; }
     int w, h; if (fscanf(f, "P6 %d %d 255", &w, &h) != 2) return 1; fgetc(f);
     std::vector<unsigned char> in(3 * w * h), out(3 * w * h);
     if (fread(in.data(), 1, in.size(), f) != in.size()) return 1; fclose(f);

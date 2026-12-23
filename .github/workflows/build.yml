@@ -49,7 +49,9 @@ jobs:
         run: python3 scripts/make_assets.py
 
       - name: Unit tests
-        run: blood test
+        run: |
+          mkdir -p build     # the editor tests leave their frames here
+          blood test
 
       - name: Build SpaceLab.clap
         run: sh scripts/build.sh
