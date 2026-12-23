@@ -100,6 +100,9 @@ pub struct Engine {
     cad_pulse: [u64; 4]
     cad_table: [f64; 64]    // 4 sequencers x 16 stage voltages
     cad_len: [u8; 64]       // clock ticks each stage lasts, 1..8
+    cad_gate: [u8; 64]      // pulse of each stage: 0 none, 1 trigger, 2 quarter, 3 half, 4 three quarters, 5 full
+    cad_cents: [f64; 64]    // fine tuning of each stage, volts
+    cad_clip: [f64; 4]      // copied stage: voltage, length, pulse, cents
     cad_left: [u8; 4]       // ticks left in the current stage
     cad_run: [u8; 4]        // started by a START pulse
     cad_trig: [f64; 8]      // START and STOP inputs last tick
@@ -176,6 +179,9 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     let scale: [f64; 8] = [0.0, 0.2, 0.3, 0.5, 0.7, 0.8, 1.0, 1.2]
     for i in 0..64 { e.cad_table[i] = scale[i % 8] + 1.2 * ((i % 16) / 8).to_f64() }
     for i in 0..64 { e.cad_len[i] = 1 }
+    for i in 0..64 { e.cad_gate[i] = 1 }
+    for i in 0..64 { e.cad_cents[i] = 0.0 }
+    e.cad_clip = [0.0, 1.0, 1.0, 0.0]
     for i in 0..4 {
         e.cad_left[i] = 1
         e.cad_run[i] = 0
@@ -542,6 +548,16 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
         }
         e.release_relay_buttons()
         return
+    }
+    if v > 0.5 && e.cadence_button(i) { return }
+    if i == K_CADENCE_STAGE || (i >= B_CADENCE_EDIT_A && i <= B_CADENCE_EDIT_D && (i - B_CADENCE_EDIT_A) % 2 == 0) { e.show_stage() }
+    // CENTS tunes the selected stage by up to half a semitone either way.
+    if i == K_CADENCE_CENTS {
+        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 { e.cad_cents[q * 16 + stage] = 0.1 * (v - 0.5) }
+        }
     }
     if i == K_CADENCE_INTERVAL {
         let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
@@ -959,6 +975,87 @@ fn Voice.tick(mut v: Voice, s: Shared) -> (f64, f64) {
 
 /// CADENCE, shared by all voices: a clock and four sequences of stage voltages and lengths.
 /// START and STOP pulses and CLOCK CV are read from the first voice's sockets.
+/// Length in oversampled ticks of the pulse the current stage of sequencer `q` sends, at a
+/// clock of `hz` steps a second: 5 ms for a trigger, else a share of the stage's length.
+fn Engine.stage_pulse(e: Engine, q: u64, hz: f64) -> u64 {
+    let at = q * 16 + e.cad_stage[q] % 16
+    let kind = e.cad_gate[at]
+    if kind == 0 { return 0 }
+    if kind == 1 { return (0.005 * e.shared.sr2).to_u64() }
+    let whole = e.cad_len[at].to_f64() * e.shared.sr2 / std.f64.max(hz, 0.01)
+    // A full-length pulse stops one millisecond short, so the next stage has an edge.
+    let share = if kind == 5 { 1.0 } else { (kind - 1).to_f64() * 0.25 }
+    std.f64.max(whole * share - 0.001 * e.shared.sr2, 1.0).to_u64()
+}
+
+/// Light the pulse button that belongs to the stage being edited.
+fn Engine.show_stage(mut e: Engine) {
+    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+    let kind: u64 = 99
+    for q in 0..4 {
+        if kind == 99 && e.shared.params[edits[q]] > 0.5 { kind = e.cad_gate[q * 16 + stage].to_u64() }
+    }
+    for b in 0..6 { e.shared.params[B_CADENCE_OFF + b] = if b == kind { 1.0 } else { 0.0 } }
+    e.shared.params[B_CADENCE_REST] = if kind == 0 { 1.0 } else { 0.0 }
+}
+
+/// CADENCE's stage buttons. Returns true when `i` was one of them.
+fn Engine.cadence_button(mut e: Engine, i: u64) -> bool {
+    let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+    let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+    if (i >= B_CADENCE_OFF && i <= B_CADENCE_FULL) || i == B_CADENCE_REST {
+        let kind = if i == B_CADENCE_REST { 0 } else { (i - B_CADENCE_OFF).to_u8() }
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 { e.cad_gate[q * 16 + stage] = kind }
+        }
+        e.show_stage()
+        return true
+    }
+    if i == B_CADENCE_CLEAR_SEQ {
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 {
+                for st in 0..16 {
+                    e.cad_table[q * 16 + st] = 0.0
+                    e.cad_cents[q * 16 + st] = 0.0
+                    e.cad_len[q * 16 + st] = 1
+                    e.cad_gate[q * 16 + st] = 1
+                }
+            }
+        }
+        e.shared.params[i] = 0.0
+        e.show_stage()
+        return true
+    }
+    if i == B_CADENCE_COPY_STAGE {
+        let taken = false
+        for q in 0..4 {
+            if !taken && e.shared.params[edits[q]] > 0.5 {
+                let at = q * 16 + stage
+                e.cad_clip = [e.cad_table[at], e.cad_len[at].to_f64(), e.cad_gate[at].to_f64(), e.cad_cents[at]]
+                taken = true
+            }
+        }
+        e.shared.params[i] = 0.0
+        return true
+    }
+    if i == B_CADENCE_PASTE_STAGE {
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 {
+                let at = q * 16 + stage
+                e.cad_table[at] = e.cad_clip[0]
+                e.cad_len[at] = e.cad_clip[1].to_u8()
+                e.cad_gate[at] = e.cad_clip[2].to_u8()
+                e.cad_cents[at] = e.cad_clip[3]
+            }
+        }
+        e.shared.params[i] = 0.0
+        e.show_stage()
+        return true
+    }
+    false
+}
+
 fn Engine.cadence(mut e: Engine) {
     let bpm = 30.0 * std.f64.pow(10.0, clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
     let div = std.f64.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
@@ -975,7 +1072,7 @@ fn Engine.cadence(mut e: Engine) {
             e.cad_run[q] = 1
             e.cad_stage[q] = if reverse { last - 1 } else { 0 }
             e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
-            e.cad_pulse[q] = (0.005 * e.shared.sr2).to_u64()
+            e.cad_pulse[q] = e.stage_pulse(q, bpm / 60.0 * div)
         }
         if stop > 2.5 && e.cad_trig[2 * q + 1] <= 2.5 { e.cad_run[q] = 0 }
         e.cad_trig[2 * q] = start
@@ -987,11 +1084,11 @@ fn Engine.cadence(mut e: Engine) {
                 let cur = e.cad_stage[q] % last
                 e.cad_stage[q] = if reverse { (cur + last - 1) % last } else { (cur + 1) % last }
                 e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
-                e.cad_pulse[q] = (0.005 * e.shared.sr2).to_u64()
+                e.cad_pulse[q] = e.stage_pulse(q, bpm / 60.0 * div)
             }
         }
         e.shared.cad_out[2 * q] = if e.cad_pulse[q] > 0 { 10.0 } else { 0.0 }
-        e.shared.cad_out[2 * q + 1] = e.cad_table[q * 16 + e.cad_stage[q] % 16]
+        e.shared.cad_out[2 * q + 1] = e.cad_table[q * 16 + e.cad_stage[q] % 16] + e.cad_cents[q * 16 + e.cad_stage[q] % 16]
         if e.cad_pulse[q] > 0 { e.cad_pulse[q] = e.cad_pulse[q] - 1 }
     }
 }

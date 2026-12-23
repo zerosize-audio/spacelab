@@ -75,7 +75,8 @@ Done and tested (Linux):
   touches the engine while audio runs.
 - Engine: HELIX (with sync), PRISM (with sync), FLUX, SIDEBAND, APERTURE, ARC (with quadrature),
   DOCK (with preamp and envelope follower), RELAY (note buses, controller buses, presets),
-  CADENCE (clock, four sequences, stage voltage and length, start, stop, reverse), VECTOR
+  CADENCE (clock, four sequences, per-stage voltage, cents, length and pulse type, rest,
+  copy, paste and clear, start, stop, reverse), VECTOR
   (expression, arpeggiator, voice count, assignment, unison spread). A limiter on the output.
 - Editor model: every control and socket is found at its drawn position; knob drags, switch
   steps, button toggles and cable drags produce actions; a frame composes from the rendered
@@ -111,7 +112,7 @@ Not done:
   the ports of CB-SPMP and EXCO are not started.
 - **HELIX's folder is a placeholder** (CB-SPMP's cell table), which measurements showed does not
   match the reference.
-- Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use twelve
+- Simplified: CADENCE has no dotted or triplet lengths, sequence copy, step, jump or sample modes, and its stage tables are not saved with the state; RELAY's controller buses use twelve
   fixed MIDI controller numbers; presets cover the whole instrument (no per-module RECALL).
 - No VST3. The macOS build has not been attempted on a Mac.
 - CPU: about 1.3x real time for four voices with every module patched on a two-core cloud
