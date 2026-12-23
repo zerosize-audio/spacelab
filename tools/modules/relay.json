@@ -1,0 +1,851 @@
+{
+ "id": "relay",
+ "name": "RELAY",
+ "reference": "225e",
+ "tag": "Host notes, controllers, clock and presets",
+ "width": 640,
+ "sections": [
+  {
+   "title": "NOTE BUSES",
+   "rows": [
+    {
+     "type": "display",
+     "left": "BUS A  CH 1  MONO",
+     "right": "XPOSE 0  FINE 0  VEL LIN"
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "NOTE BUS",
+       "value": 0
+      },
+      {
+       "label": "NOTE CHAN",
+       "value": 0.0625
+      },
+      {
+       "label": "MONO/POLY",
+       "value": 0
+      },
+      {
+       "label": "XPOSE",
+       "value": 0.5
+      },
+      {
+       "label": "FINE",
+       "value": 0
+      },
+      {
+       "label": "VEL CURVE",
+       "value": 0
+      },
+      {
+       "label": "BEND RANGE",
+       "value": 0.0417
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PITCH A",
+       "dir": "out"
+      },
+      {
+       "label": "VEL A",
+       "dir": "out"
+      },
+      {
+       "label": "GATE A",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH B",
+       "dir": "out"
+      },
+      {
+       "label": "VEL B",
+       "dir": "out"
+      },
+      {
+       "label": "GATE B",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH C",
+       "dir": "out"
+      },
+      {
+       "label": "VEL C",
+       "dir": "out"
+      },
+      {
+       "label": "GATE C",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH D",
+       "dir": "out"
+      },
+      {
+       "label": "VEL D",
+       "dir": "out"
+      },
+      {
+       "label": "GATE D",
+       "dir": "out"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PITCH E",
+       "dir": "out"
+      },
+      {
+       "label": "VEL E",
+       "dir": "out"
+      },
+      {
+       "label": "GATE E",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH F",
+       "dir": "out"
+      },
+      {
+       "label": "VEL F",
+       "dir": "out"
+      },
+      {
+       "label": "GATE F",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH G",
+       "dir": "out"
+      },
+      {
+       "label": "VEL G",
+       "dir": "out"
+      },
+      {
+       "label": "GATE G",
+       "dir": "out"
+      },
+      {
+       "label": "PITCH H",
+       "dir": "out"
+      },
+      {
+       "label": "VEL H",
+       "dir": "out"
+      },
+      {
+       "label": "GATE H",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "CONTROLLERS + CLOCK",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "CTRL BUS",
+       "value": 0
+      },
+      {
+       "label": "CTRL CHAN",
+       "value": 0.0588
+      },
+      {
+       "label": "SOURCE A",
+       "value": 0.0231
+      },
+      {
+       "label": "SOURCE B",
+       "value": 0.0077
+      },
+      {
+       "label": "COUNT",
+       "value": 0
+      },
+      {
+       "label": "LENGTH",
+       "value": 0.3333
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "1A",
+       "dir": "out"
+      },
+      {
+       "label": "1B",
+       "dir": "out"
+      },
+      {
+       "label": "2A",
+       "dir": "out"
+      },
+      {
+       "label": "2B",
+       "dir": "out"
+      },
+      {
+       "label": "3A",
+       "dir": "out"
+      },
+      {
+       "label": "3B",
+       "dir": "out"
+      },
+      {
+       "label": "4A",
+       "dir": "out"
+      },
+      {
+       "label": "4B",
+       "dir": "out"
+      },
+      {
+       "label": "5A",
+       "dir": "out"
+      },
+      {
+       "label": "5B",
+       "dir": "out"
+      },
+      {
+       "label": "6A",
+       "dir": "out"
+      },
+      {
+       "label": "6B",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "PRESETS",
+   "rows": [
+    {
+     "type": "display",
+     "left": "07 LOW TIDE",
+     "right": "SLOT 08  EMPTY"
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "PRESET",
+       "value": 0.2414
+      },
+      {
+       "label": "PROG CHAN",
+       "value": 0.0625
+      },
+      {
+       "label": "FROM",
+       "value": 0
+      },
+      {
+       "label": "TO",
+       "value": 0.5172
+      },
+      {
+       "label": "SPAN",
+       "value": 0.4828
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "STORE",
+       "lit": false
+      },
+      {
+       "label": "RECALL",
+       "lit": false
+      },
+      {
+       "label": "PREV",
+       "lit": false
+      },
+      {
+       "label": "NEXT",
+       "lit": false
+      },
+      {
+       "label": "COPY",
+       "lit": false
+      },
+      {
+       "label": "SWAP",
+       "lit": false
+      },
+      {
+       "label": "REMOTE",
+       "lit": true
+      },
+      {
+       "label": "REM ALL",
+       "lit": false
+      },
+      {
+       "label": "RESET",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PREV IN",
+       "dir": "in"
+      },
+      {
+       "label": "NEXT IN",
+       "dir": "in"
+      },
+      {
+       "label": "PICK CV",
+       "dir": "in"
+      },
+      {
+       "label": "PICK TRIG",
+       "dir": "in"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "DISPLAY: NOTE BUSES",
+   "function": "Readout of the note bus being edited, plus a temporary value readout for whichever NOTE BUSES or CONTROLLERS knob was touched last.",
+   "range": "text",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "NOTE BUS",
+   "function": "Chooses which of the eight note buses the other knobs in this section edit. It does not change routing; the chosen bus's three jacks are highlighted.",
+   "range": "A-H, 8 steps",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "NOTE CHAN",
+   "function": "MIDI channel the selected bus listens to. Several buses may listen to the same channel. OFF silences the bus.",
+   "range": "OFF, 1-16",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "MONO/POLY",
+   "function": "Two-position stepped knob, set per bus. MONO: a new note replaces the held one. POLY: the bus joins the voice pool of its group (A-D or E-H) with other POLY buses on the same channel.",
+   "range": "MONO, POLY; up to 4 voices per group; default MONO",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "XPOSE",
+   "function": "Shifts the selected bus's incoming notes in semitones.",
+   "range": "-24 to +24 semitones",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "FINE",
+   "function": "Raises the selected bus's pitch in cents; 0 is A = 440 Hz. The last step (OSC) hands fine tuning to the oscillator's own knob. The reference applies this to buses A-D only; RELAY applies it to all eight.",
+   "range": "0-99 cents, OSC",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "VEL CURVE",
+   "function": "Shape applied to velocity on the selected bus; falling shapes allow crossfades between two buses. The set of shapes is our own because the public guide does not name them.",
+   "range": "LINEAR (default), SOFT, HARD, FIXED, REV LINEAR, REV SOFT, REV HARD",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "BEND RANGE",
+   "function": "Semitones added at full pitch bend. A SpaceLab addition: the reference folds bend into pitch for its internal buses but documents no range control.",
+   "range": "0-48 semitones, default 2",
+   "source": "SpaceLab design choice"
+  },
+  {
+   "label": "PITCH A",
+   "function": "Pitch voltage, bus A.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL A",
+   "function": "Velocity voltage, bus A, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE A",
+   "function": "Note pulse and hold, bus A.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH B",
+   "function": "Pitch voltage, bus B.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL B",
+   "function": "Velocity voltage, bus B, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE B",
+   "function": "Note pulse and hold, bus B.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH C",
+   "function": "Pitch voltage, bus C.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL C",
+   "function": "Velocity voltage, bus C, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE C",
+   "function": "Note pulse and hold, bus C.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH D",
+   "function": "Pitch voltage, bus D.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL D",
+   "function": "Velocity voltage, bus D, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE D",
+   "function": "Note pulse and hold, bus D.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH E",
+   "function": "Pitch voltage, bus E.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL E",
+   "function": "Velocity voltage, bus E, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE E",
+   "function": "Note pulse and hold, bus E.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH F",
+   "function": "Pitch voltage, bus F.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL F",
+   "function": "Velocity voltage, bus F, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE F",
+   "function": "Note pulse and hold, bus F.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH G",
+   "function": "Pitch voltage, bus G.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL G",
+   "function": "Velocity voltage, bus G, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE G",
+   "function": "Note pulse and hold, bus G.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PITCH H",
+   "function": "Pitch voltage, bus H.",
+   "range": "1.2 V/oct, 0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL H",
+   "function": "Velocity voltage, bus H, after its curve.",
+   "range": "0-10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "GATE H",
+   "function": "Note pulse and hold, bus H.",
+   "range": "10 V spike, 5 V hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CTRL BUS",
+   "function": "Chooses which of the six controller buses the other knobs in this section edit.",
+   "range": "1-6 (reference J, K, L, M, N, P)",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "CTRL CHAN",
+   "function": "Channel the selected controller bus listens to. The step after 16 turns the bus into a clock divider.",
+   "range": "OFF, 1-16, CLOCK",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "SOURCE A",
+   "function": "What output A of the selected controller bus follows. Ignored while the bus is in CLOCK. START, STOP and RUN are SpaceLab additions that expose host transport on a jack.",
+   "range": "BEND, AFTERTOUCH, CC 0-125, START, STOP, RUN",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "SOURCE B",
+   "function": "What output B of the selected controller bus follows. Ignored while the bus is in CLOCK. START, STOP and RUN are SpaceLab additions that expose host transport on a jack.",
+   "range": "BEND, AFTERTOUCH, CC 0-125, START, STOP, RUN",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "COUNT",
+   "function": "Clock only: how many note lengths pass between pulses.",
+   "range": "1-8",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "LENGTH",
+   "function": "Clock only: the note length being counted.",
+   "range": "1, 2, 3 (half trip.), 4, 6 (quarter trip.), 8, 12 (eighth trip.), 16, 24 (sixteenth trip.), 32",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "1A",
+   "function": "Controller or clock, bus 1 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "1B",
+   "function": "Controller or clock, bus 1 output B.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "2A",
+   "function": "Controller or clock, bus 2 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "2B",
+   "function": "Controller or clock, bus 2 output B.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "3A",
+   "function": "Controller or clock, bus 3 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "3B",
+   "function": "Controller or clock, bus 3 output B.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "4A",
+   "function": "Controller or clock, bus 4 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "4B",
+   "function": "Controller or clock, bus 4 output B.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "5A",
+   "function": "Controller or clock, bus 5 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "5B",
+   "function": "Controller or clock, bus 5 output B.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "6A",
+   "function": "Controller or clock, bus 6 output A.",
+   "range": "0-10 V; 10 V pulses",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "6B",
+   "function": "Always the divided clock, even when bus 6 listens to a channel.",
+   "range": "10 V pulses",
+   "source": "https://buchla.com/product/225e/"
+  },
+  {
+   "label": "DISPLAY: PRESETS",
+   "function": "Left: number and name of the preset last recalled. Right: slot targeted by the PRESET knob and its name or EMPTY. Clicking the name edits it by typing, which replaces the reference's name mode.",
+   "range": "text; slots 1-30",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "PRESET",
+   "function": "Picks the target slot for STORE and RECALL. Turning it does not load anything.",
+   "range": "1-30",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "PROG CHAN",
+   "function": "Channel whose program changes recall presets; OFF ignores them.",
+   "range": "OFF, 1-16",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "FROM",
+   "function": "First slot of the source range for COPY or SWAP.",
+   "range": "1-30",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "TO",
+   "function": "First slot of the destination range for COPY or SWAP.",
+   "range": "1-30",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "SPAN",
+   "function": "Number of slots in the range.",
+   "range": "1-30, limited so both ranges fit",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "STORE",
+   "function": "Writes the settings of all REMOTE-enabled modules to the target slot. Lit while the current settings differ from the recalled preset.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "RECALL",
+   "function": "Loads the target slot into all REMOTE-enabled modules.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "PREV",
+   "function": "Recalls the slot below the current one at once.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "NEXT",
+   "function": "Recalls the slot above the current one at once.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "COPY",
+   "function": "Copies the FROM range onto the TO range. Asks for confirmation if slots would be overwritten.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "SWAP",
+   "function": "Exchanges the FROM and TO ranges.",
+   "range": "momentary; ranges may not overlap",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "REMOTE",
+   "function": "Includes RELAY's own bus settings in store and recall. Off: presets leave them alone.",
+   "range": "on/off, lit = on",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "REM ALL",
+   "function": "Turns preset participation on or off for every module at once. Lit when all are on.",
+   "range": "on/off",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "RESET",
+   "function": "Panic: ends all notes, clears controllers and returns RELAY's output voltages to rest.",
+   "range": "momentary",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "PREV IN",
+   "function": "A rising pulse does what the PREV button does.",
+   "range": "pulse",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "NEXT IN",
+   "function": "A rising pulse does what the NEXT button does.",
+   "range": "pulse",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "PICK CV",
+   "function": "Voltage that addresses a slot directly; read only when PICK TRIG fires.",
+   "range": "0-10 V spread over slots 1-30 (our mapping)",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  },
+  {
+   "label": "PICK TRIG",
+   "function": "A rising pulse samples PICK CV and recalls that slot. Reference: a mode of the left pulse input; here it has its own jacks, so stepping and random access work together with no mode setting.",
+   "range": "pulse",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+  }
+ ],
+ "behaviour": [
+  "Signal flow: host events -> per-bus channel filter -> voice allocation (MONO or POLY) -> transpose, fine tune, bend -> PITCH; velocity -> curve -> VEL; note state + sustain -> GATE. Controller buses run in parallel on the same event stream.",
+  "Notes: CLAP_EVENT_NOTE_ON/OFF/CHOKE. CLAP channels are 0-15, so NOTE CHAN 1 = channel 0. Velocity is a double 0..1; scale to full CV. NOTE_ON with velocity 0 is a real note, not a note-off. OFF and CHOKE may carry -1 wildcards for key, channel and note_id: match every held note that fits. Send NOTE_END when a voice is finished.",
+  "MONO: the newest note takes the bus and fires a new gate spike. Returning to an older held key on release is undocumented; proposal: return to it without a new spike.",
+  "POLY: buses in one group (A-D or E-H) that are POLY and share a channel form one pool, so two POLY buses give two voices and four give four. The groups never share a pool, so A-D and E-H can layer. Allocation and stealing order are undocumented; proposal: round-robin over free buses, then steal the oldest.",
+  "GATE has two levels: 10 V attack spike, then 5 V while held, 0 V at rest. Spike length is not documented; proposal 2 ms. Any SpaceLab gate input must read the 5 V level as held and the step up to 10 V as a retrigger. CC 64 keeps the 5 V level up after note-off.",
+  "Pitch: the reference standard is 1.2 V per octave (0.1 V per semitone) in a 0-10 V span. If SpaceLab uses another internal pitch scale, convert here once. Bend arrives as raw MIDI bend scaled by BEND RANGE, plus CLAP TUNING note expression (-120 to +120 semitones), which is already in semitones and must not be scaled.",
+  "MPE: declare CLAP, MIDI and MIDI_MPE note dialects. Under MPE each note has its own member channel, so the plain channel filter would break it. When the port is in MPE, match a bus on the zone's master channel, pool member-channel notes into that bus group, and add member-channel bend per voice. The reference has no MPE; this is an extension.",
+  "Aftertouch: channel pressure drives AFTERTOUCH sources. For CLAP PRESSURE expression or MPE pressure, follow the newest held note on that channel.",
+  "CC, channel pressure, bend and program change reach the plugin only as raw CLAP_EVENT_MIDI (or MIDI2). CLAP has no program-change event. Hosts that send only the CLAP dialect will leave controller buses and PROG CHAN inactive, so also expose PRESET recall as an automatable parameter.",
+  "Controller CVs: 7-bit values scale to 0-10 V; bend maps its centre to half scale on a unipolar output (our reading). Smooth over about 5 ms to hide 7-bit steps. BEND on a controller bus is independent of bend already added to PITCH, so patching both doubles it.",
+  "Clock: derive from host transport (tempo, song position in beats, IS_PLAYING), not MIDI clock ticks. Pulse period in quarter notes = COUNT x 4 / LENGTH. LENGTH 3, 6, 12 and 24 are the triplet values, and the formula covers them. Examples: 1/4 = every quarter, 3/8 = every third eighth. Compute phase from song position so loops and locates stay aligned, and place pulses sample-accurately.",
+  "In CLOCK both outputs of a bus give the same divided pulse. Bus 6 output B always gives clock, which honours the documented dedicated clock output while buses 1-5 can still be switched to CLOCK. COUNT and LENGTH stay active for bus 6 at all times.",
+  "Transport: the reference sends start and stop to sequencers over its internal buses only. RELAY exposes them as SOURCE choices: START = pulse when IS_PLAYING turns on, STOP = pulse when it turns off, RUN = high while playing. Sequencer modules can also read the same host flag directly.",
+  "Default routing: the reference's A-D buses are internal and reach voice modules without cables (pitch to oscillators, gates to envelopes, velocity to the level/gate module's four channels). RELAY also gives them jacks. SpaceLab can do the internal routing as normalled connections broken by any patched cable: bus A to section 1, B to 2, C to 3, D to 4.",
+  "Presets: 30 slots kept inside plugin state (CLAP state save/load), so they travel with the project. Each slot holds a name plus a settings block per module with that module's REMOTE flag respected on both store and recall. The reference does not store cables; suggested SpaceLab default is the same, with cables as an optional extra.",
+  "Unlike a hardware recall, plugin knobs can jump to the stored position, so the reference's knob catch-up behaviour is unnecessary for on-screen controls. Offer pickup only for mapped hardware controllers.",
+  "Recall must be real-time safe: decode slots to plain parameter blocks on the main thread, swap by index on the audio thread, ramp continuous values over about 5 ms, and report changed parameter values to the host. PREV/NEXT/PICK can arrive at audio rate; allow at most one recall per block and keep the latest request.",
+  "Program change N (0-based) recalls slot N+1 for 0-29; higher numbers are ignored (our mapping). PREV and NEXT wrap at 1 and 30 (our choice).",
+  "PICK mapping (our choice): slot = 1 + min(29, floor(V / 10 x 30)). An unpatched PICK CV reads 0 V and selects slot 1.",
+  "RESET sends all-notes-off and all-controllers-off internally on every channel, drops all gates, centres bend, and leaves the user's knob settings untouched. The reference is said to return internal parameters to nominal too; we limit it to performance state.",
+  "NOTE BUS and CTRL BUS are editor selectors: store all 14 bus settings as separate parameters, and do not expose the selectors for automation. When a selector moves, the other knobs jump to that bus's values.",
+  "Backup, restore and format of the memory card become export, import and clear-bank commands in the plugin menu.",
+  "SETTLED 2026-12-23 - Single-width panel. The bus A to D jacks and the per-bus settings are off the panel: A to D reach modules through internal routes, and settings are edited through the displays. NOTE BUS (or CTRL BUS) picks the bus, SETTING steps through its settings, VALUE edits the selected one. Clicking a display opens the full list as an overlay.",
+  "SETTLED 2026-12-23 - 30 preset slots, matching the count a published review gives for the reference. SpaceLab presets also store cables. The REMOTE switch is replaced by the RECALL button every module has in its header; the all-modules toggle, copy, swap and program-change channel are in the PRESETS display list.",
+  "SETTLED 2026-12-23 - Signal standard: 1.2 V per octave, control range 0 to 10 V, gates 10 V at the attack falling to 5 V while held, audio full scale +/-5 V."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Bus fields, clock division, pulse and pitch voltages, preset operation, start/stop routing"
+  },
+  {
+   "title": "225e documentation page",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/225e",
+   "used_for": "Bus groups, field ranges, controller sources, clock divisions, reset, remote enable"
+  },
+  {
+   "title": "Preset manager documentation page",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd",
+   "used_for": "Preset modes, pulse input modes, program change channel, copy/exchange, unsaved indicator"
+  },
+  {
+   "title": "225e product page",
+   "url": "https://buchla.com/product/225e/",
+   "used_for": "Bus counts, two controllers per bus, dedicated clock on the last output"
+  },
+  {
+   "title": "225e MIDI/USB decoder user guide, April 2016 (university course copy)",
+   "url": "https://web.uvic.ca/~aschloss/course_mat/MU307/MU307%20Labs/Lab3_BUCHLA/MIDI-USB%20DECODER_225e_April7_2016_UserGuide.pdf",
+   "used_for": "Cross-check of ranges and preset functions"
+  },
+  {
+   "title": "Evergreen State College wiki: 200e MIDI functionality",
+   "url": "https://helpwiki.evergreen.edu/wiki/index.php/Buchla_200e_MIDI_Functionality",
+   "used_for": "Independent cross-check of buses, outputs and preset storage"
+  },
+  {
+   "title": "Sound on Sound: Buchla 200e part 2",
+   "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+   "used_for": "Independent review: 30 named presets, pulse stepping, cables not stored"
+  },
+  {
+   "title": "SchneidersLaden 225e page",
+   "url": "https://schneidersladen.de/en/buchla-u.s.a.-225e-midi-decoder-preset-manager",
+   "used_for": "Cross-check of note, controller and clock bus roles"
+  },
+  {
+   "title": "CLAP events.h",
+   "url": "https://raw.githubusercontent.com/free-audio/clap/main/include/clap/events.h",
+   "used_for": "Host event types, velocity range, wildcards, transport fields"
+  },
+  {
+   "title": "CLAP note-ports.h",
+   "url": "https://raw.githubusercontent.com/free-audio/clap/main/include/clap/ext/note-ports.h",
+   "used_for": "Note dialects, including MPE"
+  }
+ ],
+ "open_questions": [
+  "Public sources differ on clock: the guide lets any controller bus become a clock, while the product page describes a dedicated clock on the last bus's second output. RELAY supports both.",
+  "Whether both outputs of a bus in clock mode carry the same division, or can differ, is not stated. RELAY uses one division per bus.",
+  "Velocity curve shapes are shown only as small graphics in the guide; their number and formulas are unknown. Our set is original.",
+  "Voice allocation, stealing, mono note priority and gate spike length are not documented.",
+  "The voltage-to-slot mapping for sampled preset selection, and program number to slot mapping, are not documented.",
+  "No bend range, and no scaling or polarity for the bend CV output, is documented.",
+  "Which SpaceLab modules take the default routing from buses A-D is a system-level decision for the coordinator.",
+  "Left out as hardware-only: memory card slot, LCD contrast, MIDI/USB connectors, module ID and firmware display and update, internal bus wiring. MIDI out is documented as not implemented on the reference.",
+  "SpaceLab's internal pitch and gate voltage standard should be fixed once for all modules; the reference values are noted here."
+ ]
+}

@@ -1,0 +1,587 @@
+{
+ "id": "arc",
+ "name": "ARC",
+ "reference": "281e",
+ "tag": "Four attack/decay generators in two linkable pairs",
+ "width": 540,
+ "sections": [
+  {
+   "title": "GENERATORS A + B",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "ATTACK A",
+       "value": 0.05
+      },
+      {
+       "label": "DECAY A",
+       "value": 0.55
+      },
+      {
+       "label": "ATTACK B",
+       "value": 0.3
+      },
+      {
+       "label": "DECAY B",
+       "value": 0.65
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "TRANS A",
+       "lit": true
+      },
+      {
+       "label": "SUST A",
+       "lit": false
+      },
+      {
+       "label": "CYCLE A",
+       "lit": false
+      },
+      {
+       "label": "TRANS B",
+       "lit": false
+      },
+      {
+       "label": "SUST B",
+       "lit": true
+      },
+      {
+       "label": "CYCLE B",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "TRIG A",
+       "dir": "in"
+      },
+      {
+       "label": "ATK A",
+       "dir": "in"
+      },
+      {
+       "label": "DEC A",
+       "dir": "in"
+      },
+      {
+       "label": "OUT A",
+       "dir": "out"
+      },
+      {
+       "label": "END A",
+       "dir": "out"
+      },
+      {
+       "label": "TRIG B",
+       "dir": "in"
+      },
+      {
+       "label": "ATK B",
+       "dir": "in"
+      },
+      {
+       "label": "DEC B",
+       "dir": "in"
+      },
+      {
+       "label": "OUT B",
+       "dir": "out"
+      },
+      {
+       "label": "END B",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "GENERATORS C + D",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "ATTACK C",
+       "value": 0.6
+      },
+      {
+       "label": "DECAY C",
+       "value": 0.6
+      },
+      {
+       "label": "ATTACK D",
+       "value": 0.15
+      },
+      {
+       "label": "DECAY D",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "TRANS C",
+       "lit": false
+      },
+      {
+       "label": "SUST C",
+       "lit": false
+      },
+      {
+       "label": "CYCLE C",
+       "lit": true
+      },
+      {
+       "label": "TRANS D",
+       "lit": true
+      },
+      {
+       "label": "SUST D",
+       "lit": false
+      },
+      {
+       "label": "CYCLE D",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "TRIG C",
+       "dir": "in"
+      },
+      {
+       "label": "ATK C",
+       "dir": "in"
+      },
+      {
+       "label": "DEC C",
+       "dir": "in"
+      },
+      {
+       "label": "OUT C",
+       "dir": "out"
+      },
+      {
+       "label": "END C",
+       "dir": "out"
+      },
+      {
+       "label": "TRIG D",
+       "dir": "in"
+      },
+      {
+       "label": "ATK D",
+       "dir": "in"
+      },
+      {
+       "label": "DEC D",
+       "dir": "in"
+      },
+      {
+       "label": "OUT D",
+       "dir": "out"
+      },
+      {
+       "label": "END D",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "QUADRATURE + COMBINE",
+   "rows": [
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "QUAD AB",
+       "lit": false
+      },
+      {
+       "label": "QUAD CD",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "LEVEL B",
+       "value": 0.6
+      },
+      {
+       "label": "LEVEL D",
+       "value": 0.6
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "OR AB",
+       "dir": "out"
+      },
+      {
+       "label": "OR CD",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "ATTACK A",
+   "function": "Rise time of generator A; the ATK A input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DECAY A",
+   "function": "Fall time of generator A; the DEC A input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRANS A",
+   "function": "Transient mode for A: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG A is then ignored.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SUST A",
+   "function": "Sustained mode for A: after the rise, stay at peak until the trigger input is released, then fall.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CYCLE A",
+   "function": "Cyclic mode for A: each finished fall starts a new rise.",
+   "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIG A",
+   "function": "Starts generator A; how long it stays high sets the hold in sustained mode.",
+   "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "ATK A",
+   "function": "Voltage added to the ATTACK A setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEC A",
+   "function": "Voltage added to the DECAY A setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT A",
+   "function": "Envelope of generator A at full level.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "END A",
+   "function": "Short pulse when the fall of generator A completes, so once per cycle in cyclic mode.",
+   "range": "transient pulse, 10 V by system convention",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "ATTACK B",
+   "function": "Rise time of generator B; the ATK B input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DECAY B",
+   "function": "Fall time of generator B; the DEC B input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRANS B",
+   "function": "Transient mode for B: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG B is then ignored.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SUST B",
+   "function": "Sustained mode for B: after the rise, stay at peak until the trigger input is released, then fall.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CYCLE B",
+   "function": "Cyclic mode for B: each finished fall starts a new rise.",
+   "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIG B",
+   "function": "Starts generator B; how long it stays high sets the hold in sustained mode.",
+   "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "ATK B",
+   "function": "Voltage added to the ATTACK B setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEC B",
+   "function": "Voltage added to the DECAY B setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT B",
+   "function": "Envelope of generator B at full level.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "END B",
+   "function": "Short pulse when the fall of generator B completes, so once per cycle in cyclic mode.",
+   "range": "transient pulse, 10 V by system convention",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "ATTACK C",
+   "function": "Rise time of generator C; the ATK C input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DECAY C",
+   "function": "Fall time of generator C; the DEC C input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRANS C",
+   "function": "Transient mode for C: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG C is then ignored.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SUST C",
+   "function": "Sustained mode for C: after the rise, stay at peak until the trigger input is released, then fall.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CYCLE C",
+   "function": "Cyclic mode for C: each finished fall starts a new rise.",
+   "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIG C",
+   "function": "Starts generator C; how long it stays high sets the hold in sustained mode.",
+   "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "ATK C",
+   "function": "Voltage added to the ATTACK C setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEC C",
+   "function": "Voltage added to the DECAY C setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT C",
+   "function": "Envelope of generator C at full level.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "END C",
+   "function": "Short pulse when the fall of generator C completes, so once per cycle in cyclic mode.",
+   "range": "transient pulse, 10 V by system convention",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "ATTACK D",
+   "function": "Rise time of generator D; the ATK D input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DECAY D",
+   "function": "Fall time of generator D; the DEC D input is summed with it.",
+   "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRANS D",
+   "function": "Transient mode for D: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG D is then ignored.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SUST D",
+   "function": "Sustained mode for D: after the rise, stay at peak until the trigger input is released, then fall.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CYCLE D",
+   "function": "Cyclic mode for D: each finished fall starts a new rise.",
+   "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIG D",
+   "function": "Starts generator D; how long it stays high sets the hold in sustained mode.",
+   "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "ATK D",
+   "function": "Voltage added to the ATTACK D setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEC D",
+   "function": "Voltage added to the DECAY D setting.",
+   "range": "system control range 0 to 10 V; scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT D",
+   "function": "Envelope of generator D at full level.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "END D",
+   "function": "Short pulse when the fall of generator D completes, so once per cycle in cyclic mode.",
+   "range": "transient pulse, 10 V by system convention",
+   "source": "https://buchla.com/product/281e/"
+  },
+  {
+   "label": "QUAD AB",
+   "function": "Links A and B into one overlapping four-stage sequence driven by the trigger and mode of A.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "LEVEL B",
+   "function": "Scales B on its way into the OR AB output only; OUT B stays at full level.",
+   "range": "0 to 1 (range assumed)",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "OR AB",
+   "function": "Outputs whichever is higher at each instant: A at full level or B after LEVEL B. Used for ADSR-like shapes.",
+   "range": "0 to 10 V",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "QUAD CD",
+   "function": "Links C and D into one overlapping four-stage sequence driven by the trigger and mode of C.",
+   "range": "on/off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "LEVEL D",
+   "function": "Scales D on its way into the OR CD output only; OUT D stays at full level.",
+   "range": "0 to 1 (range assumed)",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "OR CD",
+   "function": "Outputs whichever is higher at each instant: C at full level or D after LEVEL D. Used for ADSR-like shapes.",
+   "range": "0 to 10 V",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  }
+ ],
+ "behaviour": [
+  "DOCUMENTED - Four generators (A, B, C, D) with identical controls, in two pairs (A+B, C+D). Every generator has its own times, mode, trigger, envelope output and end pulse.",
+  "DOCUMENTED - Independent operation: trigger -> rise to 10 V over the attack time -> (sustained mode: hold while the trigger is held) -> fall to 0 V over the decay time -> end pulse -> (cyclic mode: rise again). With no mode selected, trigger inputs do nothing.",
+  "DOCUMENTED time law - with x = knob plus control voltage: t = 0.001 + 0.029*(x/0.375) s for x <= 0.375; t = 0.03*(10/0.03)^((x-0.375)/0.625) s above it. The formula is our reading of the two published ranges; both pieces meet at 0.03 s.",
+  "DESIGN CHOICE - Sum knob and voltage before the time law, 10 V = full knob travel, clamp x to 0..1. More voltage means a longer time. Negative voltages may shorten it.",
+  "DESIGN CHOICE - Rise and fall are degree-1 polynomial segments (constant slope), matching the review's description of the contours as trapezoids. Solve each corner time exactly (sub-sample) and place the state change, end pulse and any linked start at that time. Re-solve the pending corner from the current level whenever a time changes.",
+  "DOCUMENTED quadrature sequence - trigger on the first generator (A or C): first rises; at its peak the second (B or D) rises while the first holds; at the second's peak the first falls while the second holds; when the first reaches zero the second falls. Each stage uses its own generator's time control.",
+  "DOCUMENTED quadrature modes - the first generator's mode governs the pair. Sustained: the first stays high until its trigger is released, and only then do the falls run in order. Cyclic: the sequence restarts when the second's fall ends. Transient: one pass.",
+  "DERIVED - Quadrature cycle period = attack1 + attack2 + decay1 + decay2, 4 ms to 40 s; equal times give two trapezoids a quarter cycle apart.",
+  "DOCUMENTED - OR AB = max(A, LEVEL B * B); OR CD = max(C, LEVEL D * D). It is a maximum, not a sum. Slope corners also occur where the two inputs cross: solve the crossing of the two linear segments exactly.",
+  "DOCUMENTED use - ADSR-like shape: A transient, B sustained with LEVEL B reduced, both started by the same pulse, taken from OR AB. Individual, linked and OR outputs are all available together.",
+  "DESIGN CHOICE - Trigger detection: start on a rising crossing; treat the input as held while it stays above a lower threshold (for example start above 2.5 V, release below 1.5 V), so any SpaceLab output works as a trigger while the 10 V / 5 V two-level pulse is still honoured.",
+  "DESIGN CHOICE - Retrigger during a fall restarts the rise from the current level (no jump); a trigger during a rise is ignored. In cyclic mode the generator free-runs once selected.",
+  "DIFFERENCE - The reference does not store its OR levels in presets; SpaceLab should save LEVEL B and LEVEL D with the plugin state.",
+  "SETTLED 2026-12-23 - Per voice. Teal lamps at the four outputs show envelope level."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2 (Buchla)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Modes, trigger behaviour, time law, voltage control, OR, quadrature sequence, pulse and voltage conventions"
+  },
+  {
+   "title": "281e product page (Buchla)",
+   "url": "https://buchla.com/product/281e/",
+   "used_for": "Cross-check of modes, 0 to 10 V output, time range, end pulse, pairing"
+  },
+  {
+   "title": "Buchla 200e: Part 2 (Sound On Sound)",
+   "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+   "used_for": "OR as highest-voltage logic, attenuation on B and D, contour shape, quadrature by mode"
+  },
+  {
+   "title": "281 Classic Reissue product page (Buchla)",
+   "url": "https://buchla.com/?p=16604",
+   "used_for": "Cross-check only: related module, same modes and time range"
+  },
+  {
+   "title": "Model 281t manual (Tiptop Audio)",
+   "url": "https://analoguehaven.com/tiptop-audio/281t/manual.pdf",
+   "used_for": "Checked for differences only: its trigger button and cycle gate input belong to the 281t and are not included"
+  }
+ ],
+ "open_questions": [
+  "Control-voltage scaling, polarity and clamping for attack and decay are not published; no input attenuators are mentioned, so none are included.",
+  "Ramp curvature is not stated numerically; straight segments are inferred from the review's trapezoid description.",
+  "Retrigger behaviour during a rise or fall, and what happens when a sustained trigger is released before the peak, are not documented.",
+  "In quadrature it is not documented whether the second generator's trigger input and mode are ignored, or when each end pulse fires. Suggested: ignore both, and fire each END at its own generator's return to zero.",
+  "End-pulse width is not given.",
+  "The guide does not say how cyclic mode first starts. Suggested: free-run on selection.",
+  "The panel's exact jack multiples are not documented in text; one jack per signal is used here.",
+  "Left out as hardware plumbing: remote enable, preset-manager storage, module ID and firmware functions. The internal-bus note and sustain-pedal triggering is also omitted; use TRIG from SpaceLab's MIDI module."
+ ]
+}

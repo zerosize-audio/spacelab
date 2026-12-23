@@ -1,0 +1,510 @@
+{
+ "id": "prism",
+ "name": "PRISM",
+ "reference": "259e",
+ "tag": "Dual oscillator with twin morphing waveshapers",
+ "width": 580,
+ "sections": [
+  {
+   "title": "MODULATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "MOD PITCH",
+       "value": 0.5
+      },
+      {
+       "label": "MOD DEPTH",
+       "value": 0.0
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "MOD FINE",
+       "value": 0.5
+      },
+      {
+       "label": "MOD FM",
+       "value": 0.0
+      },
+      {
+       "label": "MOD CV",
+       "value": 0.5
+      },
+      {
+       "label": "DEPTH CV",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "RANGE",
+       "positions": [
+        "LOW",
+        "HIGH",
+        "TRACK"
+       ],
+       "pos": 0
+      },
+      {
+       "label": "SHAPE",
+       "positions": [
+        "SAW",
+        "SQUARE",
+        "TRI"
+       ],
+       "pos": 2
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "SOFT SYNC",
+       "lit": false
+      },
+      {
+       "label": "HARD SYNC",
+       "lit": false
+      },
+      {
+       "label": "NOTE SYNC",
+       "lit": false
+      },
+      {
+       "label": "TO PITCH",
+       "lit": false
+      },
+      {
+       "label": "TO MORPH",
+       "lit": true
+      },
+      {
+       "label": "TO WARP",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "MAIN OSCILLATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "PITCH",
+       "value": 0.5
+      },
+      {
+       "label": "MORPH",
+       "value": 0.5
+      },
+      {
+       "label": "WARP",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "FINE",
+       "value": 0.5
+      },
+      {
+       "label": "FM",
+       "value": 0.0
+      },
+      {
+       "label": "CV",
+       "value": 0.5
+      },
+      {
+       "label": "MORPH CV",
+       "value": 0.5
+      },
+      {
+       "label": "WARP CV",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "display",
+     "left": "TABLE A 2 / B 4",
+     "right": "NOTES OFF / BUS A"
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "TABLE A",
+       "lit": false
+      },
+      {
+       "label": "TABLE B",
+       "lit": false
+      },
+      {
+       "label": "NOTES",
+       "lit": false
+      },
+      {
+       "label": "BUS",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "PATCH",
+   "rows": [
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "MOD FM IN",
+       "dir": "in"
+      },
+      {
+       "label": "MOD CV IN",
+       "dir": "in"
+      },
+      {
+       "label": "DEPTH IN",
+       "dir": "in"
+      },
+      {
+       "label": "FM IN",
+       "dir": "in"
+      },
+      {
+       "label": "CV IN",
+       "dir": "in"
+      },
+      {
+       "label": "MORPH IN",
+       "dir": "in"
+      },
+      {
+       "label": "WARP IN",
+       "dir": "in"
+      },
+      {
+       "label": "MOD OUT",
+       "dir": "out"
+      },
+      {
+       "label": "MOD CV OUT",
+       "dir": "out"
+      },
+      {
+       "label": "OUT 1",
+       "dir": "out"
+      },
+      {
+       "label": "OUT 2",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "MOD PITCH",
+   "function": "Coarse tuning of the modulator; under TRACK it becomes an interval offset against the main oscillator",
+   "range": "LOW about 0.25-64 Hz; HIGH about 27.5-7040 Hz",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD DEPTH",
+   "function": "Base strength of the internal modulation sent to every enabled target",
+   "range": "0 to full",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD FINE",
+   "function": "Small tuning trim for the modulator",
+   "range": "about +/-2 semitones",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD FM",
+   "function": "Level of the signal at MOD FM IN; reused as scan position when table A is a scan bank",
+   "range": "0 to full",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD CV",
+   "function": "Scales and optionally inverts pitch control from MOD CV IN",
+   "range": "bipolar, -1 to +1 octave per volt, zero at centre",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "DEPTH CV",
+   "function": "Scales and optionally inverts DEPTH IN before it is added to MOD DEPTH",
+   "range": "bipolar, -1x to +1x, zero at centre",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "RANGE",
+   "function": "Chooses slow, audio-rate or pitch-following operation of the modulator",
+   "range": "LOW / HIGH / TRACK",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md"
+  },
+  {
+   "label": "SHAPE",
+   "function": "Chooses the modulator's waveform",
+   "range": "SAW / SQUARE / TRI",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md"
+  },
+  {
+   "label": "SOFT SYNC",
+   "function": "Phase-locked loop pulls the modulator toward a ratio of the main oscillator; exclusive with the other sync buttons",
+   "range": "on / off",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e"
+  },
+  {
+   "label": "HARD SYNC",
+   "function": "Main oscillator cycles restart the modulator's waveform; exclusive with the other sync buttons",
+   "range": "on / off",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "NOTE SYNC",
+   "function": "Incoming notes restart the modulator; exclusive with the other sync buttons and needs NOTES on",
+   "range": "on / off",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "TO PITCH",
+   "function": "Routes the modulator to main oscillator pitch",
+   "range": "on / off, combines freely",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "TO MORPH",
+   "function": "Routes the modulator to the table crossfade",
+   "range": "on / off, combines freely",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "TO WARP",
+   "function": "Routes the modulator to the shaper drive",
+   "range": "on / off, combines freely",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "PITCH",
+   "function": "Coarse tuning of the main oscillator; with NOTES on it offsets the played note",
+   "range": "about 27.5-7040 Hz",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MORPH",
+   "function": "Crossfade position between table A and table B",
+   "range": "fully left = A only, centre = equal, fully right = B only",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "WARP",
+   "function": "Drive level of the sine into both shaping tables; sets scan window width when a scan bank is in use",
+   "range": "0 to full",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "FINE",
+   "function": "Small tuning trim for the main oscillator",
+   "range": "about +/-1.5 semitones",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "FM",
+   "function": "Level of the signal at FM IN; reused as scan position when table B is a scan bank",
+   "range": "0 to full",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "CV",
+   "function": "Scales and optionally inverts pitch control from CV IN",
+   "range": "bipolar, -1 to +1 octave per volt, zero at centre",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MORPH CV",
+   "function": "Scales and optionally inverts MORPH IN",
+   "range": "bipolar, -1x to +1x, zero at centre",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "WARP CV",
+   "function": "Scales and optionally inverts WARP IN",
+   "range": "bipolar, -1x to +1x, zero at centre",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "TABLE A",
+   "function": "Steps the first shaping path through its eight choices, shown in the display",
+   "range": "1-5 shaping tables, 6-8 scan banks",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "TABLE B",
+   "function": "Steps the second shaping path through its eight choices, shown in the display",
+   "range": "1-5 shaping tables, 6-8 scan banks",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "NOTES",
+   "function": "Lets incoming notes and pitch bend set the main oscillator's pitch",
+   "range": "on / off; bend about +/-1 octave in the software version",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "BUS",
+   "function": "Steps through the internal note bus the module listens to, shown in the display",
+   "range": "A / B / C / D",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e"
+  },
+  {
+   "label": "MOD FM IN",
+   "function": "Audio-rate frequency modulation of the modulator; moves table A's scan position in scan mode",
+   "range": "AC-coupled for FM, DC-coupled for scanning (about 0-5.9 V in the software version)",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD CV IN",
+   "function": "Pitch control for the modulator, through MOD CV",
+   "range": "1 V/octave at full setting",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "DEPTH IN",
+   "function": "External control of internal modulation strength, through DEPTH CV",
+   "range": "not documented in volts",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "FM IN",
+   "function": "Audio-rate frequency modulation of the main oscillator; moves table B's scan position in scan mode",
+   "range": "AC-coupled for FM, DC-coupled for scanning (about 0-5.9 V in the software version)",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "CV IN",
+   "function": "Pitch control for the main oscillator, through CV",
+   "range": "1 V/octave at full setting",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MORPH IN",
+   "function": "External control of the table crossfade, through MORPH CV",
+   "range": "not documented in volts",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "WARP IN",
+   "function": "External control of shaper drive, through WARP CV",
+   "range": "not documented in volts",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD OUT",
+   "function": "Modulator waveform as an audio-level signal",
+   "range": "AC-coupled",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "MOD CV OUT",
+   "function": "Modulator waveform as a DC-coupled control signal",
+   "range": "about 0-8.6 V in the software version",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "OUT 1",
+   "function": "Main oscillator after shaping and crossfade",
+   "range": "AC-coupled audio",
+   "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+  },
+  {
+   "label": "OUT 2",
+   "function": "Second copy of the signal on OUT 1",
+   "range": "AC-coupled audio",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  }
+ ],
+ "behaviour": [
+  "Signal flow: exact-phase sine -> warp gain -> table A shaper and table B shaper in parallel -> morph crossfade -> DC blocker -> OUT 1 and OUT 2 (identical).",
+  "Tables are transfer functions: the sine value, scaled by warp, is the lookup index. They are not single-cycle waves read by phase, so warp changes brightness and fold count continuously.",
+  "Table 1 on both sides is linear, so warp does not change its harmonic content. Tables 2-5 differ between A and B and grow more complex. Generate them as SpaceLab originals, e.g. Chebyshev sums, sine folds and smooth folds; the wave folding the user recalls in CB-SPMP could serve here if confirmed in that crate.",
+  "Choices 6-8 are scan banks: noisy, discontinuous material with silent stretches. Fill them from a seeded SpaceLab generator and never from program memory or reference data. Store the seed with the patch; a new seed gives the reference's boot-to-boot variation.",
+  "In scan mode the FM knob and FM input of one oscillator stop acting as FM: MOD FM and MOD FM IN position table A's window, FM and FM IN position table B's window, and warp sets window width. The display should flag this.",
+  "morph = clamp(MORPH + MORPH_IN*MORPH_CV + [TO MORPH]*depth*mod, 0, 1); warp uses the same form. depth = clamp(MOD_DEPTH + DEPTH_IN*DEPTH_CV, 0, 1). The clamps and summing order are SpaceLab choices.",
+  "Any subset of the three targets may be active, including none; all share one depth.",
+  "Main pitch sums coarse, fine, note, CV and enabled modulator pitch in octaves; FM IN is a separate path. Linear thru-zero FM is a SpaceLab choice, as the documents do not name the FM law.",
+  "TRACK: the modulator follows main oscillator pitch, with MOD PITCH as an offset that is zero at its centre (440 Hz) mark. Show flat, in-tune or sharp by the knob; in LOW show the cycle's polarity there.",
+  "Sync acts on the modulator, with the main oscillator or notes as master. SOFT is a PLL that settles on a frequency ratio; HARD resets phase and needs band-limited discontinuity correction. All three buttons off means free running.",
+  "Reviewers describe audible aliasing on bright settings as part of the character. Default to anti-aliased shaping, such as antiderivative anti-aliasing or oversampling.",
+  "Patching outputs back to the module's own inputs is expected; keep feedback delay to one sample where the graph permits.",
+  "SETTLED 2026-12-23 - Per voice. Alias-free by design; a published review notes the reference's complex waves alias audibly at high pitch, and SpaceLab does not reproduce that."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Ranges, sync types, table selection, scan banks, note bus, revision notes"
+  },
+  {
+   "title": "259e documentation page",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/259e",
+   "used_for": "Sync behaviour, bus options, tracking reference point"
+  },
+  {
+   "title": "259e control description page",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md",
+   "used_for": "Control inventory, range and shape options"
+  },
+  {
+   "title": "Softube Buchla 259e manual",
+   "url": "https://cdn.softube.com/user-manuals/Buchla-259e",
+   "used_for": "Knob and jack detail, CV scaling, coupling, output levels"
+  },
+  {
+   "title": "Sound On Sound, Buchla 200e Part 2",
+   "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+   "used_for": "Independent check on structure, outputs and sound character"
+  },
+  {
+   "title": "259e product page",
+   "url": "https://buchla.com/product/259e/",
+   "used_for": "Feature overview"
+  }
+ ],
+ "open_questions": [
+  "Preset storage, remote enable, rear bus switches and the calibration routine are left out as hardware plumbing; NOTES and BUS cover the musical part.",
+  "The jack list and exact CV scaling rest mainly on the software version's manual, which states that its levels were adapted for its host. Hardware voltages for DEPTH, MORPH and WARP inputs were not found.",
+  "Sources disagree on note sync: the guide describes note-on messages, while the magazine review says MIDI clock. This design uses note-on.",
+  "One documentation page places the strongest morph and warp effect fully left; the software manual gives left = first table, right = second. This design follows the latter, with warp rising clockwise.",
+  "Early hardware revisions had ordinary tables in positions 6-8 instead of memory banks. This design follows the later behaviour.",
+  "The FM law, the soft-sync ratios and capture range, and the table curves are not published in the pages read."
+ ]
+}

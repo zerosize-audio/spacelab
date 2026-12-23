@@ -1,0 +1,428 @@
+{
+ "id": "aperture",
+ "name": "APERTURE",
+ "reference": "292e",
+ "tag": "Four gates for loudness, tone, or both",
+ "width": 440,
+ "sections": [
+  {
+   "title": "SIGNAL",
+   "rows": [
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "IN A",
+       "dir": "in"
+      },
+      {
+       "label": "IN B",
+       "dir": "in"
+      },
+      {
+       "label": "IN C",
+       "dir": "in"
+      },
+      {
+       "label": "IN D",
+       "dir": "in"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "CONTROL",
+   "rows": [
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "CV A",
+       "dir": "in"
+      },
+      {
+       "label": "CV B",
+       "dir": "in"
+      },
+      {
+       "label": "CV C",
+       "dir": "in"
+      },
+      {
+       "label": "CV D",
+       "dir": "in"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "VEL A",
+       "dir": "in"
+      },
+      {
+       "label": "VEL B",
+       "dir": "in"
+      },
+      {
+       "label": "VEL C",
+       "dir": "in"
+      },
+      {
+       "label": "VEL D",
+       "dir": "in"
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "NOTE VEL",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "GATES",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "LEVEL A",
+       "value": 0.0
+      },
+      {
+       "label": "LEVEL B",
+       "value": 0.0
+      },
+      {
+       "label": "LEVEL C",
+       "value": 0.0
+      },
+      {
+       "label": "LEVEL D",
+       "value": 0.0
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "MODE A",
+       "positions": [
+        "AMP",
+        "BOTH",
+        "LPF"
+       ],
+       "pos": 1
+      },
+      {
+       "label": "MODE B",
+       "positions": [
+        "AMP",
+        "BOTH",
+        "LPF"
+       ],
+       "pos": 1
+      },
+      {
+       "label": "MODE C",
+       "positions": [
+        "AMP",
+        "BOTH",
+        "LPF"
+       ],
+       "pos": 1
+      },
+      {
+       "label": "MODE D",
+       "positions": [
+        "AMP",
+        "BOTH",
+        "LPF"
+       ],
+       "pos": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "OUTPUT",
+   "rows": [
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "OUT A",
+       "dir": "out"
+      },
+      {
+       "label": "OUT B",
+       "dir": "out"
+      },
+      {
+       "label": "OUT C",
+       "dir": "out"
+      },
+      {
+       "label": "OUT D",
+       "dir": "out"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "MIX",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "IN A",
+   "function": "Signal to be shaped by gate A.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN B",
+   "function": "Signal to be shaped by gate B.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN C",
+   "function": "Signal to be shaped by gate C.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN D",
+   "function": "Signal to be shaped by gate D.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV A",
+   "function": "Opens and closes gate A; normally fed by an envelope. Works together with LEVEL A.",
+   "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV B",
+   "function": "Opens and closes gate B; normally fed by an envelope. Works together with LEVEL B.",
+   "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV C",
+   "function": "Opens and closes gate C; normally fed by an envelope. Works together with LEVEL C.",
+   "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV D",
+   "function": "Opens and closes gate D; normally fed by an envelope. Works together with LEVEL D.",
+   "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL A",
+   "function": "Second gain control for gate A, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL B",
+   "function": "Second gain control for gate B, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL C",
+   "function": "Second gain control for gate C, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VEL D",
+   "function": "Second gain control for gate D, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "NOTE VEL",
+   "function": "Feeds incoming note velocity to the four gates without cables: note buses A-D drive gates A-D. Stands in for the reference's internal-bus link, which there is tied to its remote-enable and module-ID settings.",
+   "range": "on / off",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+  },
+  {
+   "label": "LEVEL A",
+   "function": "Standing opening of gate A: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+   "range": "closed to fully open; knob taper not documented",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "LEVEL B",
+   "function": "Standing opening of gate B: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+   "range": "closed to fully open; knob taper not documented",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "LEVEL C",
+   "function": "Standing opening of gate C: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+   "range": "closed to fully open; knob taper not documented",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "LEVEL D",
+   "function": "Standing opening of gate D: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+   "range": "closed to fully open; knob taper not documented",
+   "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+  },
+  {
+   "label": "MODE A",
+   "function": "Chooses what gate A changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+   "range": "AMP / BOTH / LPF",
+   "source": "https://buchla.com/292h-dual-lowpass-gate"
+  },
+  {
+   "label": "MODE B",
+   "function": "Chooses what gate B changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+   "range": "AMP / BOTH / LPF",
+   "source": "https://buchla.com/292h-dual-lowpass-gate"
+  },
+  {
+   "label": "MODE C",
+   "function": "Chooses what gate C changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+   "range": "AMP / BOTH / LPF",
+   "source": "https://buchla.com/292h-dual-lowpass-gate"
+  },
+  {
+   "label": "MODE D",
+   "function": "Chooses what gate D changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+   "range": "AMP / BOTH / LPF",
+   "source": "https://buchla.com/292h-dual-lowpass-gate"
+  },
+  {
+   "label": "OUT A",
+   "function": "Result of gate A alone.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT B",
+   "function": "Result of gate B alone.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT C",
+   "function": "Result of gate C alone.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT D",
+   "function": "Result of gate D alone.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MIX",
+   "function": "Sum of the four gate results on one jack.",
+   "range": "summing gain not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  }
+ ],
+ "behaviour": [
+  "DOCUMENTED: four independent channels, each IN -> gate -> OUT, plus a MIX of the four outputs. Per channel: signal in, CV in, offset/initial-gain knob, velocity in, signal out.",
+  "DOCUMENTED: CV moves channel gain between -120 dB and +3 dB, so a fully open gate has slight boost. The guide gives neither the curve nor the voltage that reaches full gain.",
+  "DOCUMENTED: three modes: amplifier, low-pass filter, or combined, where the spectrum darkens as gain falls. There are no cutoff or resonance knobs; the same control signal drives cutoff.",
+  "DOCUMENTED: velocity gives extra control over gain and is neutral when unpatched. The combining arithmetic is not published.",
+  "DOCUMENTED: in the reference system the internal bus can deliver MIDI note-on velocity to channels A-D from buses A-D.",
+  "OBSERVED: a Sound On Sound test of an envelope through the gate in amplifier mode fell to near zero in about 15 ms, then took roughly 140 ms more to settle; the reviewer attributed the tail to the gate. The maker's page for the two-channel equivalent (292h) calls its gates vactrol-based.",
+  "PROPOSED control law: with CV, LEVEL and VEL normalised to 0..1, target = clamp(LEVEL + CV * v, 0, 1). v = 1 when neither VEL nor NOTE VEL is active; otherwise v = the velocity value. A patched VEL jack overrides NOTE VEL on that channel. Scaling rather than adding stops a held velocity voltage from keeping the gate open between notes. LEVEL is not scaled by velocity. Clamp negative CV at zero.",
+  "PROPOSED response stage: one per channel, after the sum and before any mapping, identical in all modes. Rise about 5 ms; fall in two parts, a fast drop near 15 ms followed by a low-level tail near 140 ms. The fall figures come from the single review measurement; the rise figure is a design choice. Audio-rate CV is accepted but smoothed by this stage.",
+  "PROPOSED gain map: linear amplitude, g = 1.4125 * c (c = response-stage output; 1.4125 = +3 dB), with a floor of 1e-6 (-120 dB). Unity falls near c = 0.71. Tune the taper by ear.",
+  "PROPOSED cutoff map: exponential, about 20 Hz at c = 0 to 20 kHz at c = 1, resonance at zero. Start with two EXCO low-pass poles and compare one to four; the reference slope is not published.",
+  "PROPOSED mode routing on EXCO: AMP = filter bypassed or tapped at its input, VCA follows g. LPF = cutoff follows c, VCA held at fixed gain, so some lows may leak when closed. BOTH = cutoff and VCA both follow c.",
+  "EXCO: its README describes one to four poles whose types are fixed when a voice is built, and a saturating Vca stage after the filter with a ramped target level. Change modes by altering tap, cutoff and VCA targets, or crossfade about 10 ms; do not rebuild the voice while sounding. Its published cutoff tests span 20 Hz to 20 kHz.",
+  "PROPOSED mix: always the sum of all four post-gate signals, whether or not individual outputs are patched, scaled by 0.5 for headroom.",
+  "Any jack accepts audio or DC. In LPF mode DC passes the filter; keep the path DC-coupled in every mode.",
+  "Panel columns run A, B, C, D from left to right on every four-item row. Default LEVEL 0 keeps an unpatched module silent.",
+  "MEASURED IN A PUBLISHED REVIEW (Sound On Sound, 200e part 2) - the gate opens fast and closes with a slow tail: after the driving contour reached zero in about 15 ms, the audio took about 140 ms more to settle. Version 1 default: attack time constant 1 ms; release time constant 30 ms (about 140 ms to settle within 1%), applied to gain in AMP, to gain and cutoff together in BOTH, and to cutoff in LPF. Named constants APERTURE_ATTACK_TC and APERTURE_RELEASE_TC.",
+  "SETTLED 2026-12-23 - Per voice. Teal lamps at the four outputs show gate opening. One output jack per channel, because plugs stack."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Channel structure, gain range, modes, velocity input, mix output, storage and bus behaviour"
+  },
+  {
+   "title": "292e product page",
+   "url": "https://buchla.com/product/292e/",
+   "used_for": "Cross-check of channel structure, modes and gain range"
+  },
+  {
+   "title": "292h product page",
+   "url": "https://buchla.com/292h-dual-lowpass-gate",
+   "used_for": "Mode choice per channel and vactrol basis, via the two-channel equivalent"
+  },
+  {
+   "title": "225e online documentation",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/225e",
+   "used_for": "Velocity over internal buses A-D and its patched alternative"
+  },
+  {
+   "title": "Sound On Sound: Buchla 200e, part 2",
+   "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+   "used_for": "Initial-gain knob, absence of cutoff/resonance controls, release observation"
+  },
+  {
+   "title": "KMR Audio 292e listing",
+   "url": "https://www.kmraudio.com/buchla-292e-quad-dynamics-manager-module.php",
+   "used_for": "Mode per channel, duplicate channel outputs, summed output"
+  },
+  {
+   "title": "Tiptop 292t manual (related licensed module)",
+   "url": "https://analoguehaven.com/tiptop-audio/292t/manual.pdf",
+   "used_for": "Secondary: linear amplifier mode, knob as volume/offset, summed output"
+  },
+  {
+   "title": "Perfect Circuit 292t listing (related licensed module)",
+   "url": "https://www.perfectcircuit.com/tiptop-buchla-292t.html",
+   "used_for": "Secondary: independent mode per channel"
+  },
+  {
+   "title": "EXCO README",
+   "url": "https://github.com/zerosize-audio/exco",
+   "used_for": "Filter and VCA capabilities"
+  },
+  "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+ ],
+ "open_questions": [
+  "How velocity combines with CV and the knob (sum, product or separate gain stage) is unspecified; the product rule here is our decision.",
+  "The official guide mentions the mode switch without saying whether it is one per channel. The 292h page, KMR and the 292t material all indicate one per channel, which is what we use.",
+  "Not published: gain curve, CV voltage for full gain, cutoff range, filter slope, attack and release times.",
+  "Whether patching an individual output removes that channel from the mix is not stated, nor is the mix gain.",
+  "KMR reports two parallel outputs per channel. We show one, assuming a SpaceLab output can feed several cables; if not, add a second OUT row (+50 px, still within budget).",
+  "NOTE VEL needs a system-wide note bus A-D. If SpaceLab has none, drop the button and patch VEL from the note-input module.",
+  "Left out as hardware plumbing: remote-enable switch and LED, module ID, preset-card storage. Plugin state saves every knob and switch."
+ ]
+}

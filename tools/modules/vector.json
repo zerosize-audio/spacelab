@@ -1,0 +1,340 @@
+{
+ "id": "vector",
+ "name": "VECTOR",
+ "reference": "none",
+ "tag": "Per-note expression, arpeggiator and voice control",
+ "width": 440,
+ "sections": [
+  {
+   "title": "EXPRESSION",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "SMOOTH"
+      },
+      {
+       "label": "BEND RANGE"
+      },
+      {
+       "label": "VIEW VOICE"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PRESSURE",
+       "dir": "out"
+      },
+      {
+       "label": "SLIDE",
+       "dir": "out"
+      },
+      {
+       "label": "BEND",
+       "dir": "out"
+      },
+      {
+       "label": "LIFT",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "ARPEGGIATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "RATE"
+      },
+      {
+       "label": "GATE"
+      },
+      {
+       "label": "OCTAVES"
+      }
+     ]
+    },
+    {
+     "type": "mixed",
+     "items": [
+      {
+       "label": "SWING",
+       "kind": "knob"
+      },
+      {
+       "label": "ORDER",
+       "positions": [
+        "UP",
+        "DOWN",
+        "RANDOM"
+       ],
+       "kind": "switch"
+      },
+      {
+       "label": "CLOCK",
+       "positions": [
+        "HOST",
+        "FREE",
+        "JACK"
+       ],
+       "kind": "switch"
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "ARP ON"
+      },
+      {
+       "label": "HOLD"
+      },
+      {
+       "label": "LATCH"
+      },
+      {
+       "label": "TO BUS A"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "CLOCK IN",
+       "dir": "in"
+      },
+      {
+       "label": "RESET",
+       "dir": "in"
+      },
+      {
+       "label": "ARP PITCH",
+       "dir": "out"
+      },
+      {
+       "label": "ARP VEL",
+       "dir": "out"
+      },
+      {
+       "label": "ARP GATE",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "VOICES",
+   "rows": [
+    {
+     "type": "display",
+     "left": "4 VOICES",
+     "right": "ROTATE"
+    },
+    {
+     "type": "mixed",
+     "items": [
+      {
+       "label": "VOICES",
+       "kind": "knob"
+      },
+      {
+       "label": "SPREAD",
+       "kind": "knob"
+      },
+      {
+       "label": "ASSIGN",
+       "positions": [
+        "ROTATE",
+        "LOWEST",
+        "UNISON"
+       ],
+       "kind": "switch"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "SMOOTH",
+   "function": "Slew applied to the four expression outputs.",
+   "range": "0 to 200 ms; default 10 ms",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "BEND RANGE",
+   "function": "Semitones represented by full per-note bend.",
+   "range": "1 to 96 semitones; default 48 (the MPE default)",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "VIEW VOICE",
+   "function": "Chooses which voice the panel lamps show.",
+   "range": "1 to the current voice count",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "PRESSURE",
+   "function": "Per-note pressure (MPE channel pressure, or poly aftertouch).",
+   "range": "0 to 10 V, per voice",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "SLIDE",
+   "function": "Per-note slide (MPE controller 74).",
+   "range": "0 to 10 V, per voice",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "BEND",
+   "function": "Per-note pitch bend as a pitch voltage, ready to patch to a pitch input.",
+   "range": "Bipolar, 1.2 V per octave, per voice",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "LIFT",
+   "function": "Release velocity of the last note-off.",
+   "range": "0 to 10 V, held until the next note",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "RATE",
+   "function": "Arpeggiator step rate.",
+   "range": "HOST: 1/1 to 1/32 including dotted and triplet; FREE: 0.5 to 40 Hz",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "GATE",
+   "function": "Step gate length as a fraction of the step.",
+   "range": "5% to 100%; 100% ties steps",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "OCTAVES",
+   "function": "How many octaves the pattern spans.",
+   "range": "1 to 4",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "SWING",
+   "function": "Delays every second step.",
+   "range": "50% (none) to 75%",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ORDER",
+   "function": "Order in which held notes are played.",
+   "range": "UP / DOWN / RANDOM",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "CLOCK",
+   "function": "Clock source for the arpeggiator.",
+   "range": "HOST / FREE / JACK",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ARP ON",
+   "function": "Turns the arpeggiator on.",
+   "range": "On/off",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "HOLD",
+   "function": "Keeps the held notes after the keys are released, until new notes are played.",
+   "range": "On/off",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "LATCH",
+   "function": "Adds new notes to the held set instead of replacing it.",
+   "range": "On/off",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "TO BUS A",
+   "function": "Replaces the played notes on note bus A with the arpeggiated notes. An internal route.",
+   "range": "On/off; default on",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "CLOCK IN",
+   "function": "External step clock, used when CLOCK is JACK.",
+   "range": "Rising edge above 2.5 V",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "RESET",
+   "function": "Returns the pattern to its first step.",
+   "range": "Rising edge above 2.5 V",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ARP PITCH",
+   "function": "Pitch of the current step.",
+   "range": "1.2 V per octave",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ARP VEL",
+   "function": "Velocity of the current step.",
+   "range": "0 to 10 V",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ARP GATE",
+   "function": "Gate of the current step, with an activity lamp.",
+   "range": "10 V at the step start falling to 5 V while held",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "VOICES",
+   "function": "Number of voices the patch runs.",
+   "range": "1 to 4; default 4",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "SPREAD",
+   "function": "Detunes voices from each other in UNISON; in other modes, offsets each voice's random seed only.",
+   "range": "0 to 50 cents",
+   "source": "SpaceLab original design"
+  },
+  {
+   "label": "ASSIGN",
+   "function": "How notes are given to voices.",
+   "range": "ROTATE (next voice in turn) / LOWEST (lowest free voice) / UNISON (all voices play each note)",
+   "source": "SpaceLab original design"
+  }
+ ],
+ "behaviour": [
+  "DESIGN CHOICE - VECTOR is SpaceLab's own module. It restores the two functions lost by leaving out the reference system's touch controller (per-note expression and an arpeggiator) and holds the voice controls. Nothing here is taken from the reference's implementation; public documents describe its arpeggiator only as simple.",
+  "DESIGN CHOICE - Polyphony: the whole patch runs once per voice. HELIX, PRISM, FLUX, SIDEBAND, APERTURE and ARC are per voice; RELAY, CADENCE, VECTOR and DOCK are shared. A cable from a per-voice output to a shared input carries the sum of the voices. With VOICES = 1 the engine does a quarter of the per-voice work.",
+  "DESIGN CHOICE - Voice stealing when all voices are busy: take the voice whose envelope level on ARC A is lowest; ties go to the oldest note.",
+  "DESIGN CHOICE - Expression outputs are per voice and follow the note each voice is playing. Without MPE, PRESSURE carries channel pressure on every voice and SLIDE carries controller 74.",
+  "DESIGN CHOICE - Arpeggiator steps are placed as exact events in the signal model, so swing and gate length are sample-accurate and independent of block size. In HOST the step grid locks to the host's beat position, including after a transport jump.",
+  "DESIGN CHOICE - With ARP ON and TO BUS A lit, note bus A carries the arpeggiated notes and the played notes are not passed. With TO BUS A dark, bus A carries the played notes and the arpeggio is available on the ARP jacks only.",
+  "DESIGN CHOICE - RANDOM order uses the deterministic per-instance random source, so a rendered project repeats exactly."
+ ],
+ "sources": [
+  "SpaceLab original design; MPE per-note controls as defined in the MIDI Polyphonic Expression specification (MIDI Association)"
+ ],
+ "open_questions": [
+  "Whether four voices is the ceiling or only the default; cost grows linearly with voices.",
+  "Whether ORDER needs more patterns (up-down, as played).",
+  "Whether SPREAD should also spread stereo position at DOCK."
+ ]
+}

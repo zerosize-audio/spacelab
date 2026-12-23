@@ -1,0 +1,5287 @@
+{
+ "order": [
+  [
+   "helix",
+   "prism",
+   "flux",
+   "sideband",
+   "aperture"
+  ],
+  [
+   "relay",
+   "cadence",
+   "arc",
+   "dock",
+   "vector"
+  ]
+ ],
+ "mods": {
+  "dock": {
+   "id": "dock",
+   "name": "DOCK",
+   "reference": "207e",
+   "tag": "Six-input stereo mixer with external input",
+   "width": 540,
+   "sections": [
+    {
+     "title": "MIXER",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "LEVEL 1",
+         "value": 0.7
+        },
+        {
+         "label": "LEVEL 2",
+         "value": 0.7
+        },
+        {
+         "label": "LEVEL 3",
+         "value": 0.7
+        },
+        {
+         "label": "LEVEL 4",
+         "value": 0.7
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "LEVEL 5",
+         "value": 0.7
+        },
+        {
+         "label": "LEVEL 6",
+         "value": 0.7
+        },
+        {
+         "label": "MONITOR",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "PAN 2",
+         "value": 0.5
+        },
+        {
+         "label": "PAN 3",
+         "value": 0.5
+        },
+        {
+         "label": "PAN 4",
+         "value": 0.5
+        },
+        {
+         "label": "PAN 5",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PAN 1",
+         "dir": "in"
+        },
+        {
+         "label": "IN 1",
+         "dir": "in"
+        },
+        {
+         "label": "IN 2",
+         "dir": "in"
+        },
+        {
+         "label": "IN 3",
+         "dir": "in"
+        },
+        {
+         "label": "IN 4",
+         "dir": "in"
+        },
+        {
+         "label": "IN 5",
+         "dir": "in"
+        },
+        {
+         "label": "IN 6",
+         "dir": "in"
+        },
+        {
+         "label": "PAN 6",
+         "dir": "in"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "OUTPUT",
+     "rows": [
+      {
+       "type": "meter"
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "OUT L",
+         "dir": "out",
+         "kind": "jack"
+        },
+        {
+         "label": "OUT R",
+         "dir": "out",
+         "kind": "jack"
+        },
+        {
+         "label": "MON L",
+         "dir": "out",
+         "kind": "jack"
+        },
+        {
+         "label": "MON R",
+         "dir": "out",
+         "kind": "jack"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "EXTERNAL INPUT",
+     "rows": [
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "GAIN",
+         "value": 0.5,
+         "kind": "knob"
+        },
+        {
+         "label": "RANGE",
+         "positions": [
+          "10 DB",
+          "25 DB",
+          "40 DB"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        }
+       ]
+      },
+      {
+       "type": "meter"
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "EXT IN",
+         "dir": "in"
+        },
+        {
+         "label": "PRE A",
+         "dir": "out"
+        },
+        {
+         "label": "PRE B",
+         "dir": "out"
+        },
+        {
+         "label": "ENV",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "LEVEL 1",
+     "function": "Sets how much of channel 1 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "LEVEL 2",
+     "function": "Sets how much of channel 2 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "LEVEL 3",
+     "function": "Sets how much of channel 3 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "LEVEL 4",
+     "function": "Sets how much of channel 4 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "LEVEL 5",
+     "function": "Sets how much of channel 5 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "LEVEL 6",
+     "function": "Sets how much of channel 6 reaches the stereo mix; stored in presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "MONITOR",
+     "function": "Volume of the monitor copy of the stereo mix; leaves OUT L/R untouched and is excluded from presets.",
+     "range": "Not documented; proposed off to unity",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PAN 2",
+     "function": "Places channel 2 between left and right by hand; stored in presets.",
+     "range": "full left to full right",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PAN 3",
+     "function": "Places channel 3 between left and right by hand; stored in presets.",
+     "range": "full left to full right",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PAN 4",
+     "function": "Places channel 4 between left and right by hand; stored in presets.",
+     "range": "full left to full right",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PAN 5",
+     "function": "Places channel 5 between left and right by hand; stored in presets.",
+     "range": "full left to full right",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PAN 1",
+     "function": "CV position of channel 1. Unpatched, the channel sits hard left; a rising voltage carries it to the right. There is no knob for this channel.",
+     "range": "0 to 10 V is the 200e-wide CV span; the pan-specific span is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PAN 6",
+     "function": "CV position of channel 6, mirrored: hard right when unpatched, travelling left as voltage rises. There is no knob for this channel.",
+     "range": "0 to 10 V is the 200e-wide CV span; the pan-specific span is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 1",
+     "function": "Signal input of mixer channel 1.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 2",
+     "function": "Signal input of mixer channel 2.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 3",
+     "function": "Signal input of mixer channel 3.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 4",
+     "function": "Signal input of mixer channel 4.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 5",
+     "function": "Signal input of mixer channel 5.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN 6",
+     "function": "Signal input of mixer channel 6.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "METER (OUTPUT)",
+     "function": "Unlabelled meter row: separate left and right level ladders for the mix, with a top segment warning that clipping is close.",
+     "range": "Top segment at +10 dB, just below clipping",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+    },
+    {
+     "label": "RECALL",
+     "function": "Counterpart of the remote-enable button: lit, the module follows system-wide preset recall; unlit, it keeps its current settings.",
+     "range": "on / off",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+    },
+    {
+     "label": "OUT L",
+     "function": "Left mix output. In SpaceLab it also feeds the host's left channel.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT R",
+     "function": "Right mix output. In SpaceLab it also feeds the host's right channel.",
+     "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MON L",
+     "function": "Left side of the monitor feed, after MONITOR. Stands in for one half of the stereo headphone socket.",
+     "range": "Set by MONITOR",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "MON R",
+     "function": "Right side of the monitor feed, after MONITOR. Stands in for the other half of the stereo headphone socket.",
+     "range": "Set by MONITOR",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "GAIN",
+     "function": "Continuous adjustment of external input gain, working together with RANGE. Excluded from presets on the reference.",
+     "range": "Knob span not documented",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "RANGE",
+     "function": "Chooses the coarse amplification step of the external input.",
+     "range": "10, 25 or 40 dB",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "METER (EXTERNAL INPUT)",
+     "function": "Unlabelled meter row: shows whether the external signal is low, healthy or clipping so gain can be set.",
+     "range": "Three zones: low, normal, clip",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+    },
+    {
+     "label": "EXT IN",
+     "function": "Signal feed for the preamp, replacing the microphone connector. SpaceLab addition: with nothing patched it takes the host's external audio input.",
+     "range": "Reference is described only as accepting a wide span of input levels",
+     "source": "https://buchla.com/product/207e/"
+    },
+    {
+     "label": "PRE A",
+     "function": "Amplified external signal.",
+     "range": "Same signal as PRE B",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "PRE B",
+     "function": "Second copy of the amplified external signal.",
+     "range": "Same signal as PRE A",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    },
+    {
+     "label": "ENV",
+     "function": "Control voltage that tracks the loudness of the external signal.",
+     "range": "Not stated; 0 to 10 V assumed from the 200e-wide CV span",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+    }
+   ],
+   "behaviour": [
+    "Mixer flow (207e docs; same mixer as 206e): IN n -> LEVEL n -> pan -> left/right sum -> OUT L/R. Meters read the sums.",
+    "Channels 2 to 5 are panned by knob only; channels 1 and 6 are panned by CV only. Neither group has the other's control on the reference.",
+    "Pan position p runs 0 = left to 1 = right. Proposed: p1 = clamp(V/10, 0, 1); p6 = 1 - clamp(V/10, 0, 1). An unpatched jack reads 0 V, giving hard left for channel 1 and hard right for channel 6. One CV patched to both makes them cross over.",
+    "Design choice, not documented: equal-power pan law, gL = cos(p*pi/2), gR = sin(p*pi/2). Evaluate CV pan at audio rate with no added slew; smooth knob moves only.",
+    "Design choice, not documented: LEVEL uses an audio taper from silence to unity, reaching unity at full rotation.",
+    "Monitor: stereo sum times MONITOR goes to MON L/R only. It must not alter OUT L/R or the meters. Optionally expose it as a second host output bus.",
+    "Host output: OUT L/R feed the plugin's stereo output whether or not cables are attached. Block DC and guard against overload at the host boundary only, leaving the patchable jacks DC-coupled.",
+    "Meters: warn at +10 dB relative to nominal. With a 1 V nominal level that is about 3.16 V. Meter ballistics are a free choice.",
+    "External input flow: host input, or EXT IN when patched -> RANGE step and GAIN -> PRE A and PRE B (identical) and -> envelope detector -> ENV. The preamp is not documented as feeding the mixer, so patch PRE A or PRE B into an IN jack to hear it.",
+    "Design choice, not documented: treat GAIN as a trim from -10 to +10 dB around the RANGE step, so the default centre position equals the printed step. Sum a stereo host input to mono at -6 dB.",
+    "Envelope follower: take the detector signal after gain, full-wave rectify, smooth, and output 0 to 10 V. No attack or decay control is documented for the 207e. Proposed fixed values: 2 ms attack, 100 ms release; tune by ear.",
+    "Presets: store the six levels and four pans. Never store MONITOR or GAIN; excluding RANGE as well follows from the reference not storing mic gain. RECALL off makes the module ignore system preset recall. In a plugin, the host project state should still save every control.",
+    "SETTLED 2026-12-23 - The RECALL switch is replaced by the header RECALL button every module has. No master level, as none is documented for the reference. DOCK is shared across voices and sums them."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "206e and 207e sections: mixer layout, direction of CV pan, meters; general CV and audio levels"
+    },
+    {
+     "title": "Buchla documentation: 207e (markdown page)",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md",
+     "used_for": "207e only: gain steps plus knob, two preamp outputs, envelope output, headphone, preset storage"
+    },
+    {
+     "title": "Buchla documentation: Model 207e Mixer / Preamplifier",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/207e",
+     "used_for": "207e: mixer equivalence to 206e, meter zones, remote enable"
+    },
+    {
+     "title": "Buchla documentation: 206e",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/206e",
+     "used_for": "206e: cross-check that gain, pan, metering and monitor match the 207e"
+    },
+    {
+     "title": "207e product page",
+     "url": "https://buchla.com/product/207e/",
+     "used_for": "207e: feature list; mic gain and headset level not stored"
+    },
+    {
+     "title": "Schneidersladen: 207e",
+     "url": "https://schneidersladen.de/en/buchla-u.s.a.-207e-mixer-preamplifier",
+     "used_for": "207e: retailer cross-check of pan split, summed headphone feed and preset exclusions"
+    },
+    {
+     "title": "Matrixsynth: 207e",
+     "url": "https://www.matrixsynth.com/2012/12/buchla-207e-mixer-mic-preamplifier.html",
+     "used_for": "207e: secondary cross-check of the feature list"
+    }
+   ],
+   "open_questions": [
+    "Phantom power is left out because it only matters for hardware microphones.",
+    "The sources differ on preamp gain: the markdown page describes a knob plus a stepped button, while the user's guide mentions only a switch. DOCK provides both. The knob's span is undocumented.",
+    "Envelope attack, decay and output scaling are not published for the 207e.",
+    "Pan law, exact pan CV span, level taper and maximum channel gain are not published.",
+    "The product page says the preamp LEDs show output level; the markdown page says input level. DOCK meters after gain.",
+    "No master level, aux send, mute, solo or expansion input is documented for the 207e, so none was added.",
+    "The guide says the phantom switch acts on all channels, while the product page describes a single preamp. DOCK assumes one mono preamp.",
+    "MONITOR sits in the MIXER section beside the levels, away from its MON jacks, to stay inside the height budget.",
+    "MON L/R as patchable jacks and EXT IN as a patchable override are SpaceLab interpretations of hardware connectors.",
+    "No in-depth independent review was found; the third-party pages are a retailer listing and a news post that largely repeat the maker's information."
+   ]
+  },
+  "cadence": {
+   "id": "cadence",
+   "name": "CADENCE",
+   "reference": "251e",
+   "tag": "Four looping sequencers with per-stage timing",
+   "width": 640,
+   "sections": [
+    {
+     "title": "SEQUENCERS",
+     "rows": [
+      {
+       "type": "display",
+       "left": "A 01   B 01",
+       "right": "C 01   D 01"
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "RUN A",
+         "lit": true
+        },
+        {
+         "label": "EDIT A",
+         "lit": true
+        },
+        {
+         "label": "RUN B",
+         "lit": false
+        },
+        {
+         "label": "EDIT B",
+         "lit": false
+        },
+        {
+         "label": "RUN C",
+         "lit": false
+        },
+        {
+         "label": "EDIT C",
+         "lit": false
+        },
+        {
+         "label": "RUN D",
+         "lit": false
+        },
+        {
+         "label": "EDIT D",
+         "lit": false
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "START A",
+         "dir": "in"
+        },
+        {
+         "label": "STOP A",
+         "dir": "in"
+        },
+        {
+         "label": "START B",
+         "dir": "in"
+        },
+        {
+         "label": "STOP B",
+         "dir": "in"
+        },
+        {
+         "label": "START C",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "STOP C",
+         "dir": "in"
+        },
+        {
+         "label": "START D",
+         "dir": "in"
+        },
+        {
+         "label": "STOP D",
+         "dir": "in"
+        },
+        {
+         "label": "CLOCK CV",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PULSE A",
+         "dir": "out"
+        },
+        {
+         "label": "CV A",
+         "dir": "out"
+        },
+        {
+         "label": "PULSE B",
+         "dir": "out"
+        },
+        {
+         "label": "CV B",
+         "dir": "out"
+        },
+        {
+         "label": "PULSE C",
+         "dir": "out"
+        },
+        {
+         "label": "CV C",
+         "dir": "out"
+        },
+        {
+         "label": "PULSE D",
+         "dir": "out"
+        },
+        {
+         "label": "CV D",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "SEQUENCE + MASTER CLOCK",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "TEMPO",
+         "value": 0.39
+        },
+        {
+         "label": "DELAY",
+         "value": 0
+        },
+        {
+         "label": "CLOCK RATE",
+         "value": 0.5
+        },
+        {
+         "label": "CLOCK CV AMT",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "SYNC NEXT",
+         "lit": false
+        },
+        {
+         "label": "REVERSE",
+         "lit": false
+        },
+        {
+         "label": "COPY SEQ",
+         "lit": false
+        },
+        {
+         "label": "CLEAR SEQ",
+         "lit": false
+        },
+        {
+         "label": "END",
+         "lit": true
+        },
+        {
+         "label": "CYCLE",
+         "lit": true
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "NORMAL",
+         "lit": true
+        },
+        {
+         "label": "STEP",
+         "lit": false
+        },
+        {
+         "label": "JUMP",
+         "lit": false
+        },
+        {
+         "label": "SAMPLE",
+         "lit": false
+        },
+        {
+         "label": "DIRECT",
+         "lit": false
+        },
+        {
+         "label": "MIDI",
+         "lit": false
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "STAGE",
+     "rows": [
+      {
+       "type": "display",
+       "left": "STAGE 01   1/8",
+       "right": "0.0 V  +00 c"
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "STAGE",
+         "value": 0
+        },
+        {
+         "label": "INTERVAL",
+         "value": 0.5
+        },
+        {
+         "label": "VOLTAGE",
+         "value": 0
+        },
+        {
+         "label": "CENTS",
+         "value": 0
+        },
+        {
+         "label": "LOOP END",
+         "value": 0
+        },
+        {
+         "label": "START COUNT",
+         "value": 1
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "OFF",
+         "lit": false
+        },
+        {
+         "label": "TRIG",
+         "lit": false
+        },
+        {
+         "label": "1/4",
+         "lit": false
+        },
+        {
+         "label": "1/2",
+         "lit": true
+        },
+        {
+         "label": "3/4",
+         "lit": false
+        },
+        {
+         "label": "FULL",
+         "lit": false
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "REST",
+         "lit": false
+        },
+        {
+         "label": "DOTTED",
+         "lit": false
+        },
+        {
+         "label": "TRIPLET",
+         "lit": false
+        },
+        {
+         "label": "LOOP START",
+         "lit": false
+        },
+        {
+         "label": "COPY STAGE",
+         "lit": false
+        },
+        {
+         "label": "PASTE STAGE",
+         "lit": false
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "RUN A",
+     "function": "Starts or stops sequencer A by hand, equivalent to a pulse at its start or stop input; lit while running.",
+     "range": "toggle",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "EDIT A",
+     "function": "Points the SEQUENCE and STAGE sections at sequencer A. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+     "range": "edit / follow",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "START A",
+     "function": "Start pulse for sequencer A. Meaning depends on the mode buttons; also releases an endless loop.",
+     "range": "pulse, rising edge (edge choice is SpaceLab's)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STOP A",
+     "function": "Stop pulse for sequencer A; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+     "range": "pulse, or CV (0 to 10 V assumed)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PULSE A",
+     "function": "Pulse output of sequencer A, one per sounding stage, length set by the pulse-length buttons.",
+     "range": "10 V attack, 5 V sustain (system convention)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV A",
+     "function": "Voltage output of sequencer A: current stage's VOLTAGE plus CENTS.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RUN B",
+     "function": "Starts or stops sequencer B by hand, equivalent to a pulse at its start or stop input; lit while running.",
+     "range": "toggle",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "EDIT B",
+     "function": "Points the SEQUENCE and STAGE sections at sequencer B. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+     "range": "edit / follow",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "START B",
+     "function": "Start pulse for sequencer B. Meaning depends on the mode buttons; also releases an endless loop.",
+     "range": "pulse, rising edge (edge choice is SpaceLab's)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STOP B",
+     "function": "Stop pulse for sequencer B; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+     "range": "pulse, or CV (0 to 10 V assumed)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PULSE B",
+     "function": "Pulse output of sequencer B, one per sounding stage, length set by the pulse-length buttons.",
+     "range": "10 V attack, 5 V sustain (system convention)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV B",
+     "function": "Voltage output of sequencer B: current stage's VOLTAGE plus CENTS.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RUN C",
+     "function": "Starts or stops sequencer C by hand, equivalent to a pulse at its start or stop input; lit while running.",
+     "range": "toggle",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "EDIT C",
+     "function": "Points the SEQUENCE and STAGE sections at sequencer C. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+     "range": "edit / follow",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "START C",
+     "function": "Start pulse for sequencer C. Meaning depends on the mode buttons; also releases an endless loop.",
+     "range": "pulse, rising edge (edge choice is SpaceLab's)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STOP C",
+     "function": "Stop pulse for sequencer C; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+     "range": "pulse, or CV (0 to 10 V assumed)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PULSE C",
+     "function": "Pulse output of sequencer C, one per sounding stage, length set by the pulse-length buttons.",
+     "range": "10 V attack, 5 V sustain (system convention)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV C",
+     "function": "Voltage output of sequencer C: current stage's VOLTAGE plus CENTS.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RUN D",
+     "function": "Starts or stops sequencer D by hand, equivalent to a pulse at its start or stop input; lit while running.",
+     "range": "toggle",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "EDIT D",
+     "function": "Points the SEQUENCE and STAGE sections at sequencer D. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+     "range": "edit / follow",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "START D",
+     "function": "Start pulse for sequencer D. Meaning depends on the mode buttons; also releases an endless loop.",
+     "range": "pulse, rising edge (edge choice is SpaceLab's)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STOP D",
+     "function": "Stop pulse for sequencer D; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+     "range": "pulse, or CV (0 to 10 V assumed)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PULSE D",
+     "function": "Pulse output of sequencer D, one per sounding stage, length set by the pulse-length buttons.",
+     "range": "10 V attack, 5 V sustain (system convention)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV D",
+     "function": "Voltage output of sequencer D: current stage's VOLTAGE plus CENTS.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CLOCK CV",
+     "function": "Modulates the master clock multiplier shared by all four sequencers.",
+     "range": "result limited to 0.5x to 1.5x",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "TEMPO",
+     "function": "Tempo of the edited sequence; each sequence has its own.",
+     "range": "6 to 300 BPM (product page says 10 to 250)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DELAY",
+     "function": "Wait between a start or sync event and stage 1. Fully down means none, which also changes start into resume-from-here.",
+     "range": "none, 0.01 to 0.99 s",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CLOCK RATE",
+     "function": "Scales the tempo of all four sequencers together; centre is exactly 1x.",
+     "range": "0.5x to 1.5x",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CLOCK CV AMT",
+     "function": "Bipolar depth for CLOCK CV; centre is zero.",
+     "range": "inverted to positive (scale undocumented)",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "SYNC NEXT",
+     "function": "Flags the selected stage: arriving there resets the following sequencer to stage 1. Any number of stages may be flagged.",
+     "range": "on / off per stage; A>B>C>D>A",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "REVERSE",
+     "function": "Plays the edited sequence from last stage to first.",
+     "range": "on / off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "COPY SEQ",
+     "function": "Copies the edited sequence: press, press the destination's EDIT button, press again to finish.",
+     "range": "momentary sequence",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CLEAR SEQ",
+     "function": "Restores a sequence to defaults: press, press the target's EDIT button, press again to finish.",
+     "range": "momentary sequence",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "END",
+     "function": "Makes the selected stage the last one of the sequence.",
+     "range": "one stage per sequence",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CYCLE",
+     "function": "Makes the sequence return to stage 1 after its last stage. Off means it plays once.",
+     "range": "on / off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "NORMAL",
+     "function": "Runs from the internal tempo; start and stop pulses run and halt it.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STEP",
+     "function": "External stepping: start goes one stage forward, stop one stage back.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "JUMP",
+     "function": "External stepping: start goes one stage forward, stop skips to the next loop-start stage, or to the beginning if none exists.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SAMPLE",
+     "function": "A start pulse samples the voltage at the stop input and goes to the matching stage.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DIRECT",
+     "function": "The voltage at the stop input continuously picks the stage; a start pulse holds the choice off.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MIDI",
+     "function": "Follows host/MIDI clock and ignores the start and stop inputs.",
+     "range": "1 of 6 modes",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "STAGE",
+     "function": "Picks which stage is shown and edited.",
+     "range": "1 to 50 (guide v1.2 says 99)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "INTERVAL",
+     "function": "Time the selected stage lasts, as a note value.",
+     "range": "1/64 to 1/1 (product page starts at 1/32)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VOLTAGE",
+     "function": "Output voltage of the selected stage.",
+     "range": "0.0 to 10 V in 0.1 V steps (one semitone at 1.2 V/oct)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CENTS",
+     "function": "Fine offset added to VOLTAGE.",
+     "range": "0 to 99 mV, about 1 cent per mV",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "LOOP END",
+     "function": "Marks the selected stage as a loop end and sets how often it sends playback back.",
+     "range": "off, 1 to 9, A (endless)",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "START COUNT",
+     "function": "How many times the selected loop-start stage is honoured before it is passed over.",
+     "range": "1 to 9, A (always)",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "OFF",
+     "function": "Selected stage sends no pulse; its voltage still changes.",
+     "range": "pulse length",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIG",
+     "function": "Attack-only pulse without sustain.",
+     "range": "pulse length; width undocumented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "1/4",
+     "function": "Pulse lasts a quarter of the stage interval.",
+     "range": "pulse length",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "1/2",
+     "function": "Pulse lasts half of the stage interval.",
+     "range": "pulse length",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "3/4",
+     "function": "Pulse lasts three quarters of the stage interval.",
+     "range": "pulse length",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "FULL",
+     "function": "Pulse lasts all of the stage interval.",
+     "range": "pulse length",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "REST",
+     "function": "Sets the interval to zero so the selected stage is skipped; pressing again brings the old interval back.",
+     "range": "on / off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DOTTED",
+     "function": "Lengthens the selected interval by half.",
+     "range": "x1.5; exclusive with TRIPLET",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIPLET",
+     "function": "Shortens the selected interval to two thirds.",
+     "range": "x2/3; exclusive with DOTTED",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "LOOP START",
+     "function": "Marks the selected stage as a place loops return to.",
+     "range": "on / off per stage",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+    },
+    {
+     "label": "COPY STAGE",
+     "function": "Arms stage copying; then touch the stage controls to be copied. Press again to finish.",
+     "range": "momentary sequence",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PASTE STAGE",
+     "function": "Writes the chosen values to the stage selected with STAGE; hold while turning STAGE to fill a run of stages.",
+     "range": "momentary / hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    }
+   ],
+   "behaviour": [
+    "DATA MODEL: 4 independent sequencers. Per sequence: tempo, delay, reverse, mode, end stage, cycle. Per stage: interval index, none/dotted/triplet, rest flag, voltage, cents, pulse length, loop-start flag and count, loop-end count, sync-next flag. SpaceLab uses 50 stages; keep it a constant because sources disagree (50 vs 99).",
+    "STAGE TIME: seconds = note_fraction * modifier * 4 * 60 / (tempo * clock_mult), modifier 1, 1.5 or 2/3. Assumes the tempo counts quarter notes (not stated publicly).",
+    "MASTER CLOCK: one clock_mult for all four = clamp(CLOCK RATE + CLOCK CV AMT * CLOCK CV, 0.5, 1.5). Treat it as continuous: integrate phase and solve the crossing time so events stay exact when the CV moves. Do not latch it per stage. Apply it to internal tempo only, not to external stepping (SpaceLab choice).",
+    "STAGE ENTRY ORDER (same event time): update CV as a step, start the pulse, fire sync-next. No slew is documented. Setting CV before the pulse is a SpaceLab choice so sampled destinations see the new value.",
+    "PULSE: 1/4, 1/2, 3/4 and FULL are fractions of the actual stage time, so they follow the clock multiplier. TRIG is an attack without sustain. OFF is silent. Suggested levels: 10 V attack falling to 5 V sustain. With FULL, adjacent stages must still give a new 10 V attack.",
+    "NORMAL MODE: stop holds the current stage. Start with DELAY set goes to stage 1 and begins after the delay; start with no delay continues from the current stage. CYCLE and loop returns never apply DELAY. Sync resets do.",
+    "STEP: start = +1, stop = -1. JUMP: start = +1, stop = next loop-start stage or the beginning. Tempo does not advance these modes. For pulse length use the stage's nominal interval (SpaceLab choice).",
+    "SAMPLE: stage is chosen from the stop-input voltage at each start edge. DIRECT: it tracks the voltage continuously, and is held while start is high. Higher voltage means a higher stage. Suggested map: stage = 1 + floor(clamp(v,0,10)/10 * last_stage), limited to last_stage, with slight hysteresis in DIRECT.",
+    "MIDI: advance by host clock using the note intervals; ignore start and stop jacks.",
+    "END: after the last stage's interval, CYCLE on returns to stage 1; CYCLE off stops. Clear should leave a usable default; suggested: 8 stages, 1/8 notes, 0 V, half-length pulses, 120 BPM, CYCLE on.",
+    "LOOP END: when its stage finishes and its count is above 0, subtract 1 and go back to the nearest earlier loop-start that is still active, else stage 1. At 0, playback passes and the count reloads. So count N gives N returns and N+1 passes. A never runs out; a start pulse releases it.",
+    "LOOP START: its count drops each time it catches a return. At 0 it is dormant and the search continues to the next earlier start. This gives nested and shifting loop patterns. Suggested reload: when playback is sent back past the marker, and on any reset to stage 1.",
+    "One stage may hold at most one loop-start and one loop-end; both together repeat that single stage.",
+    "REVERSE: traversal runs from the last stage to stage 1 and loop-start / loop-end swap roles, so the count on the end marker becomes the start's count. Guide warns that reverse with sync is hard to predict; define: sync always resets the target to its own first-played stage.",
+    "SYNC NEXT: per-stage flag, chain A>B>C>D>A. The target goes to stage 1 and honours its DELAY. Rings are possible: give each sequencer at most one sync reset per event time.",
+    "REST: zero-length stages are skipped entirely, with no pulse and no CV change. If every reachable stage is a rest, halt instead of looping forever in zero time.",
+    "EDITING: works while running. Edits to the current stage: voltage at once, interval by rescheduling its end time (SpaceLab choice). When stopped, the output follows the stage being edited. Follow view tracks playback and blocks edits.",
+    "COPY/CLEAR: destination EDIT button blinks between the first and last press; a different button cancels (SpaceLab choice). Stage copy transfers only the parameters touched after arming.",
+    "PANEL MAPPING: push-knob functions on hardware become visible buttons or knobs here: six mode buttons, REST, CENTS, PASTE STAGE. Master-clock controls sit with SEQUENCE but act on all four sequencers; mark them GLOBAL in the UI.",
+    "SETTLED 2026-12-23 - Shared across voices. Teal lamps at the four pulse outputs show the running stage's pulses."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Modes, delay, stage parameters, loops, per-stage sync, clock range, pulse levels"
+    },
+    {
+     "title": "Buchla documentation site: 251e",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/251e",
+     "used_for": "Cross-check of the guide; states 50 stages"
+    },
+    {
+     "title": "Buchla documentation site: Buchla 251e",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md",
+     "used_for": "Jacks, buttons, loop marker rules, master clock CV with bipolar depth control"
+    },
+    {
+     "title": "Manufacturer product page",
+     "url": "https://buchla.com/product/251e/",
+     "used_for": "Alternate tempo and interval ranges, 50 stages, stopped editing"
+    },
+    {
+     "title": "SchneidersLaden listing",
+     "url": "https://schneidersladen.de/en/buchla-u.s.a.-251e-quad-sequential-voltage-source",
+     "used_for": "Independent confirmation of inputs, outputs, nested loops, 0.5 to 1.5 clock factor"
+    },
+    {
+     "title": "Sweetwater listing",
+     "url": "https://www.sweetwater.com/store/detail/251e--buchla-251e-quad-sequential-voltage-source-module",
+     "used_for": "Per-sequencer start/stop inputs and stage displays; conflicting stage counts"
+    }
+   ],
+   "open_questions": [
+    "Stage count: guide v1.2 says 99, product page and documentation site say 50, one retailer says both 50 and 100. 50 chosen.",
+    "Ranges differ: tempo 6-300 vs 10-250 BPM; shortest interval 1/64 vs 1/32; top voltage 10 vs 9.9 V. The wider guide values are used.",
+    "SYNC NEXT: the guide makes it a per-stage flag; one documentation page describes it as firing when the sequence returns to stage 1. Per-stage covers both.",
+    "Not documented: voltage-to-stage scaling for SAMPLE and DIRECT, whether DIRECT hold is level or edge based, clock CV scaling, trigger width, clear defaults.",
+    "Not explicit: what happens after the last stage with CYCLE off (stop is inferred), and what a start pulse does with no delay while already running (suggest ignore, except to release an endless loop).",
+    "Exact reload moment of loop-start counts, and loop order when start and end share a stage, are not fully specified.",
+    "Left out on purpose: preset storage and remote enable, which are system plumbing.",
+    "No step grid: the reference shows stage numbers, and a 128 px grid does not fit the height budget with every control kept."
+   ]
+  },
+  "vector": {
+   "id": "vector",
+   "name": "VECTOR",
+   "sections": [
+    {
+     "title": "EXPRESSION",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "SMOOTH",
+         "value": 0.2
+        },
+        {
+         "label": "BEND RANGE",
+         "value": 0.04
+        },
+        {
+         "label": "VIEW VOICE",
+         "value": 0.0
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PRESSURE",
+         "dir": "out"
+        },
+        {
+         "label": "SLIDE",
+         "dir": "out"
+        },
+        {
+         "label": "BEND",
+         "dir": "out"
+        },
+        {
+         "label": "LIFT",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "ARPEGGIATOR",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "RATE",
+         "value": 0.5
+        },
+        {
+         "label": "GATE",
+         "value": 0.5
+        },
+        {
+         "label": "OCTAVES",
+         "value": 0.0
+        }
+       ]
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "SWING",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "ORDER",
+         "positions": [
+          "UP",
+          "DOWN",
+          "RANDOM"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        },
+        {
+         "label": "CLOCK",
+         "positions": [
+          "HOST",
+          "FREE",
+          "JACK"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "ARP ON",
+         "lit": false
+        },
+        {
+         "label": "HOLD",
+         "lit": false
+        },
+        {
+         "label": "LATCH",
+         "lit": false
+        },
+        {
+         "label": "TO BUS A",
+         "lit": true
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "CLOCK IN",
+         "dir": "in"
+        },
+        {
+         "label": "RESET",
+         "dir": "in"
+        },
+        {
+         "label": "ARP PITCH",
+         "dir": "out"
+        },
+        {
+         "label": "ARP VEL",
+         "dir": "out"
+        },
+        {
+         "label": "ARP GATE",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "VOICES",
+     "rows": [
+      {
+       "type": "display",
+       "left": "4 VOICES",
+       "right": "ROTATE"
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "VOICES",
+         "value": 1.0,
+         "kind": "knob"
+        },
+        {
+         "label": "SPREAD",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "ASSIGN",
+         "positions": [
+          "ROTATE",
+          "LOWEST",
+          "UNISON"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "relay": {
+   "id": "relay",
+   "name": "RELAY",
+   "reference": "225e",
+   "tag": "Host notes, controllers, clock and presets",
+   "width": 640,
+   "sections": [
+    {
+     "title": "NOTE BUSES",
+     "rows": [
+      {
+       "type": "display",
+       "left": "BUS E  CH 1  MONO",
+       "right": "XPOSE 0  VEL LIN"
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "NOTE BUS",
+         "value": 0.5
+        },
+        {
+         "label": "SETTING",
+         "value": 0.0
+        },
+        {
+         "label": "VALUE",
+         "value": 0.06
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PITCH E",
+         "dir": "out"
+        },
+        {
+         "label": "VEL E",
+         "dir": "out"
+        },
+        {
+         "label": "GATE E",
+         "dir": "out"
+        },
+        {
+         "label": "PITCH F",
+         "dir": "out"
+        },
+        {
+         "label": "VEL F",
+         "dir": "out"
+        },
+        {
+         "label": "GATE F",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PITCH G",
+         "dir": "out"
+        },
+        {
+         "label": "VEL G",
+         "dir": "out"
+        },
+        {
+         "label": "GATE G",
+         "dir": "out"
+        },
+        {
+         "label": "PITCH H",
+         "dir": "out"
+        },
+        {
+         "label": "VEL H",
+         "dir": "out"
+        },
+        {
+         "label": "GATE H",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "CONTROLLERS + CLOCK",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "CTRL BUS",
+         "value": 0.0
+        },
+        {
+         "label": "SETTING",
+         "value": 0.2
+        },
+        {
+         "label": "VALUE",
+         "value": 0.33
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "1A",
+         "dir": "out"
+        },
+        {
+         "label": "1B",
+         "dir": "out"
+        },
+        {
+         "label": "2A",
+         "dir": "out"
+        },
+        {
+         "label": "2B",
+         "dir": "out"
+        },
+        {
+         "label": "3A",
+         "dir": "out"
+        },
+        {
+         "label": "3B",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "4A",
+         "dir": "out"
+        },
+        {
+         "label": "4B",
+         "dir": "out"
+        },
+        {
+         "label": "5A",
+         "dir": "out"
+        },
+        {
+         "label": "5B",
+         "dir": "out"
+        },
+        {
+         "label": "6A",
+         "dir": "out"
+        },
+        {
+         "label": "6B",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "PRESETS",
+     "rows": [
+      {
+       "type": "display",
+       "left": "07 LOW TIDE",
+       "right": "SLOT 08  EMPTY"
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "PRESET",
+         "value": 0.24,
+         "kind": "knob"
+        },
+        {
+         "label": "STORE",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "RECALL",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "PREV",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "NEXT",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "RESET",
+         "lit": false,
+         "kind": "button"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "PREV IN",
+         "dir": "in"
+        },
+        {
+         "label": "NEXT IN",
+         "dir": "in"
+        },
+        {
+         "label": "PICK CV",
+         "dir": "in"
+        },
+        {
+         "label": "PICK TRIG",
+         "dir": "in"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "DISPLAY: NOTE BUSES",
+     "function": "Readout of the note bus being edited, plus a temporary value readout for whichever NOTE BUSES or CONTROLLERS knob was touched last.",
+     "range": "text",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "NOTE BUS",
+     "function": "Chooses which of the eight note buses the other knobs in this section edit. It does not change routing; the chosen bus's three jacks are highlighted.",
+     "range": "A-H, 8 steps",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "NOTE CHAN",
+     "function": "MIDI channel the selected bus listens to. Several buses may listen to the same channel. OFF silences the bus.",
+     "range": "OFF, 1-16",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "MONO/POLY",
+     "function": "Two-position stepped knob, set per bus. MONO: a new note replaces the held one. POLY: the bus joins the voice pool of its group (A-D or E-H) with other POLY buses on the same channel.",
+     "range": "MONO, POLY; up to 4 voices per group; default MONO",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "XPOSE",
+     "function": "Shifts the selected bus's incoming notes in semitones.",
+     "range": "-24 to +24 semitones",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "FINE",
+     "function": "Raises the selected bus's pitch in cents; 0 is A = 440 Hz. The last step (OSC) hands fine tuning to the oscillator's own knob. The reference applies this to buses A-D only; RELAY applies it to all eight.",
+     "range": "0-99 cents, OSC",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "VEL CURVE",
+     "function": "Shape applied to velocity on the selected bus; falling shapes allow crossfades between two buses. The set of shapes is our own because the public guide does not name them.",
+     "range": "LINEAR (default), SOFT, HARD, FIXED, REV LINEAR, REV SOFT, REV HARD",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "BEND RANGE",
+     "function": "Semitones added at full pitch bend. A SpaceLab addition: the reference folds bend into pitch for its internal buses but documents no range control.",
+     "range": "0-48 semitones, default 2",
+     "source": "SpaceLab design choice"
+    },
+    {
+     "label": "PITCH A",
+     "function": "Pitch voltage, bus A.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL A",
+     "function": "Velocity voltage, bus A, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE A",
+     "function": "Note pulse and hold, bus A.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH B",
+     "function": "Pitch voltage, bus B.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL B",
+     "function": "Velocity voltage, bus B, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE B",
+     "function": "Note pulse and hold, bus B.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH C",
+     "function": "Pitch voltage, bus C.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL C",
+     "function": "Velocity voltage, bus C, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE C",
+     "function": "Note pulse and hold, bus C.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH D",
+     "function": "Pitch voltage, bus D.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL D",
+     "function": "Velocity voltage, bus D, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE D",
+     "function": "Note pulse and hold, bus D.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH E",
+     "function": "Pitch voltage, bus E.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL E",
+     "function": "Velocity voltage, bus E, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE E",
+     "function": "Note pulse and hold, bus E.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH F",
+     "function": "Pitch voltage, bus F.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL F",
+     "function": "Velocity voltage, bus F, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE F",
+     "function": "Note pulse and hold, bus F.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH G",
+     "function": "Pitch voltage, bus G.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL G",
+     "function": "Velocity voltage, bus G, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE G",
+     "function": "Note pulse and hold, bus G.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "PITCH H",
+     "function": "Pitch voltage, bus H.",
+     "range": "1.2 V/oct, 0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL H",
+     "function": "Velocity voltage, bus H, after its curve.",
+     "range": "0-10 V",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "GATE H",
+     "function": "Note pulse and hold, bus H.",
+     "range": "10 V spike, 5 V hold",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CTRL BUS",
+     "function": "Chooses which of the six controller buses the other knobs in this section edit.",
+     "range": "1-6 (reference J, K, L, M, N, P)",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "CTRL CHAN",
+     "function": "Channel the selected controller bus listens to. The step after 16 turns the bus into a clock divider.",
+     "range": "OFF, 1-16, CLOCK",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "SOURCE A",
+     "function": "What output A of the selected controller bus follows. Ignored while the bus is in CLOCK. START, STOP and RUN are SpaceLab additions that expose host transport on a jack.",
+     "range": "BEND, AFTERTOUCH, CC 0-125, START, STOP, RUN",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "SOURCE B",
+     "function": "What output B of the selected controller bus follows. Ignored while the bus is in CLOCK. START, STOP and RUN are SpaceLab additions that expose host transport on a jack.",
+     "range": "BEND, AFTERTOUCH, CC 0-125, START, STOP, RUN",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "COUNT",
+     "function": "Clock only: how many note lengths pass between pulses.",
+     "range": "1-8",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "LENGTH",
+     "function": "Clock only: the note length being counted.",
+     "range": "1, 2, 3 (half trip.), 4, 6 (quarter trip.), 8, 12 (eighth trip.), 16, 24 (sixteenth trip.), 32",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "1A",
+     "function": "Controller or clock, bus 1 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "1B",
+     "function": "Controller or clock, bus 1 output B.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "2A",
+     "function": "Controller or clock, bus 2 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "2B",
+     "function": "Controller or clock, bus 2 output B.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "3A",
+     "function": "Controller or clock, bus 3 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "3B",
+     "function": "Controller or clock, bus 3 output B.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "4A",
+     "function": "Controller or clock, bus 4 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "4B",
+     "function": "Controller or clock, bus 4 output B.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "5A",
+     "function": "Controller or clock, bus 5 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "5B",
+     "function": "Controller or clock, bus 5 output B.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "6A",
+     "function": "Controller or clock, bus 6 output A.",
+     "range": "0-10 V; 10 V pulses",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "6B",
+     "function": "Always the divided clock, even when bus 6 listens to a channel.",
+     "range": "10 V pulses",
+     "source": "https://buchla.com/product/225e/"
+    },
+    {
+     "label": "DISPLAY: PRESETS",
+     "function": "Left: number and name of the preset last recalled. Right: slot targeted by the PRESET knob and its name or EMPTY. Clicking the name edits it by typing, which replaces the reference's name mode.",
+     "range": "text; slots 1-30",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "PRESET",
+     "function": "Picks the target slot for STORE and RECALL. Turning it does not load anything.",
+     "range": "1-30",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "PROG CHAN",
+     "function": "Channel whose program changes recall presets; OFF ignores them.",
+     "range": "OFF, 1-16",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "FROM",
+     "function": "First slot of the source range for COPY or SWAP.",
+     "range": "1-30",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "TO",
+     "function": "First slot of the destination range for COPY or SWAP.",
+     "range": "1-30",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "SPAN",
+     "function": "Number of slots in the range.",
+     "range": "1-30, limited so both ranges fit",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "STORE",
+     "function": "Writes the settings of all REMOTE-enabled modules to the target slot. Lit while the current settings differ from the recalled preset.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "RECALL",
+     "function": "Loads the target slot into all REMOTE-enabled modules.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "PREV",
+     "function": "Recalls the slot below the current one at once.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "NEXT",
+     "function": "Recalls the slot above the current one at once.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "COPY",
+     "function": "Copies the FROM range onto the TO range. Asks for confirmation if slots would be overwritten.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "SWAP",
+     "function": "Exchanges the FROM and TO ranges.",
+     "range": "momentary; ranges may not overlap",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "REMOTE",
+     "function": "Includes RELAY's own bus settings in store and recall. Off: presets leave them alone.",
+     "range": "on/off, lit = on",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "REM ALL",
+     "function": "Turns preset participation on or off for every module at once. Lit when all are on.",
+     "range": "on/off",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "RESET",
+     "function": "Panic: ends all notes, clears controllers and returns RELAY's output voltages to rest.",
+     "range": "momentary",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "PREV IN",
+     "function": "A rising pulse does what the PREV button does.",
+     "range": "pulse",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "NEXT IN",
+     "function": "A rising pulse does what the NEXT button does.",
+     "range": "pulse",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "PICK CV",
+     "function": "Voltage that addresses a slot directly; read only when PICK TRIG fires.",
+     "range": "0-10 V spread over slots 1-30 (our mapping)",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    },
+    {
+     "label": "PICK TRIG",
+     "function": "A rising pulse samples PICK CV and recalls that slot. Reference: a mode of the left pulse input; here it has its own jacks, so stepping and random access work together with no mode setting.",
+     "range": "pulse",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd"
+    }
+   ],
+   "behaviour": [
+    "Signal flow: host events -> per-bus channel filter -> voice allocation (MONO or POLY) -> transpose, fine tune, bend -> PITCH; velocity -> curve -> VEL; note state + sustain -> GATE. Controller buses run in parallel on the same event stream.",
+    "Notes: CLAP_EVENT_NOTE_ON/OFF/CHOKE. CLAP channels are 0-15, so NOTE CHAN 1 = channel 0. Velocity is a double 0..1; scale to full CV. NOTE_ON with velocity 0 is a real note, not a note-off. OFF and CHOKE may carry -1 wildcards for key, channel and note_id: match every held note that fits. Send NOTE_END when a voice is finished.",
+    "MONO: the newest note takes the bus and fires a new gate spike. Returning to an older held key on release is undocumented; proposal: return to it without a new spike.",
+    "POLY: buses in one group (A-D or E-H) that are POLY and share a channel form one pool, so two POLY buses give two voices and four give four. The groups never share a pool, so A-D and E-H can layer. Allocation and stealing order are undocumented; proposal: round-robin over free buses, then steal the oldest.",
+    "GATE has two levels: 10 V attack spike, then 5 V while held, 0 V at rest. Spike length is not documented; proposal 2 ms. Any SpaceLab gate input must read the 5 V level as held and the step up to 10 V as a retrigger. CC 64 keeps the 5 V level up after note-off.",
+    "Pitch: the reference standard is 1.2 V per octave (0.1 V per semitone) in a 0-10 V span. If SpaceLab uses another internal pitch scale, convert here once. Bend arrives as raw MIDI bend scaled by BEND RANGE, plus CLAP TUNING note expression (-120 to +120 semitones), which is already in semitones and must not be scaled.",
+    "MPE: declare CLAP, MIDI and MIDI_MPE note dialects. Under MPE each note has its own member channel, so the plain channel filter would break it. When the port is in MPE, match a bus on the zone's master channel, pool member-channel notes into that bus group, and add member-channel bend per voice. The reference has no MPE; this is an extension.",
+    "Aftertouch: channel pressure drives AFTERTOUCH sources. For CLAP PRESSURE expression or MPE pressure, follow the newest held note on that channel.",
+    "CC, channel pressure, bend and program change reach the plugin only as raw CLAP_EVENT_MIDI (or MIDI2). CLAP has no program-change event. Hosts that send only the CLAP dialect will leave controller buses and PROG CHAN inactive, so also expose PRESET recall as an automatable parameter.",
+    "Controller CVs: 7-bit values scale to 0-10 V; bend maps its centre to half scale on a unipolar output (our reading). Smooth over about 5 ms to hide 7-bit steps. BEND on a controller bus is independent of bend already added to PITCH, so patching both doubles it.",
+    "Clock: derive from host transport (tempo, song position in beats, IS_PLAYING), not MIDI clock ticks. Pulse period in quarter notes = COUNT x 4 / LENGTH. LENGTH 3, 6, 12 and 24 are the triplet values, and the formula covers them. Examples: 1/4 = every quarter, 3/8 = every third eighth. Compute phase from song position so loops and locates stay aligned, and place pulses sample-accurately.",
+    "In CLOCK both outputs of a bus give the same divided pulse. Bus 6 output B always gives clock, which honours the documented dedicated clock output while buses 1-5 can still be switched to CLOCK. COUNT and LENGTH stay active for bus 6 at all times.",
+    "Transport: the reference sends start and stop to sequencers over its internal buses only. RELAY exposes them as SOURCE choices: START = pulse when IS_PLAYING turns on, STOP = pulse when it turns off, RUN = high while playing. Sequencer modules can also read the same host flag directly.",
+    "Default routing: the reference's A-D buses are internal and reach voice modules without cables (pitch to oscillators, gates to envelopes, velocity to the level/gate module's four channels). RELAY also gives them jacks. SpaceLab can do the internal routing as normalled connections broken by any patched cable: bus A to section 1, B to 2, C to 3, D to 4.",
+    "Presets: 30 slots kept inside plugin state (CLAP state save/load), so they travel with the project. Each slot holds a name plus a settings block per module with that module's REMOTE flag respected on both store and recall. The reference does not store cables; suggested SpaceLab default is the same, with cables as an optional extra.",
+    "Unlike a hardware recall, plugin knobs can jump to the stored position, so the reference's knob catch-up behaviour is unnecessary for on-screen controls. Offer pickup only for mapped hardware controllers.",
+    "Recall must be real-time safe: decode slots to plain parameter blocks on the main thread, swap by index on the audio thread, ramp continuous values over about 5 ms, and report changed parameter values to the host. PREV/NEXT/PICK can arrive at audio rate; allow at most one recall per block and keep the latest request.",
+    "Program change N (0-based) recalls slot N+1 for 0-29; higher numbers are ignored (our mapping). PREV and NEXT wrap at 1 and 30 (our choice).",
+    "PICK mapping (our choice): slot = 1 + min(29, floor(V / 10 x 30)). An unpatched PICK CV reads 0 V and selects slot 1.",
+    "RESET sends all-notes-off and all-controllers-off internally on every channel, drops all gates, centres bend, and leaves the user's knob settings untouched. The reference is said to return internal parameters to nominal too; we limit it to performance state.",
+    "NOTE BUS and CTRL BUS are editor selectors: store all 14 bus settings as separate parameters, and do not expose the selectors for automation. When a selector moves, the other knobs jump to that bus's values.",
+    "Backup, restore and format of the memory card become export, import and clear-bank commands in the plugin menu.",
+    "SETTLED 2026-12-23 - Single-width panel. The bus A to D jacks and the per-bus settings are off the panel: A to D reach modules through internal routes, and settings are edited through the displays. NOTE BUS (or CTRL BUS) picks the bus, SETTING steps through its settings, VALUE edits the selected one. Clicking a display opens the full list as an overlay.",
+    "SETTLED 2026-12-23 - 30 preset slots, matching the count a published review gives for the reference. SpaceLab presets also store cables. The REMOTE switch is replaced by the RECALL button every module has in its header; the all-modules toggle, copy, swap and program-change channel are in the PRESETS display list.",
+    "SETTLED 2026-12-23 - Signal standard: 1.2 V per octave, control range 0 to 10 V, gates 10 V at the attack falling to 5 V while held, audio full scale +/-5 V."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Bus fields, clock division, pulse and pitch voltages, preset operation, start/stop routing"
+    },
+    {
+     "title": "225e documentation page",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/225e",
+     "used_for": "Bus groups, field ranges, controller sources, clock divisions, reset, remote enable"
+    },
+    {
+     "title": "Preset manager documentation page",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/presetmanager-dbjd",
+     "used_for": "Preset modes, pulse input modes, program change channel, copy/exchange, unsaved indicator"
+    },
+    {
+     "title": "225e product page",
+     "url": "https://buchla.com/product/225e/",
+     "used_for": "Bus counts, two controllers per bus, dedicated clock on the last output"
+    },
+    {
+     "title": "225e MIDI/USB decoder user guide, April 2016 (university course copy)",
+     "url": "https://web.uvic.ca/~aschloss/course_mat/MU307/MU307%20Labs/Lab3_BUCHLA/MIDI-USB%20DECODER_225e_April7_2016_UserGuide.pdf",
+     "used_for": "Cross-check of ranges and preset functions"
+    },
+    {
+     "title": "Evergreen State College wiki: 200e MIDI functionality",
+     "url": "https://helpwiki.evergreen.edu/wiki/index.php/Buchla_200e_MIDI_Functionality",
+     "used_for": "Independent cross-check of buses, outputs and preset storage"
+    },
+    {
+     "title": "Sound on Sound: Buchla 200e part 2",
+     "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+     "used_for": "Independent review: 30 named presets, pulse stepping, cables not stored"
+    },
+    {
+     "title": "SchneidersLaden 225e page",
+     "url": "https://schneidersladen.de/en/buchla-u.s.a.-225e-midi-decoder-preset-manager",
+     "used_for": "Cross-check of note, controller and clock bus roles"
+    },
+    {
+     "title": "CLAP events.h",
+     "url": "https://raw.githubusercontent.com/free-audio/clap/main/include/clap/events.h",
+     "used_for": "Host event types, velocity range, wildcards, transport fields"
+    },
+    {
+     "title": "CLAP note-ports.h",
+     "url": "https://raw.githubusercontent.com/free-audio/clap/main/include/clap/ext/note-ports.h",
+     "used_for": "Note dialects, including MPE"
+    }
+   ],
+   "open_questions": [
+    "Public sources differ on clock: the guide lets any controller bus become a clock, while the product page describes a dedicated clock on the last bus's second output. RELAY supports both.",
+    "Whether both outputs of a bus in clock mode carry the same division, or can differ, is not stated. RELAY uses one division per bus.",
+    "Velocity curve shapes are shown only as small graphics in the guide; their number and formulas are unknown. Our set is original.",
+    "Voice allocation, stealing, mono note priority and gate spike length are not documented.",
+    "The voltage-to-slot mapping for sampled preset selection, and program number to slot mapping, are not documented.",
+    "No bend range, and no scaling or polarity for the bend CV output, is documented.",
+    "Which SpaceLab modules take the default routing from buses A-D is a system-level decision for the coordinator.",
+    "Left out as hardware-only: memory card slot, LCD contrast, MIDI/USB connectors, module ID and firmware display and update, internal bus wiring. MIDI out is documented as not implemented on the reference.",
+    "SpaceLab's internal pitch and gate voltage standard should be fixed once for all modules; the reference values are noted here."
+   ]
+  },
+  "prism": {
+   "id": "prism",
+   "name": "PRISM",
+   "reference": "259e",
+   "tag": "Dual oscillator with twin morphing waveshapers",
+   "width": 580,
+   "sections": [
+    {
+     "title": "MODULATOR",
+     "rows": [
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "MOD PITCH",
+         "value": 0.5,
+         "kind": "knob",
+         "size": "big"
+        },
+        {
+         "label": "MOD DEPTH",
+         "value": 0.0,
+         "kind": "knob",
+         "size": "big"
+        },
+        {
+         "label": "RANGE",
+         "positions": [
+          "LOW",
+          "HIGH",
+          "TRACK"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        },
+        {
+         "label": "SHAPE",
+         "positions": [
+          "SAW",
+          "SQUARE",
+          "TRI"
+         ],
+         "pos": 2,
+         "kind": "switch"
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "MOD FINE",
+         "value": 0.5
+        },
+        {
+         "label": "MOD FM",
+         "value": 0.0
+        },
+        {
+         "label": "MOD CV",
+         "value": 0.5
+        },
+        {
+         "label": "DEPTH CV",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "SOFT SYNC",
+         "lit": false
+        },
+        {
+         "label": "HARD SYNC",
+         "lit": false
+        },
+        {
+         "label": "NOTE SYNC",
+         "lit": false
+        },
+        {
+         "label": "TO PITCH",
+         "lit": false
+        },
+        {
+         "label": "TO MORPH",
+         "lit": true
+        },
+        {
+         "label": "TO WARP",
+         "lit": false
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "MAIN OSCILLATOR",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "PITCH",
+         "value": 0.5
+        },
+        {
+         "label": "MORPH",
+         "value": 0.5
+        },
+        {
+         "label": "WARP",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "FINE",
+         "value": 0.5
+        },
+        {
+         "label": "FM",
+         "value": 0.0
+        },
+        {
+         "label": "CV",
+         "value": 0.5
+        },
+        {
+         "label": "MORPH CV",
+         "value": 0.5
+        },
+        {
+         "label": "WARP CV",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "display",
+       "left": "TABLE A 2 / B 4",
+       "right": "NOTES OFF / BUS A"
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "TABLE A",
+         "lit": false
+        },
+        {
+         "label": "TABLE B",
+         "lit": false
+        },
+        {
+         "label": "NOTES",
+         "lit": true
+        },
+        {
+         "label": "BUS",
+         "lit": false
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "PATCH",
+     "rows": [
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "MOD FM IN",
+         "dir": "in"
+        },
+        {
+         "label": "MOD CV IN",
+         "dir": "in"
+        },
+        {
+         "label": "DEPTH IN",
+         "dir": "in"
+        },
+        {
+         "label": "FM IN",
+         "dir": "in"
+        },
+        {
+         "label": "CV IN",
+         "dir": "in"
+        },
+        {
+         "label": "MORPH IN",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "WARP IN",
+         "dir": "in"
+        },
+        {
+         "label": "MOD OUT",
+         "dir": "out"
+        },
+        {
+         "label": "MOD CV OUT",
+         "dir": "out"
+        },
+        {
+         "label": "OUT 1",
+         "dir": "out"
+        },
+        {
+         "label": "OUT 2",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "MOD PITCH",
+     "function": "Coarse tuning of the modulator; under TRACK it becomes an interval offset against the main oscillator",
+     "range": "LOW about 0.25-64 Hz; HIGH about 27.5-7040 Hz",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD DEPTH",
+     "function": "Base strength of the internal modulation sent to every enabled target",
+     "range": "0 to full",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD FINE",
+     "function": "Small tuning trim for the modulator",
+     "range": "about +/-2 semitones",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD FM",
+     "function": "Level of the signal at MOD FM IN; reused as scan position when table A is a scan bank",
+     "range": "0 to full",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD CV",
+     "function": "Scales and optionally inverts pitch control from MOD CV IN",
+     "range": "bipolar, -1 to +1 octave per volt, zero at centre",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "DEPTH CV",
+     "function": "Scales and optionally inverts DEPTH IN before it is added to MOD DEPTH",
+     "range": "bipolar, -1x to +1x, zero at centre",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "RANGE",
+     "function": "Chooses slow, audio-rate or pitch-following operation of the modulator",
+     "range": "LOW / HIGH / TRACK",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md"
+    },
+    {
+     "label": "SHAPE",
+     "function": "Chooses the modulator's waveform",
+     "range": "SAW / SQUARE / TRI",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md"
+    },
+    {
+     "label": "SOFT SYNC",
+     "function": "Phase-locked loop pulls the modulator toward a ratio of the main oscillator; exclusive with the other sync buttons",
+     "range": "on / off",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e"
+    },
+    {
+     "label": "HARD SYNC",
+     "function": "Main oscillator cycles restart the modulator's waveform; exclusive with the other sync buttons",
+     "range": "on / off",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "NOTE SYNC",
+     "function": "Incoming notes restart the modulator; exclusive with the other sync buttons and needs NOTES on",
+     "range": "on / off",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "TO PITCH",
+     "function": "Routes the modulator to main oscillator pitch",
+     "range": "on / off, combines freely",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "TO MORPH",
+     "function": "Routes the modulator to the table crossfade",
+     "range": "on / off, combines freely",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "TO WARP",
+     "function": "Routes the modulator to the shaper drive",
+     "range": "on / off, combines freely",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "PITCH",
+     "function": "Coarse tuning of the main oscillator; with NOTES on it offsets the played note",
+     "range": "about 27.5-7040 Hz",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MORPH",
+     "function": "Crossfade position between table A and table B",
+     "range": "fully left = A only, centre = equal, fully right = B only",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "WARP",
+     "function": "Drive level of the sine into both shaping tables; sets scan window width when a scan bank is in use",
+     "range": "0 to full",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "FINE",
+     "function": "Small tuning trim for the main oscillator",
+     "range": "about +/-1.5 semitones",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "FM",
+     "function": "Level of the signal at FM IN; reused as scan position when table B is a scan bank",
+     "range": "0 to full",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "CV",
+     "function": "Scales and optionally inverts pitch control from CV IN",
+     "range": "bipolar, -1 to +1 octave per volt, zero at centre",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MORPH CV",
+     "function": "Scales and optionally inverts MORPH IN",
+     "range": "bipolar, -1x to +1x, zero at centre",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "WARP CV",
+     "function": "Scales and optionally inverts WARP IN",
+     "range": "bipolar, -1x to +1x, zero at centre",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "TABLE A",
+     "function": "Steps the first shaping path through its eight choices, shown in the display",
+     "range": "1-5 shaping tables, 6-8 scan banks",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "TABLE B",
+     "function": "Steps the second shaping path through its eight choices, shown in the display",
+     "range": "1-5 shaping tables, 6-8 scan banks",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "NOTES",
+     "function": "Lets incoming notes and pitch bend set the main oscillator's pitch",
+     "range": "on / off; bend about +/-1 octave in the software version",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "BUS",
+     "function": "Steps through the internal note bus the module listens to, shown in the display",
+     "range": "A / B / C / D",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/259e"
+    },
+    {
+     "label": "MOD FM IN",
+     "function": "Audio-rate frequency modulation of the modulator; moves table A's scan position in scan mode",
+     "range": "AC-coupled for FM, DC-coupled for scanning (about 0-5.9 V in the software version)",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD CV IN",
+     "function": "Pitch control for the modulator, through MOD CV",
+     "range": "1 V/octave at full setting",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "DEPTH IN",
+     "function": "External control of internal modulation strength, through DEPTH CV",
+     "range": "not documented in volts",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "FM IN",
+     "function": "Audio-rate frequency modulation of the main oscillator; moves table B's scan position in scan mode",
+     "range": "AC-coupled for FM, DC-coupled for scanning (about 0-5.9 V in the software version)",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "CV IN",
+     "function": "Pitch control for the main oscillator, through CV",
+     "range": "1 V/octave at full setting",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MORPH IN",
+     "function": "External control of the table crossfade, through MORPH CV",
+     "range": "not documented in volts",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "WARP IN",
+     "function": "External control of shaper drive, through WARP CV",
+     "range": "not documented in volts",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD OUT",
+     "function": "Modulator waveform as an audio-level signal",
+     "range": "AC-coupled",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "MOD CV OUT",
+     "function": "Modulator waveform as a DC-coupled control signal",
+     "range": "about 0-8.6 V in the software version",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "OUT 1",
+     "function": "Main oscillator after shaping and crossfade",
+     "range": "AC-coupled audio",
+     "source": "https://cdn.softube.com/user-manuals/Buchla-259e"
+    },
+    {
+     "label": "OUT 2",
+     "function": "Second copy of the signal on OUT 1",
+     "range": "AC-coupled audio",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    }
+   ],
+   "behaviour": [
+    "Signal flow: exact-phase sine -> warp gain -> table A shaper and table B shaper in parallel -> morph crossfade -> DC blocker -> OUT 1 and OUT 2 (identical).",
+    "Tables are transfer functions: the sine value, scaled by warp, is the lookup index. They are not single-cycle waves read by phase, so warp changes brightness and fold count continuously.",
+    "Table 1 on both sides is linear, so warp does not change its harmonic content. Tables 2-5 differ between A and B and grow more complex. Generate them as SpaceLab originals, e.g. Chebyshev sums, sine folds and smooth folds; the wave folding the user recalls in CB-SPMP could serve here if confirmed in that crate.",
+    "Choices 6-8 are scan banks: noisy, discontinuous material with silent stretches. Fill them from a seeded SpaceLab generator and never from program memory or reference data. Store the seed with the patch; a new seed gives the reference's boot-to-boot variation.",
+    "In scan mode the FM knob and FM input of one oscillator stop acting as FM: MOD FM and MOD FM IN position table A's window, FM and FM IN position table B's window, and warp sets window width. The display should flag this.",
+    "morph = clamp(MORPH + MORPH_IN*MORPH_CV + [TO MORPH]*depth*mod, 0, 1); warp uses the same form. depth = clamp(MOD_DEPTH + DEPTH_IN*DEPTH_CV, 0, 1). The clamps and summing order are SpaceLab choices.",
+    "Any subset of the three targets may be active, including none; all share one depth.",
+    "Main pitch sums coarse, fine, note, CV and enabled modulator pitch in octaves; FM IN is a separate path. Linear thru-zero FM is a SpaceLab choice, as the documents do not name the FM law.",
+    "TRACK: the modulator follows main oscillator pitch, with MOD PITCH as an offset that is zero at its centre (440 Hz) mark. Show flat, in-tune or sharp by the knob; in LOW show the cycle's polarity there.",
+    "Sync acts on the modulator, with the main oscillator or notes as master. SOFT is a PLL that settles on a frequency ratio; HARD resets phase and needs band-limited discontinuity correction. All three buttons off means free running.",
+    "Reviewers describe audible aliasing on bright settings as part of the character. Default to anti-aliased shaping, such as antiderivative anti-aliasing or oversampling.",
+    "Patching outputs back to the module's own inputs is expected; keep feedback delay to one sample where the graph permits.",
+    "SETTLED 2026-12-23 - Per voice. Alias-free by design; a published review notes the reference's complex waves alias audibly at high pitch, and SpaceLab does not reproduce that."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Ranges, sync types, table selection, scan banks, note bus, revision notes"
+    },
+    {
+     "title": "259e documentation page",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/259e",
+     "used_for": "Sync behaviour, bus options, tracking reference point"
+    },
+    {
+     "title": "259e control description page",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/259e-md",
+     "used_for": "Control inventory, range and shape options"
+    },
+    {
+     "title": "Softube Buchla 259e manual",
+     "url": "https://cdn.softube.com/user-manuals/Buchla-259e",
+     "used_for": "Knob and jack detail, CV scaling, coupling, output levels"
+    },
+    {
+     "title": "Sound On Sound, Buchla 200e Part 2",
+     "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+     "used_for": "Independent check on structure, outputs and sound character"
+    },
+    {
+     "title": "259e product page",
+     "url": "https://buchla.com/product/259e/",
+     "used_for": "Feature overview"
+    }
+   ],
+   "open_questions": [
+    "Preset storage, remote enable, rear bus switches and the calibration routine are left out as hardware plumbing; NOTES and BUS cover the musical part.",
+    "The jack list and exact CV scaling rest mainly on the software version's manual, which states that its levels were adapted for its host. Hardware voltages for DEPTH, MORPH and WARP inputs were not found.",
+    "Sources disagree on note sync: the guide describes note-on messages, while the magazine review says MIDI clock. This design uses note-on.",
+    "One documentation page places the strongest morph and warp effect fully left; the software manual gives left = first table, right = second. This design follows the latter, with warp rising clockwise.",
+    "Early hardware revisions had ordinary tables in positions 6-8 instead of memory banks. This design follows the later behaviour.",
+    "The FM law, the soft-sync ratios and capture range, and the table curves are not published in the pages read."
+   ]
+  },
+  "sideband": {
+   "id": "sideband",
+   "name": "SIDEBAND",
+   "reference": "285e",
+   "tag": "Frequency shifter and balanced modulator",
+   "width": 480,
+   "sections": [
+    {
+     "title": "FREQUENCY SHIFTER",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "SHIFT",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "CV AMT",
+         "value": 0.5,
+         "kind": "knob"
+        },
+        {
+         "label": "FM AMT",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "REF SOURCE",
+         "positions": [
+          "INT",
+          "EXT"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "SIG IN",
+         "dir": "in"
+        },
+        {
+         "label": "REF IN",
+         "dir": "in"
+        },
+        {
+         "label": "SHIFT CV",
+         "dir": "in"
+        },
+        {
+         "label": "FM IN",
+         "dir": "in"
+        },
+        {
+         "label": "DOWN 1",
+         "dir": "out"
+        },
+        {
+         "label": "DOWN 2",
+         "dir": "out"
+        },
+        {
+         "label": "UP 1",
+         "dir": "out"
+        },
+        {
+         "label": "UP 2",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "BALANCED MODULATOR",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "CARRIER",
+         "value": 0.8
+        },
+        {
+         "label": "BLEND",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "CAR CV AMT",
+         "value": 0.5,
+         "kind": "knob"
+        },
+        {
+         "label": "CAR FM AMT",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "BLEND AMT",
+         "value": 0.5,
+         "kind": "knob"
+        },
+        {
+         "label": "CAR SOURCE",
+         "positions": [
+          "INT",
+          "EXT"
+         ],
+         "pos": 0,
+         "kind": "switch"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "MOD IN",
+         "dir": "in"
+        },
+        {
+         "label": "CAR IN",
+         "dir": "in"
+        },
+        {
+         "label": "CAR CV",
+         "dir": "in"
+        },
+        {
+         "label": "CAR FM",
+         "dir": "in"
+        },
+        {
+         "label": "BLEND CV",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "RING 1",
+         "dir": "out"
+        },
+        {
+         "label": "RING 2",
+         "dir": "out"
+        },
+        {
+         "label": "BLEND 1",
+         "dir": "out"
+        },
+        {
+         "label": "BLEND 2",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "SHIFT",
+     "function": "Shifter: frequency of the internal reference, which is the number of Hz every partial is moved by. Inactive when REF SOURCE is EXT.",
+     "range": "1 Hz to 1 kHz (logarithmic taper is our choice)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV AMT",
+     "function": "Shifter: attenuverter for the SHIFT CV jack; centre is off, left inverts.",
+     "range": "-1 to +1, zero at 0.5",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "FM AMT",
+     "function": "Shifter: depth of audio-rate modulation of the internal reference by the FM IN jack.",
+     "range": "zero to maximum; maximum deviation not documented",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "REF SOURCE",
+     "function": "Shifter: chooses the built-in sine or the REF IN jack as the reference.",
+     "range": "INT / EXT",
+     "source": "https://buchla.com/product/285e/"
+    },
+    {
+     "label": "SIG IN",
+     "function": "Shifter: programme signal to be shifted.",
+     "range": "audio",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "REF IN",
+     "function": "Shifter: external reference, heard only in EXT; may be a sine or any complex signal.",
+     "range": "audio",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SHIFT CV",
+     "function": "Shifter: control voltage for the internal reference frequency, scaled by CV AMT.",
+     "range": "scaling not documented",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "FM IN",
+     "function": "Shifter: modulating signal for the internal reference, scaled by FM AMT.",
+     "range": "audio",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "DOWN 1",
+     "function": "Shifter: lower sideband (signal minus reference).",
+     "range": "audio",
+     "source": "https://buchla.com/product/285e/"
+    },
+    {
+     "label": "DOWN 2",
+     "function": "Shifter: second copy of the lower sideband output.",
+     "range": "identical to DOWN 1",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "UP 1",
+     "function": "Shifter: upper sideband (signal plus reference), available at the same time as DOWN.",
+     "range": "audio",
+     "source": "https://buchla.com/product/285e/"
+    },
+    {
+     "label": "UP 2",
+     "function": "Shifter: second copy of the upper sideband output.",
+     "range": "identical to UP 1",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "CARRIER",
+     "function": "Modulator: frequency of its own internal reference sine, separate from the shifter's. Inactive when CAR SOURCE is EXT.",
+     "range": "1 Hz to 1 kHz (logarithmic taper is our choice)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "BLEND",
+     "function": "Modulator: depth sweep heard at the BLEND outputs, from untouched input through amplitude modulation to full ring modulation.",
+     "range": "0 = dry, 1 = same as RING",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "CAR CV AMT",
+     "function": "Modulator: attenuverter for the CAR CV jack.",
+     "range": "-1 to +1, zero at 0.5",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "CAR FM AMT",
+     "function": "Modulator: depth of modulation of the internal reference by the CAR FM jack.",
+     "range": "zero to maximum; maximum deviation not documented",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "BLEND AMT",
+     "function": "Modulator: attenuverter for the BLEND CV jack.",
+     "range": "-1 to +1, zero at 0.5",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "CAR SOURCE",
+     "function": "Modulator: chooses its internal sine or the CAR IN jack as the reference.",
+     "range": "INT / EXT",
+     "source": "https://buchla.com/product/285e/"
+    },
+    {
+     "label": "MOD IN",
+     "function": "Modulator: signal input; also the dry side of BLEND.",
+     "range": "audio",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CAR IN",
+     "function": "Modulator: external reference, heard only in EXT; any waveform.",
+     "range": "audio",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CAR CV",
+     "function": "Modulator: control voltage for the internal reference frequency, scaled by CAR CV AMT.",
+     "range": "scaling not documented",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "CAR FM",
+     "function": "Modulator: modulating signal for the internal reference, scaled by CAR FM AMT.",
+     "range": "audio",
+     "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+    },
+    {
+     "label": "BLEND CV",
+     "function": "Modulator: control voltage added to the BLEND position, scaled by BLEND AMT.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RING 1",
+     "function": "Modulator: fixed full ring modulation, unaffected by BLEND.",
+     "range": "audio",
+     "source": "https://buchla.com/product/285e/"
+    },
+    {
+     "label": "RING 2",
+     "function": "Modulator: second copy of the ring output.",
+     "range": "identical to RING 1",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    },
+    {
+     "label": "BLEND 1",
+     "function": "Modulator: output that follows BLEND and its CV.",
+     "range": "audio",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "BLEND 2",
+     "function": "Modulator: second copy of the blend output.",
+     "range": "identical to BLEND 1",
+     "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+    }
+   ],
+   "behaviour": [
+    "DOCUMENTED: two independent processors, each with its own signal input, internal sine reference, FM input, frequency CV and INT/EXT choice. They share no control.",
+    "DOCUMENTED: both internal references cover about 1 Hz to 1 kHz. In EXT the internal oscillator, its frequency knob, CV and FM have no effect on the outputs.",
+    "DOCUMENTED: UP and DOWN are simultaneous. A shift adds a constant number of Hz to each partial, so harmonic ratios are not preserved (this is not pitch transposition).",
+    "MATHS, INT: let x be SIG IN, xh its Hilbert transform (cos becomes sin), phi the reference phase with dphi/dt = 2*pi*f(t). UP = x*cos(phi) - xh*sin(phi). DOWN = x*cos(phi) + xh*sin(phi). For x = cos(wt) these give cos(wt+phi) and cos(wt-phi).",
+    "MATHS, EXT: with reference r and its Hilbert transform rh, UP = x*r - xh*rh and DOWN = x*r + xh*rh. Every pair of partials then yields only its sum in UP and only its difference in DOWN. Output level follows the level of r.",
+    "CHECK: UP + DOWN = 2*x*r, so half their sum must equal ring modulation of the same phase-network-filtered signals; useful as a unit test.",
+    "THROUGH ZERO: when the shift exceeds a partial's frequency, that partial passes 0 Hz in DOWN and rises again with inverted phase (500 Hz shifted down by 700 Hz is heard at 200 Hz). Do not clamp.",
+    "MATHS, modulator: RING = x*r. BLEND output = x*((1-b) + b*r) with b = clamp(BLEND + a*cv, 0, 1), a the bipolar BLEND AMT. b=0 is dry, b=0.5 is full-depth AM at half level, b=1 equals RING. The endpoints and the AM region are documented; this exact linear law is our choice.",
+    "SUGGESTED frequency law: f = 1 Hz * 1000^knob, with CV added in the exponent and FM added linearly in Hz, allowed to go negative (through-zero). At negative f, UP and DOWN exchange roles.",
+    "SUGGESTED continuous-time shifter: approximate the Hilbert pair with two parallel chains of first-order all-pass sections, 90 degrees apart over roughly 20 Hz to 20 kHz. Each section is a linear ODE, so its state can be advanced exactly for a polynomial input segment (polynomial plus exponential terms), then refitted to the tick polynomial. In EXT run the reference through an identical pair, so both have matching phase treatment. In INT take sin and cos directly from the phase.",
+    "EVENTS: an ideal Hilbert transform has a logarithmic singularity at a step, but an all-pass chain passes a step as a finite step. Input jump events therefore stay at their exact time in UP and DOWN, with size dx*(cx*cos(phi) -/+ sx*sin(phi)) at the event time, where cx and sx are the high-frequency gains (+1 or -1) of the two chains. In the modulator the RING jump is r*dx + x*dr + dx*dr. Derivative jumps follow the product rule.",
+    "PRODUCTS: multiplying degree m and n polynomials gives degree m+n, so refit after each product or carry the higher degree. Sum frequencies can exceed the audible band; band-limit when converting to samples.",
+    "DC: the phase network cannot separate sidebands at or near DC, so DC on SIG IN would leak the reference to UP and DOWN. Suggest removing DC inside the shifter only. Keep the modulator DC-coupled, so a steady voltage on CAR IN acts as a gain control for MOD IN.",
+    "An ideal multiplier is silent when either input is silent. No carrier-leak emulation or squelch is documented, so none is specified.",
+    "The two copies of each output carry the same signal; compute once. A shift of a few Hz with DOWN and UP sent to opposite sides gives a wide, moving stereo image.",
+    "SETTLED 2026-12-23 - Per voice."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2 (manufacturer)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Two processors, reference ranges, FM, external reference, voltage-controlled panning output"
+    },
+    {
+     "title": "285e product page (manufacturer)",
+     "url": "https://buchla.com/product/285e/",
+     "used_for": "Simultaneous up/down outputs, INT/EXT reference, separate ring output, independence of sections"
+    },
+    {
+     "title": "KMR Audio 285e retail page",
+     "url": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter",
+     "used_for": "Published product photograph, read only as an inventory of controls, jacks and switches; no layout reproduced"
+    },
+    {
+     "title": "285t manual (Tiptop Audio, licensed Eurorack version)",
+     "url": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf",
+     "used_for": "Sweep from dry through AM to ring, attenuverters, paired outputs, CV and FM acting on INT only. Related module, not the 285e itself"
+    },
+    {
+     "title": "SchneidersLaden 285e page",
+     "url": "https://schneidersladen.de/en/buchla-u.s.a.-285e-frequency-shifter-balanced-modulator",
+     "used_for": "Independent confirmation of separate internal oscillators, CV/FM and the depth sweep"
+    },
+    {
+     "title": "Perfect Circuit: Frequency Shifters",
+     "url": "https://www.perfectcircuit.com/signal/frequency-shifters",
+     "used_for": "Single-sideband principle, through-zero behaviour, original 285 having a through-zero reference"
+    }
+   ],
+   "open_questions": [
+    "Frequency CV scaling and maximum FM deviation are not published; choose to match other SpaceLab oscillators.",
+    "Whether the 285e internal references run through zero under FM is not stated. A review says so of the older 285; we suggest through-zero.",
+    "The exact BLEND curve and level compensation are not published; a linear law is proposed.",
+    "Sideband rejection, usable input bandwidth, carrier leakage and DC coupling are not published.",
+    "The guide gives the internal range as 1 Hz to 1 kHz; the related 285t manual gives 0 to 1 kHz. We follow the guide.",
+    "One retailer implies both sections share an internal generator; the guide, another retailer and the panel photograph indicate two independent ones. We use two.",
+    "Behaviour of an unpatched EXT reference (silence or a normalled source) is not documented; silence assumed.",
+    "Left out: remote enable, its indicator, preset storage and firmware-selection functions."
+   ]
+  },
+  "flux": {
+   "id": "flux",
+   "name": "FLUX",
+   "reference": "267e",
+   "tag": "Noise, dual random voltage, dual band-pass filter",
+   "width": 640,
+   "sections": [
+    {
+     "title": "NOISE",
+     "rows": [
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "LOW",
+         "dir": "out"
+        },
+        {
+         "label": "FLAT",
+         "dir": "out"
+        },
+        {
+         "label": "HIGH",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "RANDOM A / B",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "RATE A",
+         "value": 0.5
+        },
+        {
+         "label": "RANDOM A",
+         "value": 1.0
+        },
+        {
+         "label": "RATE B",
+         "value": 0.3
+        },
+        {
+         "label": "RANDOM B",
+         "value": 1.0
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "RATE CV A",
+         "dir": "in"
+        },
+        {
+         "label": "CV IN A",
+         "dir": "in"
+        },
+        {
+         "label": "SAMPLE A",
+         "dir": "in"
+        },
+        {
+         "label": "MIX A",
+         "dir": "out"
+        },
+        {
+         "label": "HOLD A",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "RATE CV B",
+         "dir": "in"
+        },
+        {
+         "label": "CV IN B",
+         "dir": "in"
+        },
+        {
+         "label": "SAMPLE B",
+         "dir": "in"
+        },
+        {
+         "label": "MIX B",
+         "dir": "out"
+        },
+        {
+         "label": "HOLD B",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "FILTER A / B",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "FREQ A",
+         "value": 0.5
+        },
+        {
+         "label": "WIDTH A",
+         "value": 0.5
+        },
+        {
+         "label": "FREQ B",
+         "value": 0.65
+        },
+        {
+         "label": "WIDTH B",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "DEPTH A",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "AM A",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "FM A",
+         "lit": true,
+         "kind": "button"
+        },
+        {
+         "label": "BWM A",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "DEPTH B",
+         "value": 0.0,
+         "kind": "knob"
+        },
+        {
+         "label": "AM B",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "FM B",
+         "lit": true,
+         "kind": "button"
+        },
+        {
+         "label": "BWM B",
+         "lit": false,
+         "kind": "button"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "IN A",
+         "dir": "in"
+        },
+        {
+         "label": "FRQ CV A",
+         "dir": "in"
+        },
+        {
+         "label": "WID CV A",
+         "dir": "in"
+        },
+        {
+         "label": "DEP CV A",
+         "dir": "in"
+        },
+        {
+         "label": "MOD A",
+         "dir": "in"
+        },
+        {
+         "label": "OUT A",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "IN B",
+         "dir": "in"
+        },
+        {
+         "label": "FRQ CV B",
+         "dir": "in"
+        },
+        {
+         "label": "WID CV B",
+         "dir": "in"
+        },
+        {
+         "label": "DEP CV B",
+         "dir": "in"
+        },
+        {
+         "label": "MOD B",
+         "dir": "in"
+        },
+        {
+         "label": "OUT B",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "LOW",
+     "function": "Noise weighted towards low frequencies (integrated white).",
+     "range": "about -3 dB/oct",
+     "source": "https://buchla.com/?p=497"
+    },
+    {
+     "label": "FLAT",
+     "function": "Noise with the same energy in every octave; also the default signal for the filters.",
+     "range": "0 dB/oct, measured per octave",
+     "source": "https://buchla.com/?p=497"
+    },
+    {
+     "label": "HIGH",
+     "function": "White noise, which sounds weighted towards high frequencies.",
+     "range": "about +3 dB/oct, measured per octave",
+     "source": "https://buchla.com/?p=497"
+    },
+    {
+     "label": "RATE A",
+     "function": "How quickly random voltage A tends to wander (its bandwidth).",
+     "range": "about 0.05 to 50 Hz",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RANDOM A",
+     "function": "Balance between the voltage at CV IN A (minimum) and the internal random voltage (maximum).",
+     "range": "0 to 1; minimum leaves the external voltage unaltered",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RATE CV A",
+     "function": "Voltage control of RATE A.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV IN A",
+     "function": "External voltage to pass through or randomize by the amount set with RANDOM A.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SAMPLE A",
+     "function": "A pulse here captures a new value for HOLD A.",
+     "range": "pulse; threshold not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MIX A",
+     "function": "Continuous result of blending CV IN A with random voltage A.",
+     "range": "not documented",
+     "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+    },
+    {
+     "label": "HOLD A",
+     "function": "Last captured value, constant until the next pulse.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RATE B",
+     "function": "How quickly random voltage B tends to wander (its bandwidth).",
+     "range": "about 0.05 to 50 Hz",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RANDOM B",
+     "function": "Balance between the voltage at CV IN B (minimum) and the internal random voltage (maximum).",
+     "range": "0 to 1; minimum leaves the external voltage unaltered",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "RATE CV B",
+     "function": "Voltage control of RATE B.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV IN B",
+     "function": "External voltage to pass through or randomize by the amount set with RANDOM B.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SAMPLE B",
+     "function": "A pulse here captures a new value for HOLD B.",
+     "range": "pulse; threshold not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MIX B",
+     "function": "Continuous result of blending CV IN B with random voltage B.",
+     "range": "not documented",
+     "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+    },
+    {
+     "label": "HOLD B",
+     "function": "Last captured value, constant until the next pulse.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "FREQ A",
+     "function": "Centre frequency of band-pass filter A.",
+     "range": "31 Hz to 4 kHz",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "WIDTH A",
+     "function": "Passband width of filter A. Clockwise is narrower, as on the reference.",
+     "range": "one semitone to a few octaves",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEPTH A",
+     "function": "How strongly the MOD A signal acts on the selected destinations.",
+     "range": "0 to 1",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "AM A",
+     "function": "Toggle: MOD A acts on the level of filter A.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "FM A",
+     "function": "Toggle: MOD A acts on the centre frequency of filter A.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "BWM A",
+     "function": "Toggle: MOD A acts on the bandwidth of filter A.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN A",
+     "function": "Signal input of filter A; receives FLAT noise when unpatched.",
+     "range": "audio or DC",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "FRQ CV A",
+     "function": "Voltage control of FREQ A.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "WID CV A",
+     "function": "Voltage control of WIDTH A.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEP CV A",
+     "function": "Voltage control of DEPTH A.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MOD A",
+     "function": "Modulating signal for filter A, up to audio rate.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT A",
+     "function": "Output of filter A. The two filters are not summed internally.",
+     "range": "not documented",
+     "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+    },
+    {
+     "label": "FREQ B",
+     "function": "Centre frequency of band-pass filter B.",
+     "range": "31 Hz to 4 kHz",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "WIDTH B",
+     "function": "Passband width of filter B. Clockwise is narrower, as on the reference.",
+     "range": "one semitone to a few octaves",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEPTH B",
+     "function": "How strongly the MOD B signal acts on the selected destinations.",
+     "range": "0 to 1",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "AM B",
+     "function": "Toggle: MOD B acts on the level of filter B.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "FM B",
+     "function": "Toggle: MOD B acts on the centre frequency of filter B.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "BWM B",
+     "function": "Toggle: MOD B acts on the bandwidth of filter B.",
+     "range": "on / off, combinable",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN B",
+     "function": "Signal input of filter B; when unpatched follows filter A's input, so it is FLAT noise if both are unpatched.",
+     "range": "audio or DC",
+     "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+    },
+    {
+     "label": "FRQ CV B",
+     "function": "Voltage control of FREQ B.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "WID CV B",
+     "function": "Voltage control of WIDTH B.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEP CV B",
+     "function": "Voltage control of DEPTH B.",
+     "range": "scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MOD B",
+     "function": "Modulating signal for filter B, up to audio rate.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT B",
+     "function": "Output of filter B. The two filters are not summed internally.",
+     "range": "not documented",
+     "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+    }
+   ],
+   "behaviour": [
+    "Documented structure: a noise source, two independent random channels, two independent band-pass filters. Items marked CHOICE are SpaceLab proposals, not documented facts.",
+    "Noise: generate white; FLAT = pink filter (-3 dB/oct power density); LOW = brown (-6 dB/oct power density). The documented -3/0/+3 dB figures are energy per octave, not power density. CHOICE: match the three RMS levels and block DC on LOW.",
+    "Random: band-limited random voltage, bandwidth exponential from 0.05 to 50 Hz (three decades), RATE CV summed in the exponential domain. CHOICE: low-pass filtered noise with level compensated for bandwidth, soft-limited to the control-voltage range, independent seeds per channel.",
+    "MIX = (1 - RANDOM) * CV IN + RANDOM * random. CHOICE: linear crossfade; an unpatched CV IN reads as zero.",
+    "HOLD captures on the rising edge at SAMPLE. CHOICE: capture the MIX signal, so RANDOM at minimum makes a plain sample-and-hold of CV IN and RANDOM at maximum gives stored random values.",
+    "Correlation needs no separate control: RATE slow against the pulse interval gives neighbouring values that resemble each other; RATE fast gives unrelated values. RATE CV therefore also voltage-controls correlation of HOLD.",
+    "Filter FREQ: exponential, 31 Hz to 4 kHz (about 7 octaves). f = 31 * 2^(7*knob + cv + fm). CHOICE: clamp modulated frequency to about 16 Hz to 0.45 of the internal sample rate, not to the knob range.",
+    "Filter WIDTH: map to octaves of -3 dB bandwidth BW, exponential from 1/12 to 3 (3 is a CHOICE for 'a few'). Q = 1 / (2^(BW/2) - 2^(-BW/2)): about 17.3 at a semitone and 0.40 at 3 octaves.",
+    "EXCO mapping (from the brief; its API was not inspected): use the band-pass mix, cutoff = FREQ, resonance solved from Q and pole count. Calibrate by measuring the -3 dB width, since the relation differs between 2 and 4 poles. Compensate cutoff if the band-pass peak shifts with resonance, and compensate gain so narrow settings neither vanish nor jump. Keep maximum resonance below self-oscillation. CHOICE: start with the 2-pole band-pass; Q below 0.5 has real poles, so check that EXCO's resonance range reaches it or cascade high-pass and low-pass mixes.",
+    "Modulation: m = MOD * clamp(DEPTH + DEP CV, 0, 1). AM multiplies filter output by (1 + m); FM adds m in octaves to FREQ; BWM adds m to the width in its exponential domain. All enabled destinations receive m together; with none lit MOD has no effect. Laws and maximum excursions are CHOICES. Run all three at audio rate.",
+    "Input defaults: IN A unpatched = FLAT noise; IN B unpatched = whatever feeds filter A. This gives noise in both when nothing is patched and one source through two bands when only IN A is patched.",
+    "Outputs may be patched to several inputs, so the reference's doubled flat-noise and filter outputs are single jacks here.",
+    "The 266e's skew, degree, chaos and quantized-state functions are documented for the 266e only and are not part of this module. RANDOM is the nearest equivalent of the 266e's degree.",
+    "SETTLED 2026-12-23 - WIDTH narrows clockwise. The doubled outputs of the reference are single jacks here, because SpaceLab plugs stack."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2 (manufacturer)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "267e functions, ranges, input default, modulation routing; 266e comparison"
+    },
+    {
+     "title": "200e User's Guide v2.2 (manufacturer)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf",
+     "used_for": "cross-check of the 267e and 266e text"
+    },
+    {
+     "title": "267e product page (manufacturer)",
+     "url": "https://buchla.com/?p=497",
+     "used_for": "three dedicated noise outputs, random bandwidth, voltage-controlled filter parameters"
+    },
+    {
+     "title": "266e product page (manufacturer)",
+     "url": "https://buchla.com/product/266e/",
+     "used_for": "which functions belong to the 266e only"
+    },
+    {
+     "title": "KMR Audio 267e retail page",
+     "url": "https://kmraudio.com/products/buchla-267e-uncertainty-source",
+     "used_for": "independent description, and the public product photo for the inventory of jacks and controls (function only, no layout taken)"
+    },
+    {
+     "title": "ModularGrid 267e entry",
+     "url": "https://www.modulargrid.net/u/modules/view/622",
+     "used_for": "cross-check: no summing or morphing between filters"
+    },
+    {
+     "title": "JonDent 266e notes",
+     "url": "https://djjondent.blogspot.com/2019/06/r3.html",
+     "used_for": "266e only: independent account of rate range and sample-and-hold use"
+    }
+   ],
+   "open_questions": [
+    "Whether HOLD captures the raw random voltage or the blended MIX signal: MIX was chosen.",
+    "The guide describes both filter inputs as defaulting to flat noise; the public product photo suggests input B follows input A. The latter was chosen; it agrees with the guide when nothing is patched.",
+    "The guide allows any combination of modulation types, while a retailer describes one of three. Three independent toggles cover both.",
+    "The guide describes the passband as varying inversely with the bandwidth setting, so the reference appears to narrow as the control rises. SpaceLab uses clockwise = wider to match the WIDTH label; flip it if strict familiarity matters.",
+    "Not published: voltage scaling of the CV inputs, output levels, pulse threshold, filter slope, resonance limit, modulation laws, random distribution.",
+    "Duplicate flat-noise and filter output jacks were merged on the assumption that a SpaceLab output accepts several cables; add second jacks if not.",
+    "Preset-manager storage and the remote-enable control are left out; the plugin host's presets replace them."
+   ]
+  },
+  "arc": {
+   "id": "arc",
+   "name": "ARC",
+   "reference": "281e",
+   "tag": "Four attack/decay generators in two linkable pairs",
+   "width": 540,
+   "sections": [
+    {
+     "title": "GENERATORS A + B",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "ATTACK A",
+         "value": 0.05
+        },
+        {
+         "label": "DECAY A",
+         "value": 0.55
+        },
+        {
+         "label": "ATTACK B",
+         "value": 0.3
+        },
+        {
+         "label": "DECAY B",
+         "value": 0.65
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "TRANS A",
+         "lit": true
+        },
+        {
+         "label": "SUST A",
+         "lit": false
+        },
+        {
+         "label": "CYCLE A",
+         "lit": false
+        },
+        {
+         "label": "TRANS B",
+         "lit": false
+        },
+        {
+         "label": "SUST B",
+         "lit": true
+        },
+        {
+         "label": "CYCLE B",
+         "lit": false
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "TRIG A",
+         "dir": "in"
+        },
+        {
+         "label": "ATK A",
+         "dir": "in"
+        },
+        {
+         "label": "DEC A",
+         "dir": "in"
+        },
+        {
+         "label": "OUT A",
+         "dir": "out"
+        },
+        {
+         "label": "END A",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "TRIG B",
+         "dir": "in"
+        },
+        {
+         "label": "ATK B",
+         "dir": "in"
+        },
+        {
+         "label": "DEC B",
+         "dir": "in"
+        },
+        {
+         "label": "OUT B",
+         "dir": "out"
+        },
+        {
+         "label": "END B",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "GENERATORS C + D",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "ATTACK C",
+         "value": 0.6
+        },
+        {
+         "label": "DECAY C",
+         "value": 0.6
+        },
+        {
+         "label": "ATTACK D",
+         "value": 0.15
+        },
+        {
+         "label": "DECAY D",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "TRANS C",
+         "lit": false
+        },
+        {
+         "label": "SUST C",
+         "lit": false
+        },
+        {
+         "label": "CYCLE C",
+         "lit": true
+        },
+        {
+         "label": "TRANS D",
+         "lit": true
+        },
+        {
+         "label": "SUST D",
+         "lit": false
+        },
+        {
+         "label": "CYCLE D",
+         "lit": false
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "TRIG C",
+         "dir": "in"
+        },
+        {
+         "label": "ATK C",
+         "dir": "in"
+        },
+        {
+         "label": "DEC C",
+         "dir": "in"
+        },
+        {
+         "label": "OUT C",
+         "dir": "out"
+        },
+        {
+         "label": "END C",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "TRIG D",
+         "dir": "in"
+        },
+        {
+         "label": "ATK D",
+         "dir": "in"
+        },
+        {
+         "label": "DEC D",
+         "dir": "in"
+        },
+        {
+         "label": "OUT D",
+         "dir": "out"
+        },
+        {
+         "label": "END D",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "QUADRATURE + COMBINE",
+     "rows": [
+      {
+       "type": "mixed",
+       "items": [
+        {
+         "label": "QUAD AB",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "LEVEL B",
+         "value": 0.6,
+         "kind": "knob"
+        },
+        {
+         "label": "OR AB",
+         "dir": "out",
+         "kind": "jack"
+        },
+        {
+         "label": "QUAD CD",
+         "lit": false,
+         "kind": "button"
+        },
+        {
+         "label": "LEVEL D",
+         "value": 0.6,
+         "kind": "knob"
+        },
+        {
+         "label": "OR CD",
+         "dir": "out",
+         "kind": "jack"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "ATTACK A",
+     "function": "Rise time of generator A; the ATK A input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DECAY A",
+     "function": "Fall time of generator A; the DEC A input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRANS A",
+     "function": "Transient mode for A: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG A is then ignored.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SUST A",
+     "function": "Sustained mode for A: after the rise, stay at peak until the trigger input is released, then fall.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CYCLE A",
+     "function": "Cyclic mode for A: each finished fall starts a new rise.",
+     "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIG A",
+     "function": "Starts generator A; how long it stays high sets the hold in sustained mode.",
+     "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "ATK A",
+     "function": "Voltage added to the ATTACK A setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEC A",
+     "function": "Voltage added to the DECAY A setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT A",
+     "function": "Envelope of generator A at full level.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "END A",
+     "function": "Short pulse when the fall of generator A completes, so once per cycle in cyclic mode.",
+     "range": "transient pulse, 10 V by system convention",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "ATTACK B",
+     "function": "Rise time of generator B; the ATK B input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DECAY B",
+     "function": "Fall time of generator B; the DEC B input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRANS B",
+     "function": "Transient mode for B: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG B is then ignored.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SUST B",
+     "function": "Sustained mode for B: after the rise, stay at peak until the trigger input is released, then fall.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CYCLE B",
+     "function": "Cyclic mode for B: each finished fall starts a new rise.",
+     "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIG B",
+     "function": "Starts generator B; how long it stays high sets the hold in sustained mode.",
+     "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "ATK B",
+     "function": "Voltage added to the ATTACK B setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEC B",
+     "function": "Voltage added to the DECAY B setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT B",
+     "function": "Envelope of generator B at full level.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "END B",
+     "function": "Short pulse when the fall of generator B completes, so once per cycle in cyclic mode.",
+     "range": "transient pulse, 10 V by system convention",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "ATTACK C",
+     "function": "Rise time of generator C; the ATK C input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DECAY C",
+     "function": "Fall time of generator C; the DEC C input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRANS C",
+     "function": "Transient mode for C: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG C is then ignored.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SUST C",
+     "function": "Sustained mode for C: after the rise, stay at peak until the trigger input is released, then fall.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CYCLE C",
+     "function": "Cyclic mode for C: each finished fall starts a new rise.",
+     "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIG C",
+     "function": "Starts generator C; how long it stays high sets the hold in sustained mode.",
+     "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "ATK C",
+     "function": "Voltage added to the ATTACK C setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEC C",
+     "function": "Voltage added to the DECAY C setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT C",
+     "function": "Envelope of generator C at full level.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "END C",
+     "function": "Short pulse when the fall of generator C completes, so once per cycle in cyclic mode.",
+     "range": "transient pulse, 10 V by system convention",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "ATTACK D",
+     "function": "Rise time of generator D; the ATK D input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DECAY D",
+     "function": "Fall time of generator D; the DEC D input is summed with it.",
+     "range": "0.001 to 10 s; knob 0 to 3/8 covers 0.001 to 0.03 s linearly, 3/8 to 1 covers 0.03 to 10 s exponentially",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRANS D",
+     "function": "Transient mode for D: rise to peak, then fall at once, however long the trigger lasts. One of three exclusive buttons; pressing the lit one turns all three off, and TRIG D is then ignored.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "SUST D",
+     "function": "Sustained mode for D: after the rise, stay at peak until the trigger input is released, then fall.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CYCLE D",
+     "function": "Cyclic mode for D: each finished fall starts a new rise.",
+     "range": "on/off; about 2 ms to 20 s per cycle (derived from the time limits)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "TRIG D",
+     "function": "Starts generator D; how long it stays high sets the hold in sustained mode.",
+     "range": "pulse input; the 200e convention is 10 V for the start and 5 V while held",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "ATK D",
+     "function": "Voltage added to the ATTACK D setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "DEC D",
+     "function": "Voltage added to the DECAY D setting.",
+     "range": "system control range 0 to 10 V; scaling not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT D",
+     "function": "Envelope of generator D at full level.",
+     "range": "0 to 10 V",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "END D",
+     "function": "Short pulse when the fall of generator D completes, so once per cycle in cyclic mode.",
+     "range": "transient pulse, 10 V by system convention",
+     "source": "https://buchla.com/product/281e/"
+    },
+    {
+     "label": "QUAD AB",
+     "function": "Links A and B into one overlapping four-stage sequence driven by the trigger and mode of A.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "LEVEL B",
+     "function": "Scales B on its way into the OR AB output only; OUT B stays at full level.",
+     "range": "0 to 1 (range assumed)",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "OR AB",
+     "function": "Outputs whichever is higher at each instant: A at full level or B after LEVEL B. Used for ADSR-like shapes.",
+     "range": "0 to 10 V",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "QUAD CD",
+     "function": "Links C and D into one overlapping four-stage sequence driven by the trigger and mode of C.",
+     "range": "on/off",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "LEVEL D",
+     "function": "Scales D on its way into the OR CD output only; OUT D stays at full level.",
+     "range": "0 to 1 (range assumed)",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "OR CD",
+     "function": "Outputs whichever is higher at each instant: C at full level or D after LEVEL D. Used for ADSR-like shapes.",
+     "range": "0 to 10 V",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    }
+   ],
+   "behaviour": [
+    "DOCUMENTED - Four generators (A, B, C, D) with identical controls, in two pairs (A+B, C+D). Every generator has its own times, mode, trigger, envelope output and end pulse.",
+    "DOCUMENTED - Independent operation: trigger -> rise to 10 V over the attack time -> (sustained mode: hold while the trigger is held) -> fall to 0 V over the decay time -> end pulse -> (cyclic mode: rise again). With no mode selected, trigger inputs do nothing.",
+    "DOCUMENTED time law - with x = knob plus control voltage: t = 0.001 + 0.029*(x/0.375) s for x <= 0.375; t = 0.03*(10/0.03)^((x-0.375)/0.625) s above it. The formula is our reading of the two published ranges; both pieces meet at 0.03 s.",
+    "DESIGN CHOICE - Sum knob and voltage before the time law, 10 V = full knob travel, clamp x to 0..1. More voltage means a longer time. Negative voltages may shorten it.",
+    "DESIGN CHOICE - Rise and fall are degree-1 polynomial segments (constant slope), matching the review's description of the contours as trapezoids. Solve each corner time exactly (sub-sample) and place the state change, end pulse and any linked start at that time. Re-solve the pending corner from the current level whenever a time changes.",
+    "DOCUMENTED quadrature sequence - trigger on the first generator (A or C): first rises; at its peak the second (B or D) rises while the first holds; at the second's peak the first falls while the second holds; when the first reaches zero the second falls. Each stage uses its own generator's time control.",
+    "DOCUMENTED quadrature modes - the first generator's mode governs the pair. Sustained: the first stays high until its trigger is released, and only then do the falls run in order. Cyclic: the sequence restarts when the second's fall ends. Transient: one pass.",
+    "DERIVED - Quadrature cycle period = attack1 + attack2 + decay1 + decay2, 4 ms to 40 s; equal times give two trapezoids a quarter cycle apart.",
+    "DOCUMENTED - OR AB = max(A, LEVEL B * B); OR CD = max(C, LEVEL D * D). It is a maximum, not a sum. Slope corners also occur where the two inputs cross: solve the crossing of the two linear segments exactly.",
+    "DOCUMENTED use - ADSR-like shape: A transient, B sustained with LEVEL B reduced, both started by the same pulse, taken from OR AB. Individual, linked and OR outputs are all available together.",
+    "DESIGN CHOICE - Trigger detection: start on a rising crossing; treat the input as held while it stays above a lower threshold (for example start above 2.5 V, release below 1.5 V), so any SpaceLab output works as a trigger while the 10 V / 5 V two-level pulse is still honoured.",
+    "DESIGN CHOICE - Retrigger during a fall restarts the rise from the current level (no jump); a trigger during a rise is ignored. In cyclic mode the generator free-runs once selected.",
+    "DIFFERENCE - The reference does not store its OR levels in presets; SpaceLab should save LEVEL B and LEVEL D with the plugin state.",
+    "SETTLED 2026-12-23 - Per voice. Teal lamps at the four outputs show envelope level."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2 (Buchla)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Modes, trigger behaviour, time law, voltage control, OR, quadrature sequence, pulse and voltage conventions"
+    },
+    {
+     "title": "281e product page (Buchla)",
+     "url": "https://buchla.com/product/281e/",
+     "used_for": "Cross-check of modes, 0 to 10 V output, time range, end pulse, pairing"
+    },
+    {
+     "title": "Buchla 200e: Part 2 (Sound On Sound)",
+     "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+     "used_for": "OR as highest-voltage logic, attenuation on B and D, contour shape, quadrature by mode"
+    },
+    {
+     "title": "281 Classic Reissue product page (Buchla)",
+     "url": "https://buchla.com/?p=16604",
+     "used_for": "Cross-check only: related module, same modes and time range"
+    },
+    {
+     "title": "Model 281t manual (Tiptop Audio)",
+     "url": "https://analoguehaven.com/tiptop-audio/281t/manual.pdf",
+     "used_for": "Checked for differences only: its trigger button and cycle gate input belong to the 281t and are not included"
+    }
+   ],
+   "open_questions": [
+    "Control-voltage scaling, polarity and clamping for attack and decay are not published; no input attenuators are mentioned, so none are included.",
+    "Ramp curvature is not stated numerically; straight segments are inferred from the review's trapezoid description.",
+    "Retrigger behaviour during a rise or fall, and what happens when a sustained trigger is released before the peak, are not documented.",
+    "In quadrature it is not documented whether the second generator's trigger input and mode are ignored, or when each end pulse fires. Suggested: ignore both, and fire each END at its own generator's return to zero.",
+    "End-pulse width is not given.",
+    "The guide does not say how cyclic mode first starts. Suggested: free-run on selection.",
+    "The panel's exact jack multiples are not documented in text; one jack per signal is used here.",
+    "Left out as hardware plumbing: remote enable, preset-manager storage, module ID and firmware functions. The internal-bus note and sustain-pedal triggering is also omitted; use TRIG from SpaceLab's MIDI module."
+   ]
+  },
+  "aperture": {
+   "id": "aperture",
+   "name": "APERTURE",
+   "reference": "292e",
+   "tag": "Four gates for loudness, tone, or both",
+   "width": 440,
+   "sections": [
+    {
+     "title": "SIGNAL",
+     "rows": [
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "IN A",
+         "dir": "in"
+        },
+        {
+         "label": "IN B",
+         "dir": "in"
+        },
+        {
+         "label": "IN C",
+         "dir": "in"
+        },
+        {
+         "label": "IN D",
+         "dir": "in"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "CONTROL",
+     "rows": [
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "CV A",
+         "dir": "in"
+        },
+        {
+         "label": "CV B",
+         "dir": "in"
+        },
+        {
+         "label": "CV C",
+         "dir": "in"
+        },
+        {
+         "label": "CV D",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "VEL A",
+         "dir": "in"
+        },
+        {
+         "label": "VEL B",
+         "dir": "in"
+        },
+        {
+         "label": "VEL C",
+         "dir": "in"
+        },
+        {
+         "label": "VEL D",
+         "dir": "in"
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "NOTE VEL",
+         "lit": true
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "GATES",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "LEVEL A",
+         "value": 0.0
+        },
+        {
+         "label": "LEVEL B",
+         "value": 0.0
+        },
+        {
+         "label": "LEVEL C",
+         "value": 0.0
+        },
+        {
+         "label": "LEVEL D",
+         "value": 0.0
+        }
+       ]
+      },
+      {
+       "type": "switches",
+       "items": [
+        {
+         "label": "MODE A",
+         "positions": [
+          "AMP",
+          "BOTH",
+          "LPF"
+         ],
+         "pos": 1
+        },
+        {
+         "label": "MODE B",
+         "positions": [
+          "AMP",
+          "BOTH",
+          "LPF"
+         ],
+         "pos": 1
+        },
+        {
+         "label": "MODE C",
+         "positions": [
+          "AMP",
+          "BOTH",
+          "LPF"
+         ],
+         "pos": 1
+        },
+        {
+         "label": "MODE D",
+         "positions": [
+          "AMP",
+          "BOTH",
+          "LPF"
+         ],
+         "pos": 1
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "OUTPUT",
+     "rows": [
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "OUT A",
+         "dir": "out"
+        },
+        {
+         "label": "OUT B",
+         "dir": "out"
+        },
+        {
+         "label": "OUT C",
+         "dir": "out"
+        },
+        {
+         "label": "OUT D",
+         "dir": "out"
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "MIX",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "IN A",
+     "function": "Signal to be shaped by gate A.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN B",
+     "function": "Signal to be shaped by gate B.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN C",
+     "function": "Signal to be shaped by gate C.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "IN D",
+     "function": "Signal to be shaped by gate D.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV A",
+     "function": "Opens and closes gate A; normally fed by an envelope. Works together with LEVEL A.",
+     "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV B",
+     "function": "Opens and closes gate B; normally fed by an envelope. Works together with LEVEL B.",
+     "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV C",
+     "function": "Opens and closes gate C; normally fed by an envelope. Works together with LEVEL C.",
+     "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "CV D",
+     "function": "Opens and closes gate D; normally fed by an envelope. Works together with LEVEL D.",
+     "range": "gain -120 dB to +3 dB; input voltage span for that range is not stated",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL A",
+     "function": "Second gain control for gate A, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL B",
+     "function": "Second gain control for gate B, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL C",
+     "function": "Second gain control for gate C, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "VEL D",
+     "function": "Second gain control for gate D, meant for a playing-force voltage. Has no influence while nothing is plugged in.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "NOTE VEL",
+     "function": "Feeds incoming note velocity to the four gates without cables: note buses A-D drive gates A-D. Stands in for the reference's internal-bus link, which there is tied to its remote-enable and module-ID settings.",
+     "range": "on / off",
+     "source": "https://buchlausa.github.io/buchla_doc/docs/200e/225e"
+    },
+    {
+     "label": "LEVEL A",
+     "function": "Standing opening of gate A: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+     "range": "closed to fully open; knob taper not documented",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "LEVEL B",
+     "function": "Standing opening of gate B: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+     "range": "closed to fully open; knob taper not documented",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "LEVEL C",
+     "function": "Standing opening of gate C: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+     "range": "closed to fully open; knob taper not documented",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "LEVEL D",
+     "function": "Standing opening of gate D: sets how far it is open before any CV arrives. Fully down leaves the gate to CV alone.",
+     "range": "closed to fully open; knob taper not documented",
+     "source": "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+    },
+    {
+     "label": "MODE A",
+     "function": "Chooses what gate A changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+     "range": "AMP / BOTH / LPF",
+     "source": "https://buchla.com/292h-dual-lowpass-gate"
+    },
+    {
+     "label": "MODE B",
+     "function": "Chooses what gate B changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+     "range": "AMP / BOTH / LPF",
+     "source": "https://buchla.com/292h-dual-lowpass-gate"
+    },
+    {
+     "label": "MODE C",
+     "function": "Chooses what gate C changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+     "range": "AMP / BOTH / LPF",
+     "source": "https://buchla.com/292h-dual-lowpass-gate"
+    },
+    {
+     "label": "MODE D",
+     "function": "Chooses what gate D changes: loudness only (AMP), brightness only (LPF), or loudness and brightness together (BOTH).",
+     "range": "AMP / BOTH / LPF",
+     "source": "https://buchla.com/292h-dual-lowpass-gate"
+    },
+    {
+     "label": "OUT A",
+     "function": "Result of gate A alone.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT B",
+     "function": "Result of gate B alone.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT C",
+     "function": "Result of gate C alone.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "OUT D",
+     "function": "Result of gate D alone.",
+     "range": "not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    },
+    {
+     "label": "MIX",
+     "function": "Sum of the four gate results on one jack.",
+     "range": "summing gain not documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+    }
+   ],
+   "behaviour": [
+    "DOCUMENTED: four independent channels, each IN -> gate -> OUT, plus a MIX of the four outputs. Per channel: signal in, CV in, offset/initial-gain knob, velocity in, signal out.",
+    "DOCUMENTED: CV moves channel gain between -120 dB and +3 dB, so a fully open gate has slight boost. The guide gives neither the curve nor the voltage that reaches full gain.",
+    "DOCUMENTED: three modes: amplifier, low-pass filter, or combined, where the spectrum darkens as gain falls. There are no cutoff or resonance knobs; the same control signal drives cutoff.",
+    "DOCUMENTED: velocity gives extra control over gain and is neutral when unpatched. The combining arithmetic is not published.",
+    "DOCUMENTED: in the reference system the internal bus can deliver MIDI note-on velocity to channels A-D from buses A-D.",
+    "OBSERVED: a Sound On Sound test of an envelope through the gate in amplifier mode fell to near zero in about 15 ms, then took roughly 140 ms more to settle; the reviewer attributed the tail to the gate. The maker's page for the two-channel equivalent (292h) calls its gates vactrol-based.",
+    "PROPOSED control law: with CV, LEVEL and VEL normalised to 0..1, target = clamp(LEVEL + CV * v, 0, 1). v = 1 when neither VEL nor NOTE VEL is active; otherwise v = the velocity value. A patched VEL jack overrides NOTE VEL on that channel. Scaling rather than adding stops a held velocity voltage from keeping the gate open between notes. LEVEL is not scaled by velocity. Clamp negative CV at zero.",
+    "PROPOSED response stage: one per channel, after the sum and before any mapping, identical in all modes. Rise about 5 ms; fall in two parts, a fast drop near 15 ms followed by a low-level tail near 140 ms. The fall figures come from the single review measurement; the rise figure is a design choice. Audio-rate CV is accepted but smoothed by this stage.",
+    "PROPOSED gain map: linear amplitude, g = 1.4125 * c (c = response-stage output; 1.4125 = +3 dB), with a floor of 1e-6 (-120 dB). Unity falls near c = 0.71. Tune the taper by ear.",
+    "PROPOSED cutoff map: exponential, about 20 Hz at c = 0 to 20 kHz at c = 1, resonance at zero. Start with two EXCO low-pass poles and compare one to four; the reference slope is not published.",
+    "PROPOSED mode routing on EXCO: AMP = filter bypassed or tapped at its input, VCA follows g. LPF = cutoff follows c, VCA held at fixed gain, so some lows may leak when closed. BOTH = cutoff and VCA both follow c.",
+    "EXCO: its README describes one to four poles whose types are fixed when a voice is built, and a saturating Vca stage after the filter with a ramped target level. Change modes by altering tap, cutoff and VCA targets, or crossfade about 10 ms; do not rebuild the voice while sounding. Its published cutoff tests span 20 Hz to 20 kHz.",
+    "PROPOSED mix: always the sum of all four post-gate signals, whether or not individual outputs are patched, scaled by 0.5 for headroom.",
+    "Any jack accepts audio or DC. In LPF mode DC passes the filter; keep the path DC-coupled in every mode.",
+    "Panel columns run A, B, C, D from left to right on every four-item row. Default LEVEL 0 keeps an unpatched module silent.",
+    "MEASURED IN A PUBLISHED REVIEW (Sound On Sound, 200e part 2) - the gate opens fast and closes with a slow tail: after the driving contour reached zero in about 15 ms, the audio took about 140 ms more to settle. Version 1 default: attack time constant 1 ms; release time constant 30 ms (about 140 ms to settle within 1%), applied to gain in AMP, to gain and cutoff together in BOTH, and to cutoff in LPF. Named constants APERTURE_ATTACK_TC and APERTURE_RELEASE_TC.",
+    "SETTLED 2026-12-23 - Per voice. Teal lamps at the four outputs show gate opening. One output jack per channel, because plugs stack."
+   ],
+   "sources": [
+    {
+     "title": "200e User's Guide v1.2",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Channel structure, gain range, modes, velocity input, mix output, storage and bus behaviour"
+    },
+    {
+     "title": "292e product page",
+     "url": "https://buchla.com/product/292e/",
+     "used_for": "Cross-check of channel structure, modes and gain range"
+    },
+    {
+     "title": "292h product page",
+     "url": "https://buchla.com/292h-dual-lowpass-gate",
+     "used_for": "Mode choice per channel and vactrol basis, via the two-channel equivalent"
+    },
+    {
+     "title": "225e online documentation",
+     "url": "https://buchlausa.github.io/buchla_doc/docs/200e/225e",
+     "used_for": "Velocity over internal buses A-D and its patched alternative"
+    },
+    {
+     "title": "Sound On Sound: Buchla 200e, part 2",
+     "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+     "used_for": "Initial-gain knob, absence of cutoff/resonance controls, release observation"
+    },
+    {
+     "title": "KMR Audio 292e listing",
+     "url": "https://www.kmraudio.com/buchla-292e-quad-dynamics-manager-module.php",
+     "used_for": "Mode per channel, duplicate channel outputs, summed output"
+    },
+    {
+     "title": "Tiptop 292t manual (related licensed module)",
+     "url": "https://analoguehaven.com/tiptop-audio/292t/manual.pdf",
+     "used_for": "Secondary: linear amplifier mode, knob as volume/offset, summed output"
+    },
+    {
+     "title": "Perfect Circuit 292t listing (related licensed module)",
+     "url": "https://www.perfectcircuit.com/tiptop-buchla-292t.html",
+     "used_for": "Secondary: independent mode per channel"
+    },
+    {
+     "title": "EXCO README",
+     "url": "https://github.com/zerosize-audio/exco",
+     "used_for": "Filter and VCA capabilities"
+    },
+    "https://www.soundonsound.com/reviews/buchla-200e-part-2"
+   ],
+   "open_questions": [
+    "How velocity combines with CV and the knob (sum, product or separate gain stage) is unspecified; the product rule here is our decision.",
+    "The official guide mentions the mode switch without saying whether it is one per channel. The 292h page, KMR and the 292t material all indicate one per channel, which is what we use.",
+    "Not published: gain curve, CV voltage for full gain, cutoff range, filter slope, attack and release times.",
+    "Whether patching an individual output removes that channel from the mix is not stated, nor is the mix gain.",
+    "KMR reports two parallel outputs per channel. We show one, assuming a SpaceLab output can feed several cables; if not, add a second OUT row (+50 px, still within budget).",
+    "NOTE VEL needs a system-wide note bus A-D. If SpaceLab has none, drop the button and patch VEL from the note-input module.",
+    "Left out as hardware plumbing: remote-enable switch and LED, module ID, preset-card storage. Plugin state saves every knob and switch."
+   ]
+  },
+  "helix": {
+   "id": "helix",
+   "name": "HELIX",
+   "reference": "261e",
+   "tag": "Dual oscillator with internal FM and wavefolding",
+   "width": 460,
+   "sections": [
+    {
+     "title": "MOD OSCILLATOR",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "MOD PITCH",
+         "value": 0.5
+        },
+        {
+         "label": "SHAPE",
+         "value": 0
+        },
+        {
+         "label": "INDEX",
+         "value": 0
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "MOD FINE",
+         "value": 0.5
+        },
+        {
+         "label": "MOD FM AMT",
+         "value": 0
+        },
+        {
+         "label": "MOD CV AMT",
+         "value": 0.5
+        },
+        {
+         "label": "MOD TRIM",
+         "value": 0.5
+        },
+        {
+         "label": "SHAPE AMT",
+         "value": 0.5
+        },
+        {
+         "label": "INDEX AMT",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "switches",
+       "items": [
+        {
+         "label": "RANGE",
+         "positions": [
+          "LOW",
+          "HIGH",
+          "TRACK"
+         ],
+         "pos": 1
+        },
+        {
+         "label": "SYNC",
+         "positions": [
+          "OFF",
+          "SOFT",
+          "HARD"
+         ],
+         "pos": 0
+        },
+        {
+         "label": "SYNC TO",
+         "positions": [
+          "MAIN",
+          "NOTE"
+         ],
+         "pos": 0
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "MOD FM",
+         "dir": "in"
+        },
+        {
+         "label": "MOD CV",
+         "dir": "in"
+        },
+        {
+         "label": "SHAPE CV",
+         "dir": "in"
+        },
+        {
+         "label": "INDEX CV",
+         "dir": "in"
+        },
+        {
+         "label": "MOD SINE",
+         "dir": "out"
+        },
+        {
+         "label": "MOD WAVE",
+         "dir": "out"
+        },
+        {
+         "label": "MOD CV OUT",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "MODULATE MAIN",
+     "rows": [
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "TO PITCH",
+         "lit": true
+        },
+        {
+         "label": "TO AMP",
+         "lit": false
+        },
+        {
+         "label": "TO TIMBRE",
+         "lit": false
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "MAIN OSCILLATOR",
+     "rows": [
+      {
+       "type": "knobs",
+       "size": "big",
+       "items": [
+        {
+         "label": "MAIN PITCH",
+         "value": 0.5
+        },
+        {
+         "label": "TIMBRE",
+         "value": 0
+        },
+        {
+         "label": "SYMMETRY",
+         "value": 0
+        },
+        {
+         "label": "HIGH ORDER",
+         "value": 0
+        }
+       ]
+      },
+      {
+       "type": "knobs",
+       "size": "small",
+       "items": [
+        {
+         "label": "MAIN FINE",
+         "value": 0.5
+        },
+        {
+         "label": "MAIN FM AMT",
+         "value": 0
+        },
+        {
+         "label": "MAIN CV AMT",
+         "value": 0.5
+        },
+        {
+         "label": "MAIN TRIM",
+         "value": 0.5
+        },
+        {
+         "label": "TIMBRE AMT",
+         "value": 0.5
+        }
+       ]
+      },
+      {
+       "type": "buttons",
+       "items": [
+        {
+         "label": "NOTES",
+         "lit": true
+        },
+        {
+         "label": "BUS",
+         "lit": false
+        }
+       ]
+      },
+      {
+       "type": "jacks",
+       "items": [
+        {
+         "label": "MAIN FM",
+         "dir": "in"
+        },
+        {
+         "label": "MAIN CV",
+         "dir": "in"
+        },
+        {
+         "label": "TIMBRE CV",
+         "dir": "in"
+        },
+        {
+         "label": "SYM CV",
+         "dir": "in"
+        },
+        {
+         "label": "ORDER CV",
+         "dir": "in"
+        },
+        {
+         "label": "MAIN SINE",
+         "dir": "out"
+        },
+        {
+         "label": "MAIN WAVE",
+         "dir": "out"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "controls_doc": [
+    {
+     "label": "MOD PITCH",
+     "function": "Coarse frequency of the modulation oscillator. In TRACK it sets the interval away from the main oscillator instead of an absolute pitch.",
+     "range": "LOW about 0.25-64 Hz; HIGH about 27-7040 Hz; in TRACK the offset is zero at the 440 Hz setting (knob centre)",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "SHAPE",
+     "function": "Base waveform of the modulation oscillator's shaped output, moving continuously from sine through square to narrow pulse.",
+     "range": "0 = sine, middle = square, 1 = narrow pulse; intermediate mapping undocumented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "INDEX",
+     "function": "Depth of the internal modulation from the modulation oscillator. One amount is shared by every selected destination.",
+     "range": "0 to full; units not published",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MOD FINE",
+     "function": "Small tuning adjustment for the modulation oscillator.",
+     "range": "Suggested +/-2 semitones, taken from a licensed emulation of the sibling 259e, not from 261e data",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MOD FM AMT",
+     "function": "Level of the external signal at MOD FM. One-directional attenuator.",
+     "range": "0 to full",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MOD CV AMT",
+     "function": "Amount and direction of pitch control from MOD CV.",
+     "range": "Bipolar, centre = none; end stops = +/- one octave per octave",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "MOD TRIM",
+     "function": "Fine correction of the MOD CV scale, so that octaves can be deliberately stretched or compressed. Corresponds to a screwdriver trim on the reference.",
+     "range": "Centre = exact octaves; span undocumented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "SHAPE AMT",
+     "function": "Amount and direction of SHAPE CV.",
+     "range": "Bipolar, centre = none",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "INDEX AMT",
+     "function": "Amount and direction of INDEX CV.",
+     "range": "Bipolar, centre = none",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "RANGE",
+     "function": "Chooses slow range, audio range, or following the main oscillator's pitch.",
+     "range": "LOW / HIGH / TRACK",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "SYNC",
+     "function": "Turns synchronisation of the modulation oscillator off, or selects phase-locked (SOFT) or cycle-restart (HARD) behaviour.",
+     "range": "OFF / SOFT / HARD",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "SYNC TO",
+     "function": "Chooses what the modulation oscillator synchronises to: the main oscillator, including subdivisions of it, or incoming note-on events.",
+     "range": "MAIN / NOTE",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "MOD FM",
+     "function": "Audio-rate frequency modulation input for the modulation oscillator.",
+     "range": "Scaled by MOD FM AMT",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MOD CV",
+     "function": "Pitch control input for the modulation oscillator.",
+     "range": "Scaled by MOD CV AMT",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "SHAPE CV",
+     "function": "Control input added to SHAPE.",
+     "range": "Scaled by SHAPE AMT",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "INDEX CV",
+     "function": "Control input added to INDEX.",
+     "range": "Scaled by INDEX AMT",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MOD SINE",
+     "function": "Unshaped sine output of the modulation oscillator.",
+     "range": "Audio",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MOD WAVE",
+     "function": "Modulation oscillator output after the waveshaper.",
+     "range": "Audio",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MOD CV OUT",
+     "function": "Modulation oscillator signal intended for use as a control source, for example as an LFO in LOW.",
+     "range": "DC coupled; polarity and level not published for the 261e",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "TO PITCH",
+     "function": "Sends the modulation oscillator to the main oscillator's frequency as linear FM. Uses the sine whatever SHAPE is set to.",
+     "range": "On/off, combines freely with the other two",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "TO AMP",
+     "function": "Sends the modulation oscillator to the main oscillator's amplitude. One depth setting reaches a null that acts as ring modulation.",
+     "range": "On/off, combinable",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "TO TIMBRE",
+     "function": "Sends the modulation oscillator to the TIMBRE amount.",
+     "range": "On/off, combinable",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MAIN PITCH",
+     "function": "Coarse frequency of the main sine oscillator.",
+     "range": "About 27-7040 Hz (8 octaves), continuous",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "TIMBRE",
+     "function": "Base fold amount; raising it adds harmonics to the main sine.",
+     "range": "0 = unfolded",
+     "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+    },
+    {
+     "label": "SYMMETRY",
+     "function": "Base bias of the shaper, making the two halves of the cycle fold differently.",
+     "range": "0 = symmetrical",
+     "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+    },
+    {
+     "label": "HIGH ORDER",
+     "function": "Shifts weight from low to high harmonics, thinning the wave toward a spike.",
+     "range": "0 = sine/fold unaffected, 1 = spike",
+     "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+    },
+    {
+     "label": "MAIN FINE",
+     "function": "Small tuning adjustment for the main oscillator.",
+     "range": "Suggested +/-1.5 semitones, from a licensed emulation of the sibling 259e",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MAIN FM AMT",
+     "function": "Level of the external signal at MAIN FM. One-directional attenuator.",
+     "range": "0 to full",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MAIN CV AMT",
+     "function": "Amount and direction of pitch control from MAIN CV.",
+     "range": "Bipolar, centre = none; end stops = +/- one octave per octave",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MAIN TRIM",
+     "function": "Fine correction of the MAIN CV scale for stretched octaves; a screwdriver trim on the reference.",
+     "range": "Centre = exact octaves; span undocumented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "TIMBRE AMT",
+     "function": "Amount and direction of TIMBRE CV.",
+     "range": "Bipolar, centre = none",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "NOTES",
+     "function": "Lets MIDI notes set pitch. While on, the note replaces the MAIN PITCH setting.",
+     "range": "On/off; per-bus fine tune on the reference is about +/-49 cents",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MAIN FM",
+     "function": "Audio-rate frequency modulation input for the main oscillator.",
+     "range": "Scaled by MAIN FM AMT",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "MAIN CV",
+     "function": "Pitch control input for the main oscillator.",
+     "range": "Scaled by MAIN CV AMT",
+     "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+    },
+    {
+     "label": "TIMBRE CV",
+     "function": "Control input added to TIMBRE.",
+     "range": "Scaled by TIMBRE AMT",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "SYM CV",
+     "function": "Control input added to SYMMETRY.",
+     "range": "Fixed scale; no amount control is documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "ORDER CV",
+     "function": "Control input added to HIGH ORDER.",
+     "range": "Fixed scale; no amount control is documented",
+     "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+    },
+    {
+     "label": "MAIN SINE",
+     "function": "Main oscillator sine taken before the timbre stage.",
+     "range": "Audio",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "MAIN WAVE",
+     "function": "Main oscillator output after timbre, symmetry and high-order processing; the usual listening output.",
+     "range": "Audio",
+     "source": "https://electro-music.org/forum/topic-20126.html"
+    },
+    {
+     "label": "BUS",
+     "function": "Chooses which note bus (A to D) NOTES follows. Steps through the buses on each press.",
+     "range": "A / B / C / D; default A",
+     "source": "SpaceLab original design"
+    }
+   ],
+   "behaviour": [
+    "Signal flow: modulation oscillator -> INDEX (shared depth) -> any of main pitch, main amplitude, main fold amount. Main sine -> timbre stage -> MAIN WAVE. MAIN SINE bypasses the timbre stage.",
+    "Defaults are deliberately plain: with TIMBRE, SYMMETRY and HIGH ORDER at zero, MAIN WAVE is a sine.",
+    "Effective value of each voltage-controlled parameter = knob offset + CV x amount, then clamp. Amounts are bipolar for TIMBRE, SHAPE, INDEX and both pitch CVs; both FM inputs are plain attenuators. SYM CV and ORDER CV have no amount control. INDEX CV being invertible comes from an owner's forum post.",
+    "TO PITCH is linear FM and always uses the modulation sine, independent of SHAPE. An owner describes the reference as linear and not thru-zero. CB-SPMP can go thru-zero: use it as the native SpaceLab behaviour, and treat a non-thru-zero mode as an optional authenticity setting.",
+    "Whether SHAPE affects the TO AMP and TO TIMBRE paths is only implied (the docs single out pitch as sine-only). Proposed: those two use the shaped wave.",
+    "TO AMP: design proposal, crossfade from unmodulated through AM to balanced (ring) modulation as INDEX rises. Sources report a null point but not where it falls on the knob.",
+    "RANGE TRACK: mod frequency = main frequency x ratio, ratio = knob frequency / 440 Hz, so knob centre is unison. MOD CV then shifts the interval; with no MOD CV the ratio is constant. The reference shows zero offset by a two-colour light going dark; give MOD PITCH a ring or pointer light that does the same.",
+    "SYNC HARD restarts the modulation waveform; SOFT is a phase-locked loop that settles to a simple division of the main frequency. SYNC TO NOTE uses note-on events as the reference: restart phase on each note-on. SOFT with NOTE is undefined in the docs; proposed: treat it as HARD.",
+    "NOTES: a note overrides the MAIN PITCH knob. On the reference, enabling MIDI fine tuning additionally disables that oscillator's pitch knob, FM input and CV input; SpaceLab should not copy that restriction unless wanted.",
+    "CB-SPMP mapping: sine for both cores; the sine-to-square-to-pulse sweep of SHAPE is a crossfade from sine into the pulse shape followed by width reduction; hard sync and FM are native. New work needed: the SOFT phase-locked loop and HIGH ORDER.",
+    "Timbre stage: reuse the CB-SPMP folder. TIMBRE = drive into the folder, SYMMETRY = DC bias before the folder (block DC after it). HIGH ORDER = crossfade from the folded wave toward a band-limited spike locked to the main phase, normalised for loudness. It is not a high-pass filter, though it can sound like one. This is our own algorithm, not a circuit copy.",
+    "Modulated fold drive and bias at audio rate create wide spectra, so the folder needs the same alias suppression under modulation as the oscillator. The reference does its timbre processing in analog, hence without wavetable aliasing.",
+    "MOD CV OUT is DC coupled and should carry the shaped waveform, so LOW range works as an LFO; keep the audio outputs DC-free.",
+    "Pitch CV standard should follow the SpaceLab-wide volts-per-octave choice; TRIM multiplies that scale (suggest about +/-5 percent).",
+    "MEASURED FROM A PUBLIC RECORDING - timbre sweep: output level stays within 2.2 dB (-7.2 to -5.0 dBFS RMS) from no fold to full fold. Version 1 target: HELIX level within +/-1.5 dB across TIMBRE.",
+    "MEASURED FROM A PUBLIC RECORDING - full fold at 54-57 Hz, the same spectrum on four passes: fundamental -15 to -16 dB; harmonics 2-8 at -7 to -12 dB; harmonics 9-20 at -16 to -25 dB. Version 1 target for the CB-SPMP folder at TIMBRE = 1: fundamental at least 13 dB below the total, harmonics 2-8 within 6 dB of each other, energy still within 25 dB at harmonic 20.",
+    "MEASURED FROM A PUBLIC RECORDING - modulation oscillator shape: one end is near sine (harmonic 3 at -25 dB); the middle is an odd-harmonic square with even harmonics below -45 dB and odd harmonics falling as about 1/n^1.17 (h3 -11, h5 -16, h7 -20, h9 -23, h11 -25 dB; an ideal square gives -9.5, -14, -17, -19, -21); past that, even harmonics rise to -6 dB, which is a narrowing rectangle. Confirms SHAPE = sine -> square -> narrow pulse. Version 1 default: the square's edges are softened to match the 1/n^1.17 slope (constant HELIX_SHAPE_EDGE).",
+    "MEASURED FROM A PUBLIC RECORDING, PROVENANCE UNCERTAIN - the plain sine carries a third harmonic at -19 to -26 dB and a second at -34 to -50 dB at every pitch from 48 to 886 Hz. The recording chain included a vactrol gate, which may be the cause. Version 1: HELIX's sine stays pure; a constant HELIX_SINE_H3 (default 0) is reserved.",
+    "OBSERVED - the timbre-sweep clip never returns to a pure sine: at its lowest point the second harmonic sits at -9 dB, so symmetry or order was probably not at zero. The fold-versus-knob law therefore cannot be fitted from this clip.",
+    "SETTLED 2026-12-23 - HELIX follows any of note buses A to D through its BUS button, A by default, as PRISM does. A lamp beside MOD PITCH goes dark at zero offset in TRACK."
+   ],
+   "sources": [
+    {
+     "title": "Buchla 200e User's Guide v2.2 (261e section)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf",
+     "used_for": "Primary: ranges, tracking, sync types, waveshape, targets, timbre CVs, stretch tuning, MIDI. Read through WebFetch summaries"
+    },
+    {
+     "title": "Buchla 200e User's Guide v1.2 (261e section)",
+     "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+     "used_for": "Cross-check of v2.2"
+    },
+    {
+     "title": "Buchla 261e product page",
+     "url": "https://buchla.com/product/261e/",
+     "used_for": "Voltage-controlled pitch, amplitude, timbre; analog timbre processing; sync and tracking"
+    },
+    {
+     "title": "SchneidersLaden 261e listing",
+     "url": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator",
+     "used_for": "LOW/HIGH/TRACK switch, attenuator types, index CV, mod CV and audio outputs"
+    },
+    {
+     "title": "electro-music forum: 261e topic",
+     "url": "https://electro-music.org/forum/topic-20126.html",
+     "used_for": "Owner reports: fine knobs, sine and processed outputs, shared index, amplitude null, linear FM"
+    },
+    {
+     "title": "electro-music forum: 261e post",
+     "url": "https://electro-music.org/forum/post-314252.html",
+     "used_for": "FM always uses the sine; trims usable for stretch tuning"
+    },
+    {
+     "title": "djjondent 261e notes",
+     "url": "https://djjondent.blogspot.com/2019/08/buchla-261e-notes.html",
+     "used_for": "Effect of timbre, symmetry, high order; sine at zero settings"
+    },
+    {
+     "title": "VCV community: 261e components",
+     "url": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445",
+     "used_for": "Functional description of the three timbre parameters"
+    },
+    {
+     "title": "synth.market 261e listing",
+     "url": "https://synth.market/en/catalogue/buchla/261e_complex_waveform_generator/",
+     "used_for": "Cross-check of targets and depth CV"
+    },
+    {
+     "title": "Matrixsynth: 259 and 261e",
+     "url": "https://www.matrixsynth.com/2007/05/buchla-259-and-261e.html",
+     "used_for": "Character of the modulation waveshape sweep"
+    },
+    {
+     "title": "Softube Buchla 259e manual",
+     "url": "https://cdn.softube.com/user-manuals/Buchla-259e",
+     "used_for": "Proxy only: fine-tune spans and sync-mode cycle of the sibling module"
+    },
+    {
+     "title": "Sound On Sound 200e review, part 2",
+     "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+     "used_for": "Checked; covers only the sibling 259e"
+    },
+    "http://www.rewiremusic.com/Audio/Demos/Buchla/ (REwire, 2007; five 261e clips, 320 kbps MP3, recorded through a third-party vactrol gate; measured 2026-12-23 by FFT of 16384-sample frames, levels in dB relative to the summed harmonics)"
+   ],
+   "open_questions": [
+    "The official guide does not list jacks. The four audio outputs (sine and processed per oscillator) come from an owner's forum post, and the control output from a dealer listing.",
+    "Order of the symmetry, fold and high-order stages is not documented in the sources used.",
+    "No SYM CV or ORDER CV amount control was found; the guide credits all three shapers with magnitude and direction in one sentence but gives symmetry and order only an offset in another. Verify on the public product photo.",
+    "Fine-tune spans, TRIM span, index units, CV sensitivity and output levels are unpublished for this module.",
+    "Which division ratios soft sync locks to, and what soft means with note-on sync, are not stated.",
+    "No document found describes a sync or phase-lock input jack, so none is included.",
+    "Whether MIDI notes drive both oscillators or only the main one (with the modulation oscillator following in TRACK) is unclear.",
+    "Left out on purpose: preset storage and remote-enable button, bus-ID switches, bus display and the pot-calibration procedure. The two-colour tracking light has no element type in this layout format and must be added by the renderer."
+   ]
+  }
+ },
+ "aud": {
+  "helix": [
+   "MAIN FM",
+   "MAIN SINE",
+   "MAIN WAVE",
+   "MOD FM",
+   "MOD SINE",
+   "MOD WAVE"
+  ],
+  "prism": [
+   "FM IN",
+   "MOD FM IN",
+   "MOD OUT",
+   "OUT 1",
+   "OUT 2"
+  ],
+  "flux": [
+   "FLAT",
+   "HIGH",
+   "IN A",
+   "IN B",
+   "LOW",
+   "MOD A",
+   "MOD B",
+   "OUT A",
+   "OUT B"
+  ],
+  "sideband": [
+   "BLEND 1",
+   "BLEND 2",
+   "CAR FM",
+   "CAR IN",
+   "DOWN 1",
+   "DOWN 2",
+   "FM IN",
+   "MOD IN",
+   "REF IN",
+   "RING 1",
+   "RING 2",
+   "SIG IN",
+   "UP 1",
+   "UP 2"
+  ],
+  "aperture": [
+   "IN A",
+   "IN B",
+   "IN C",
+   "IN D",
+   "MIX",
+   "OUT A",
+   "OUT B",
+   "OUT C",
+   "OUT D"
+  ],
+  "dock": [
+   "EXT IN",
+   "IN 1",
+   "IN 2",
+   "IN 3",
+   "IN 4",
+   "IN 5",
+   "IN 6",
+   "MON L",
+   "MON R",
+   "OUT L",
+   "OUT R",
+   "PRE A",
+   "PRE B"
+  ]
+ }
+}

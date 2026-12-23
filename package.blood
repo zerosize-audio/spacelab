@@ -1,0 +1,11 @@
+Package {
+    name: "spacelab"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Fs]
+    ffi: Ffi {
+        symbols: ["spl_*", "calloc", "free", "@indirect"]
+        common: Link { c_sources: ["shim/clap_tables.c"], include_dirs: ["third_party/clap-include"] }
+    }
+}

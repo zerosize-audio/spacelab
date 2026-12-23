@@ -1,0 +1,27 @@
+namespace spacelab.dsp
+
+test "fold is odd and bounded" {
+    for i in 0..200 {
+        let x = (i.to_f64() - 100.0) * 0.12
+        let y = fold(x)
+        assert std.f64.abs(y + fold(-x)) < 1.0e-12
+        assert std.f64.abs(y) <= 1.0
+    }
+}
+
+test "fold matches the reference values of the Rust original" {
+    // Values computed from cb-spmp's buchla259_fold_scalar.
+    assert std.f64.abs(fold(0.5) - 0.12319133617922264) < 1.0e-12
+    assert std.f64.abs(fold(1.0) - 0.24309776317320708) < 1.0e-12
+}
+
+test "arc time law meets its documented end points" {
+    assert std.f64.abs(arc_time(0.0) - 0.001) < 1.0e-12
+    assert std.f64.abs(arc_time(0.375) - 0.03) < 1.0e-9
+    assert std.f64.abs(arc_time(1.0) - 10.0) < 1.0e-6
+}
+
+test "note 69 is 440 Hz and an octave doubles" {
+    assert std.f64.abs(note_hz(69.0) - 440.0) < 1.0e-9
+    assert std.f64.abs(note_hz(81.0) - 880.0) < 1.0e-9
+}

@@ -1,0 +1,4 @@
+build/
+.blood/
+assets/*.rgb
+__pycache__/

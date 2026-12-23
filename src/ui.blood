@@ -1,0 +1,320 @@
+/// The editor: what the panel looks like and how it responds to the mouse. No windowing here;
+/// a platform layer shows the frame and forwards mouse events.
+///
+/// The frame is composed in software from pre-rendered layers: the panel plate, each knob as one
+/// of 64 rendered angles, and cables drawn on top. Pixel buffers live outside the record, behind
+/// raw addresses, so the record stays flat and can sit behind a C pointer.
+///
+/// Not drawn yet: display text, switch position legends, lamps, level meters.
+namespace spacelab.ui
+
+pub const FB_W: u64 = 2232
+pub const FB_H: u64 = 1512
+pub const PLATE_BYTES: u64 = 10124352       // FB_W * FB_H * 3
+pub const FB_BYTES: u64 = 13499136          // FB_W * FB_H * 4
+pub const BIG_CELL: u64 = 92                // knob strips: 8 x 8 cells
+pub const SMALL_CELL: u64 = 68
+pub const BIG_BYTES: u64 = 1625088
+pub const SMALL_BYTES: u64 = 887808
+
+pub const ACT_PARAM: u64 = 1        // a = control, v = value
+pub const ACT_CONNECT: u64 = 2      // a = output, b = input
+pub const ACT_DISCONNECT: u64 = 3
+pub const ACT_BEGIN: u64 = 4        // a = control: a drag starts
+pub const ACT_END: u64 = 5
+
+@repr(C)
+pub struct Editor {
+    fb: u64             // RGBA8 frame, FB_BYTES
+    plate: u64          // RGB plate, PLATE_BYTES
+    big: u64            // RGB strip of the large knob
+    small: u64          // RGB strip of the small knob
+    drag: u64           // 0 none, 1 knob, 2 cable held by its output end, 3 cable held by its input end
+    drag_id: u64
+    drag_y: f64
+    drag_value: f64
+    mx: f64
+    my: f64
+    nact: u64
+    act_kind: [u64; 16]
+    act_a: [u64; 16]
+    act_b: [u64; 16]
+    act_v: [f64; 16]
+}
+
+/// What a point on the panel is over. kind: 0 nothing, 1 control, 2 input socket, 3 output socket.
+@derive(Copy)
+pub struct Hit { kind: u64, id: u64 }
+
+pub fn Editor.reset(mut ed: Editor) {
+    ed.drag = 0
+    ed.drag_id = 0
+    ed.nact = 0
+    ed.mx = 0.0
+    ed.my = 0.0
+}
+
+fn Editor.push(mut ed: Editor, kind: u64, a: u64, b: u64, v: f64) {
+    if ed.nact < 16 {
+        ed.act_kind[ed.nact] = kind
+        ed.act_a[ed.nact] = a
+        ed.act_b[ed.nact] = b
+        ed.act_v[ed.nact] = v
+        ed.nact += 1
+    }
+}
+
+pub fn hit_test(x: f64, y: f64) -> Hit {
+    for i in 0..spacelab.engine.NP {
+        let dx = x - spacelab.engine.PARAM_X[i]
+        let dy = y - spacelab.engine.PARAM_Y[i]
+        let k = spacelab.engine.PARAM_KIND[i]
+        let inside = if k == 0 { dx * dx + dy * dy <= 38.0 * 38.0 }
+            else if k == 1 { dx * dx + dy * dy <= 26.0 * 26.0 }
+            else if k == 2 { std.f64.abs(dx) <= 20.0 && std.f64.abs(dy) <= 14.0 }
+            else { std.f64.abs(dx) <= 15.0 && std.f64.abs(dy) <= 10.0 }
+        if inside { return Hit { kind: 1, id: i } }
+    }
+    for i in 0..spacelab.engine.NIN {
+        let dx = x - spacelab.engine.IN_X[i]
+        let dy = y - spacelab.engine.IN_Y[i]
+        if dx * dx + dy * dy <= 20.0 * 20.0 { return Hit { kind: 2, id: i } }
+    }
+    for i in 0..spacelab.engine.NOUT {
+        let dx = x - spacelab.engine.OUT_X[i]
+        let dy = y - spacelab.engine.OUT_Y[i]
+        if dx * dx + dy * dy <= 20.0 * 20.0 { return Hit { kind: 3, id: i } }
+    }
+    Hit { kind: 0, id: 0 }
+}
+
+/// Mouse button pressed at panel position (x, y). `s` is the patch as the engine has it.
+pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shared) {
+    ed.mx = x
+    ed.my = y
+    let h = hit_test(x, y)
+    if h.kind == 1 {
+        let k = spacelab.engine.PARAM_KIND[h.id]
+        if k <= 1 {
+            ed.drag = 1
+            ed.drag_id = h.id
+            ed.drag_y = y
+            ed.drag_value = s.params[h.id]
+            ed.push(ACT_BEGIN, h.id, 0, 0.0)
+        } else if k == 2 {
+            // A switch steps to its next position and wraps.
+            let next = if s.params[h.id] >= spacelab.engine.PARAM_MAX[h.id] { 0.0 } else { s.params[h.id] + 1.0 }
+            ed.push(ACT_PARAM, h.id, 0, next)
+        } else {
+            ed.push(ACT_PARAM, h.id, 0, if s.params[h.id] > 0.5 { 0.0 } else { 1.0 })
+        }
+    } else if h.kind == 3 {
+        ed.drag = 2
+        ed.drag_id = h.id
+    } else if h.kind == 2 {
+        // Grabbing an input that has cables lifts the newest plug; otherwise start a new cable there.
+        let found: u64 = spacelab.engine.MAXC
+        for c in 0..s.ncab {
+            if s.dst[c].to_u64() == h.id { found = c }
+        }
+        if found < spacelab.engine.MAXC {
+            let o = s.src[found].to_u64()
+            ed.push(ACT_DISCONNECT, o, h.id, 0.0)
+            ed.drag = 2
+            ed.drag_id = o
+        } else {
+            ed.drag = 3
+            ed.drag_id = h.id
+        }
+    }
+}
+
+/// Mouse moved. `fine` (shift held) makes knob travel ten times slower.
+pub fn Editor.mouse_move(mut ed: Editor, x: f64, y: f64, fine: bool) {
+    if ed.drag == 1 {
+        let travel = if fine { 2000.0 } else { 200.0 }
+        ed.drag_value = std.f64.clamp(ed.drag_value + (ed.my - y) / travel, 0.0, 1.0)
+        ed.push(ACT_PARAM, ed.drag_id, 0, ed.drag_value)
+    }
+    ed.mx = x
+    ed.my = y
+}
+
+pub fn Editor.mouse_up(mut ed: Editor, x: f64, y: f64) {
+    ed.mx = x
+    ed.my = y
+    if ed.drag == 1 {
+        ed.push(ACT_END, ed.drag_id, 0, 0.0)
+    } else if ed.drag == 2 {
+        let h = hit_test(x, y)
+        if h.kind == 2 { ed.push(ACT_CONNECT, ed.drag_id, h.id, 0.0) }
+    } else if ed.drag == 3 {
+        let h = hit_test(x, y)
+        if h.kind == 3 { ed.push(ACT_CONNECT, h.id, ed.drag_id, 0.0) }
+    }
+    ed.drag = 0
+}
+
+// ---- Drawing ------------------------------------------------------------------------------
+
+/// Blend one colour into the frame at (x, y) with coverage `a` in 0..1.
+@inline
+fn blend(fb: std.ffi.MutPtr<u8>, x: u64, y: u64, r: f64, g: f64, b: f64, a: f64) needs { std.Unsafe } {
+    if x >= FB_W || y >= FB_H || a <= 0.0 { return }
+    let o = (y * FB_W + x) * 4
+    let k = std.f64.min(a, 1.0)
+    fb.write_at(o, (fb.read_at(o).to_f64() * (1.0 - k) + r * k).to_u8())
+    fb.write_at(o + 1, (fb.read_at(o + 1).to_f64() * (1.0 - k) + g * k).to_u8())
+    fb.write_at(o + 2, (fb.read_at(o + 2).to_f64() * (1.0 - k) + b * k).to_u8())
+}
+
+fn disc(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, rad: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    let x0 = std.f64.max(0.0, cx - rad - 1.0).to_u64()
+    let y0 = std.f64.max(0.0, cy - rad - 1.0).to_u64()
+    for y in y0..=(cy + rad + 1.0).to_u64() {
+        for x in x0..=(cx + rad + 1.0).to_u64() {
+            let d = std.f64.hypot(x.to_f64() + 0.5 - cx, y.to_f64() + 0.5 - cy)
+            blend(fb, x, y, r, g, b, std.f64.clamp(rad + 0.5 - d, 0.0, 1.0))
+        }
+    }
+}
+
+/// A round-ended stroke from (ax, ay) to (bx, by), shaded darker toward its edges like a cable.
+fn stroke(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    let x0 = std.f64.max(0.0, std.f64.min(ax, bx) - rad - 1.0).to_u64()
+    let y0 = std.f64.max(0.0, std.f64.min(ay, by) - rad - 1.0).to_u64()
+    let x1 = (std.f64.max(ax, bx) + rad + 1.0).to_u64()
+    let y1 = (std.f64.max(ay, by) + rad + 1.0).to_u64()
+    let dx = bx - ax
+    let dy = by - ay
+    let len2 = std.f64.max(dx * dx + dy * dy, 1.0e-9)
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let t = std.f64.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0.0, 1.0)
+            let d = std.f64.hypot(px - (ax + t * dx), py - (ay + t * dy))
+            if d < rad + 0.5 {
+                let shade = 1.0 - 0.45 * (d / rad) * (d / rad)
+                blend(fb, x, y, r * shade, g * shade, b * shade, std.f64.clamp(rad + 0.5 - d, 0.0, 1.0))
+            }
+        }
+    }
+}
+
+/// A hanging cable between two points, with a plug at each end.
+fn cable(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, colour: u64) needs { std.Unsafe } {
+    let pal: [f64; 12] = [196.0, 62.0, 46.0, 44.0, 108.0, 196.0, 214.0, 164.0, 40.0, 36.0, 38.0, 42.0]
+    let c = (colour % 4) * 3
+    let sag = 30.0 + 0.18 * std.f64.hypot(bx - ax, by - ay)
+    let mx = 0.5 * (ax + bx)
+    let my = 0.5 * (ay + by) + sag
+    // Soft shadow first, offset down and right.
+    loop (i: u64 = 0, px: f64 = ax, py: f64 = ay) {
+        if i >= 32 { break }
+        let t = (i + 1).to_f64() / 32.0
+        let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
+        let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
+        let lift = 10.0 * std.f64.sin(std.f64.PI * t)
+        stroke_flat(fb, px + 4.0 + lift * 0.5, py + 6.0 + lift, qx + 4.0 + lift * 0.5, qy + 6.0 + lift, 5.0, 0.10)
+        continue(i + 1, qx, qy)
+    }
+    loop (i: u64 = 0, px: f64 = ax, py: f64 = ay) {
+        if i >= 32 { break }
+        let t = (i + 1).to_f64() / 32.0
+        let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
+        let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
+        stroke(fb, px, py, qx, qy, 5.0, pal[c], pal[c + 1], pal[c + 2])
+        continue(i + 1, qx, qy)
+    }
+    disc(fb, ax, ay, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
+    disc(fb, ax, ay, 8.0, pal[c], pal[c + 1], pal[c + 2])
+    disc(fb, bx, by, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
+    disc(fb, bx, by, 8.0, pal[c], pal[c + 1], pal[c + 2])
+}
+
+/// A flat translucent black stroke, for shadows.
+fn stroke_flat(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64, alpha: f64) needs { std.Unsafe } {
+    let x0 = std.f64.max(0.0, std.f64.min(ax, bx) - rad - 1.0).to_u64()
+    let y0 = std.f64.max(0.0, std.f64.min(ay, by) - rad - 1.0).to_u64()
+    let dx = bx - ax
+    let dy = by - ay
+    let len2 = std.f64.max(dx * dx + dy * dy, 1.0e-9)
+    for y in y0..=(std.f64.max(ay, by) + rad + 1.0).to_u64() {
+        for x in x0..=(std.f64.max(ax, bx) + rad + 1.0).to_u64() {
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let t = std.f64.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0.0, 1.0)
+            let d = std.f64.hypot(px - (ax + t * dx), py - (ay + t * dy))
+            if d < rad { blend(fb, x, y, 0.0, 0.0, 0.0, alpha * (1.0 - d / rad)) }
+        }
+    }
+}
+
+/// Copy one knob frame onto the frame buffer through a soft circular mask.
+fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
+    let src = std.ffi.Ptr<u8>.from_raw(strip)
+    let frame = std.num.min((std.f64.clamp(value, 0.0, 1.0) * 63.0 + 0.5).to_u64(), 63)
+    let fx = (frame % 8) * cell
+    let fy = (frame / 8) * cell
+    let half = cell / 2
+    let left = (cx + 0.5).to_u64()
+    let top = (cy + 0.5).to_u64()
+    if left < half || top < half { return }
+    for y in 0..cell {
+        for x in 0..cell {
+            let d = std.f64.hypot(x.to_f64() + 0.5 - half.to_f64(), y.to_f64() + 0.5 - half.to_f64())
+            let a = std.f64.clamp(mask + 0.5 - d, 0.0, 1.0)
+            if a > 0.0 {
+                let o = ((fy + y) * cell * 8 + fx + x) * 3
+                blend(fb, left - half + x, top - half + y, src.read_at(o).to_f64(), src.read_at(o + 1).to_f64(), src.read_at(o + 2).to_f64(), a)
+            }
+        }
+    }
+}
+
+/// Compose the whole frame for the patch `s`.
+pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared) needs { std.Unsafe } {
+    if ed.fb == 0 || ed.plate == 0 { return }
+    let fb = std.ffi.MutPtr<u8>.from_raw(ed.fb)
+    let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
+    for i in 0..FB_W * FB_H {
+        fb.write_at(i * 4, plate.read_at(i * 3))
+        fb.write_at(i * 4 + 1, plate.read_at(i * 3 + 1))
+        fb.write_at(i * 4 + 2, plate.read_at(i * 3 + 2))
+        fb.write_at(i * 4 + 3, 255)
+    }
+    for i in 0..spacelab.engine.NP {
+        let k = spacelab.engine.PARAM_KIND[i]
+        let x = spacelab.engine.PARAM_X[i]
+        let y = spacelab.engine.PARAM_Y[i]
+        let v = s.params[i]
+        if k == 0 && ed.big != 0 { knob(fb, ed.big, BIG_CELL, 41.0, x, y, v) }
+        else if k == 1 && ed.small != 0 { knob(fb, ed.small, SMALL_CELL, 29.0, x, y, v) }
+        else if k == 2 {
+            // Lever: cover the plate's lever, then draw ours at its position.
+            let n = spacelab.engine.PARAM_MAX[i]
+            let off = if n > 0.0 { (v / n - 0.5) * 22.0 } else { 0.0 }
+            disc(fb, x, y, 7.5, 58.0, 60.0, 64.0)
+            stroke(fb, x, y, x + off, y, 4.0, 210.0, 212.0, 216.0)
+            disc(fb, x + off, y, 5.0, 232.0, 234.0, 238.0)
+        } else if k == 3 && v > 0.5 {
+            // Lit button: amber bar with a soft glow.
+            for gy in 0..9 {
+                for gx in 0..22 {
+                    let dx = std.f64.max(0.0, std.f64.abs(gx.to_f64() - 10.5) - 6.0)
+                    let dy = std.f64.max(0.0, std.f64.abs(gy.to_f64() - 4.0) - 1.5)
+                    let d = std.f64.hypot(dx, dy)
+                    blend(fb, (x - 11.0).to_u64() + gx, (y - 8.0).to_u64() + gy, 255.0, 178.0, 96.0, std.f64.clamp(1.0 - d / 3.0, 0.0, 1.0))
+                }
+            }
+        }
+    }
+    for c in 0..s.ncab {
+        let o = s.src[c].to_u64()
+        let i = s.dst[c].to_u64()
+        cable(fb, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], o + i)
+    }
+    if ed.drag == 2 { cable(fb, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, ed.drag_id) }
+    if ed.drag == 3 { cable(fb, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], ed.drag_id) }
+}

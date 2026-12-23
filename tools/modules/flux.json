@@ -1,0 +1,530 @@
+{
+ "id": "flux",
+ "name": "FLUX",
+ "reference": "267e",
+ "tag": "Noise, dual random voltage, dual band-pass filter",
+ "width": 640,
+ "sections": [
+  {
+   "title": "NOISE",
+   "rows": [
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "LOW",
+       "dir": "out"
+      },
+      {
+       "label": "FLAT",
+       "dir": "out"
+      },
+      {
+       "label": "HIGH",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "RANDOM A / B",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "RATE A",
+       "value": 0.5
+      },
+      {
+       "label": "RANDOM A",
+       "value": 1.0
+      },
+      {
+       "label": "RATE B",
+       "value": 0.3
+      },
+      {
+       "label": "RANDOM B",
+       "value": 1.0
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "RATE CV A",
+       "dir": "in"
+      },
+      {
+       "label": "CV IN A",
+       "dir": "in"
+      },
+      {
+       "label": "SAMPLE A",
+       "dir": "in"
+      },
+      {
+       "label": "MIX A",
+       "dir": "out"
+      },
+      {
+       "label": "HOLD A",
+       "dir": "out"
+      },
+      {
+       "label": "RATE CV B",
+       "dir": "in"
+      },
+      {
+       "label": "CV IN B",
+       "dir": "in"
+      },
+      {
+       "label": "SAMPLE B",
+       "dir": "in"
+      },
+      {
+       "label": "MIX B",
+       "dir": "out"
+      },
+      {
+       "label": "HOLD B",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "FILTER A / B",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "FREQ A",
+       "value": 0.5
+      },
+      {
+       "label": "WIDTH A",
+       "value": 0.5
+      },
+      {
+       "label": "DEPTH A",
+       "value": 0.0
+      },
+      {
+       "label": "FREQ B",
+       "value": 0.65
+      },
+      {
+       "label": "WIDTH B",
+       "value": 0.5
+      },
+      {
+       "label": "DEPTH B",
+       "value": 0.0
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "AM A",
+       "lit": false
+      },
+      {
+       "label": "FM A",
+       "lit": true
+      },
+      {
+       "label": "BWM A",
+       "lit": false
+      },
+      {
+       "label": "AM B",
+       "lit": false
+      },
+      {
+       "label": "FM B",
+       "lit": true
+      },
+      {
+       "label": "BWM B",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "IN A",
+       "dir": "in"
+      },
+      {
+       "label": "FRQ CV A",
+       "dir": "in"
+      },
+      {
+       "label": "WID CV A",
+       "dir": "in"
+      },
+      {
+       "label": "DEP CV A",
+       "dir": "in"
+      },
+      {
+       "label": "MOD A",
+       "dir": "in"
+      },
+      {
+       "label": "OUT A",
+       "dir": "out"
+      },
+      {
+       "label": "IN B",
+       "dir": "in"
+      },
+      {
+       "label": "FRQ CV B",
+       "dir": "in"
+      },
+      {
+       "label": "WID CV B",
+       "dir": "in"
+      },
+      {
+       "label": "DEP CV B",
+       "dir": "in"
+      },
+      {
+       "label": "MOD B",
+       "dir": "in"
+      },
+      {
+       "label": "OUT B",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "LOW",
+   "function": "Noise weighted towards low frequencies (integrated white).",
+   "range": "about -3 dB/oct",
+   "source": "https://buchla.com/?p=497"
+  },
+  {
+   "label": "FLAT",
+   "function": "Noise with the same energy in every octave; also the default signal for the filters.",
+   "range": "0 dB/oct, measured per octave",
+   "source": "https://buchla.com/?p=497"
+  },
+  {
+   "label": "HIGH",
+   "function": "White noise, which sounds weighted towards high frequencies.",
+   "range": "about +3 dB/oct, measured per octave",
+   "source": "https://buchla.com/?p=497"
+  },
+  {
+   "label": "RATE A",
+   "function": "How quickly random voltage A tends to wander (its bandwidth).",
+   "range": "about 0.05 to 50 Hz",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RANDOM A",
+   "function": "Balance between the voltage at CV IN A (minimum) and the internal random voltage (maximum).",
+   "range": "0 to 1; minimum leaves the external voltage unaltered",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RATE CV A",
+   "function": "Voltage control of RATE A.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV IN A",
+   "function": "External voltage to pass through or randomize by the amount set with RANDOM A.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SAMPLE A",
+   "function": "A pulse here captures a new value for HOLD A.",
+   "range": "pulse; threshold not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MIX A",
+   "function": "Continuous result of blending CV IN A with random voltage A.",
+   "range": "not documented",
+   "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+  },
+  {
+   "label": "HOLD A",
+   "function": "Last captured value, constant until the next pulse.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RATE B",
+   "function": "How quickly random voltage B tends to wander (its bandwidth).",
+   "range": "about 0.05 to 50 Hz",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RANDOM B",
+   "function": "Balance between the voltage at CV IN B (minimum) and the internal random voltage (maximum).",
+   "range": "0 to 1; minimum leaves the external voltage unaltered",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RATE CV B",
+   "function": "Voltage control of RATE B.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV IN B",
+   "function": "External voltage to pass through or randomize by the amount set with RANDOM B.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SAMPLE B",
+   "function": "A pulse here captures a new value for HOLD B.",
+   "range": "pulse; threshold not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MIX B",
+   "function": "Continuous result of blending CV IN B with random voltage B.",
+   "range": "not documented",
+   "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+  },
+  {
+   "label": "HOLD B",
+   "function": "Last captured value, constant until the next pulse.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "FREQ A",
+   "function": "Centre frequency of band-pass filter A.",
+   "range": "31 Hz to 4 kHz",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "WIDTH A",
+   "function": "Passband width of filter A. Clockwise is narrower, as on the reference.",
+   "range": "one semitone to a few octaves",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEPTH A",
+   "function": "How strongly the MOD A signal acts on the selected destinations.",
+   "range": "0 to 1",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "AM A",
+   "function": "Toggle: MOD A acts on the level of filter A.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "FM A",
+   "function": "Toggle: MOD A acts on the centre frequency of filter A.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "BWM A",
+   "function": "Toggle: MOD A acts on the bandwidth of filter A.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN A",
+   "function": "Signal input of filter A; receives FLAT noise when unpatched.",
+   "range": "audio or DC",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "FRQ CV A",
+   "function": "Voltage control of FREQ A.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "WID CV A",
+   "function": "Voltage control of WIDTH A.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEP CV A",
+   "function": "Voltage control of DEPTH A.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MOD A",
+   "function": "Modulating signal for filter A, up to audio rate.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT A",
+   "function": "Output of filter A. The two filters are not summed internally.",
+   "range": "not documented",
+   "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+  },
+  {
+   "label": "FREQ B",
+   "function": "Centre frequency of band-pass filter B.",
+   "range": "31 Hz to 4 kHz",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "WIDTH B",
+   "function": "Passband width of filter B. Clockwise is narrower, as on the reference.",
+   "range": "one semitone to a few octaves",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEPTH B",
+   "function": "How strongly the MOD B signal acts on the selected destinations.",
+   "range": "0 to 1",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "AM B",
+   "function": "Toggle: MOD B acts on the level of filter B.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "FM B",
+   "function": "Toggle: MOD B acts on the centre frequency of filter B.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "BWM B",
+   "function": "Toggle: MOD B acts on the bandwidth of filter B.",
+   "range": "on / off, combinable",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN B",
+   "function": "Signal input of filter B; when unpatched follows filter A's input, so it is FLAT noise if both are unpatched.",
+   "range": "audio or DC",
+   "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+  },
+  {
+   "label": "FRQ CV B",
+   "function": "Voltage control of FREQ B.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "WID CV B",
+   "function": "Voltage control of WIDTH B.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DEP CV B",
+   "function": "Voltage control of DEPTH B.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MOD B",
+   "function": "Modulating signal for filter B, up to audio rate.",
+   "range": "not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT B",
+   "function": "Output of filter B. The two filters are not summed internally.",
+   "range": "not documented",
+   "source": "https://kmraudio.com/products/buchla-267e-uncertainty-source"
+  }
+ ],
+ "behaviour": [
+  "Documented structure: a noise source, two independent random channels, two independent band-pass filters. Items marked CHOICE are SpaceLab proposals, not documented facts.",
+  "Noise: generate white; FLAT = pink filter (-3 dB/oct power density); LOW = brown (-6 dB/oct power density). The documented -3/0/+3 dB figures are energy per octave, not power density. CHOICE: match the three RMS levels and block DC on LOW.",
+  "Random: band-limited random voltage, bandwidth exponential from 0.05 to 50 Hz (three decades), RATE CV summed in the exponential domain. CHOICE: low-pass filtered noise with level compensated for bandwidth, soft-limited to the control-voltage range, independent seeds per channel.",
+  "MIX = (1 - RANDOM) * CV IN + RANDOM * random. CHOICE: linear crossfade; an unpatched CV IN reads as zero.",
+  "HOLD captures on the rising edge at SAMPLE. CHOICE: capture the MIX signal, so RANDOM at minimum makes a plain sample-and-hold of CV IN and RANDOM at maximum gives stored random values.",
+  "Correlation needs no separate control: RATE slow against the pulse interval gives neighbouring values that resemble each other; RATE fast gives unrelated values. RATE CV therefore also voltage-controls correlation of HOLD.",
+  "Filter FREQ: exponential, 31 Hz to 4 kHz (about 7 octaves). f = 31 * 2^(7*knob + cv + fm). CHOICE: clamp modulated frequency to about 16 Hz to 0.45 of the internal sample rate, not to the knob range.",
+  "Filter WIDTH: map to octaves of -3 dB bandwidth BW, exponential from 1/12 to 3 (3 is a CHOICE for 'a few'). Q = 1 / (2^(BW/2) - 2^(-BW/2)): about 17.3 at a semitone and 0.40 at 3 octaves.",
+  "EXCO mapping (from the brief; its API was not inspected): use the band-pass mix, cutoff = FREQ, resonance solved from Q and pole count. Calibrate by measuring the -3 dB width, since the relation differs between 2 and 4 poles. Compensate cutoff if the band-pass peak shifts with resonance, and compensate gain so narrow settings neither vanish nor jump. Keep maximum resonance below self-oscillation. CHOICE: start with the 2-pole band-pass; Q below 0.5 has real poles, so check that EXCO's resonance range reaches it or cascade high-pass and low-pass mixes.",
+  "Modulation: m = MOD * clamp(DEPTH + DEP CV, 0, 1). AM multiplies filter output by (1 + m); FM adds m in octaves to FREQ; BWM adds m to the width in its exponential domain. All enabled destinations receive m together; with none lit MOD has no effect. Laws and maximum excursions are CHOICES. Run all three at audio rate.",
+  "Input defaults: IN A unpatched = FLAT noise; IN B unpatched = whatever feeds filter A. This gives noise in both when nothing is patched and one source through two bands when only IN A is patched.",
+  "Outputs may be patched to several inputs, so the reference's doubled flat-noise and filter outputs are single jacks here.",
+  "The 266e's skew, degree, chaos and quantized-state functions are documented for the 266e only and are not part of this module. RANDOM is the nearest equivalent of the 266e's degree.",
+  "SETTLED 2026-12-23 - WIDTH narrows clockwise. The doubled outputs of the reference are single jacks here, because SpaceLab plugs stack."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2 (manufacturer)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "267e functions, ranges, input default, modulation routing; 266e comparison"
+  },
+  {
+   "title": "200e User's Guide v2.2 (manufacturer)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf",
+   "used_for": "cross-check of the 267e and 266e text"
+  },
+  {
+   "title": "267e product page (manufacturer)",
+   "url": "https://buchla.com/?p=497",
+   "used_for": "three dedicated noise outputs, random bandwidth, voltage-controlled filter parameters"
+  },
+  {
+   "title": "266e product page (manufacturer)",
+   "url": "https://buchla.com/product/266e/",
+   "used_for": "which functions belong to the 266e only"
+  },
+  {
+   "title": "KMR Audio 267e retail page",
+   "url": "https://kmraudio.com/products/buchla-267e-uncertainty-source",
+   "used_for": "independent description, and the public product photo for the inventory of jacks and controls (function only, no layout taken)"
+  },
+  {
+   "title": "ModularGrid 267e entry",
+   "url": "https://www.modulargrid.net/u/modules/view/622",
+   "used_for": "cross-check: no summing or morphing between filters"
+  },
+  {
+   "title": "JonDent 266e notes",
+   "url": "https://djjondent.blogspot.com/2019/06/r3.html",
+   "used_for": "266e only: independent account of rate range and sample-and-hold use"
+  }
+ ],
+ "open_questions": [
+  "Whether HOLD captures the raw random voltage or the blended MIX signal: MIX was chosen.",
+  "The guide describes both filter inputs as defaulting to flat noise; the public product photo suggests input B follows input A. The latter was chosen; it agrees with the guide when nothing is patched.",
+  "The guide allows any combination of modulation types, while a retailer describes one of three. Three independent toggles cover both.",
+  "The guide describes the passband as varying inversely with the bandwidth setting, so the reference appears to narrow as the control rises. SpaceLab uses clockwise = wider to match the WIDTH label; flip it if strict familiarity matters.",
+  "Not published: voltage scaling of the CV inputs, output levels, pulse threshold, filter slope, resonance limit, modulation laws, random distribution.",
+  "Duplicate flat-noise and filter output jacks were merged on the assumption that a SpaceLab output accepts several cables; add second jacks if not.",
+  "Preset-manager storage and the remote-enable control are left out; the plugin host's presets replace them."
+ ]
+}

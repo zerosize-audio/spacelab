@@ -1,0 +1,150 @@
+/* Test host for SpaceLab: loads the plugin as a CLAP host would, plays notes, writes a WAV
+ * and prints checks. Test tooling only; not part of the plugin. */
+#include <clap/clap.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../build/spacelab.h"
+#include "panel_ids.h"
+#include <time.h>
+
+_Static_assert(sizeof(spacelab_plugin_Process) == sizeof(clap_process_t), "process");
+_Static_assert(sizeof(spacelab_plugin_PluginHead) == sizeof(clap_plugin_t), "plugin");
+_Static_assert(offsetof(spacelab_plugin_State, queue) == 96, "queue offset");
+_Static_assert(sizeof(spacelab_plugin_AudioPortInfo) == sizeof(clap_audio_port_info_t), "audio port");
+_Static_assert(sizeof(spacelab_plugin_NotePortInfo) == sizeof(clap_note_port_info_t), "note port");
+_Static_assert(sizeof(spacelab_plugin_ParamInfo) == sizeof(clap_param_info_t), "param info");
+_Static_assert(offsetof(spacelab_plugin_ParamInfo, min_value) == offsetof(clap_param_info_t, min_value), "param min");
+
+typedef struct { const clap_event_header_t *ev[64]; uint32_t n; } evlist;
+static uint32_t ev_size(const clap_input_events_t *l) { return ((evlist *)l->ctx)->n; }
+static const clap_event_header_t *ev_get(const clap_input_events_t *l, uint32_t i) { return ((evlist *)l->ctx)->ev[i]; }
+static bool ev_push(const clap_output_events_t *l, const clap_event_header_t *e) { (void)l; (void)e; return true; }
+
+typedef struct { uint8_t data[70000]; uint64_t len, pos; } membuf;
+static int64_t mem_write(const clap_ostream_t *s, const void *b, uint64_t n) { membuf *m = s->ctx; if (n > 777) n = 777; /* short writes on purpose */ memcpy(m->data + m->len, b, n); m->len += n; return (int64_t)n; }
+static int64_t mem_read(const clap_istream_t *s, void *b, uint64_t n) { membuf *m = s->ctx; if (n > m->len - m->pos) n = m->len - m->pos; if (n > 555) n = 555; memcpy(b, m->data + m->pos, n); m->pos += n; return (int64_t)n; }
+
+static const void *host_ext(const clap_host_t *h, const char *id) { (void)h; (void)id; return NULL; }
+static void host_noop(const clap_host_t *h) { (void)h; }
+
+static clap_event_note_t note(uint16_t type, uint32_t time, int16_t key, double vel) {
+    clap_event_note_t e = {{sizeof e, time, CLAP_CORE_EVENT_SPACE_ID, type, 0}, -1, 0, 0, key, vel};
+    return e;
+}
+static clap_event_param_value_t param(uint32_t time, clap_id id, double v) {
+    clap_event_param_value_t e = {{sizeof e, time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0}, id, NULL, -1, -1, -1, -1, v};
+    return e;
+}
+
+int main(int argc, char **argv) {
+    const char *path = argc > 1 ? argv[1] : "build/SpaceLab.clap";
+    const char *wav = argc > 2 ? argv[2] : "build/render.wav";
+    void *lib = dlopen(path, RTLD_NOW);
+    if (!lib) { printf("FAIL dlopen: %s\n", dlerror()); return 1; }
+    const clap_plugin_entry_t *entry = dlsym(lib, "clap_entry");
+    if (!entry || !entry->init(path)) { printf("FAIL entry\n"); return 1; }
+    const clap_plugin_factory_t *fac = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
+    if (!fac || fac->get_plugin_count(fac) != 1) { printf("FAIL factory\n"); return 1; }
+    const clap_plugin_descriptor_t *d = fac->get_plugin_descriptor(fac, 0);
+    printf("descriptor: %s | %s | %s\n", d->id, d->name, d->version);
+    clap_host_t host = {CLAP_VERSION_INIT, NULL, "spl-test-host", "zerosize", "", "0", host_ext, host_noop, host_noop, host_noop};
+    if (fac->create_plugin(fac, &host, "some.other.plugin")) { printf("FAIL: created a foreign id\n"); return 1; }
+    const clap_plugin_t *p = fac->create_plugin(fac, &host, d->id);
+    if (!p || !p->init(p)) { printf("FAIL create/init\n"); return 1; }
+
+    const clap_plugin_audio_ports_t *ap = p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
+    const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
+    const clap_plugin_params_t *pp = p->get_extension(p, CLAP_EXT_PARAMS);
+    const clap_plugin_state_t *sp = p->get_extension(p, CLAP_EXT_STATE);
+    typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); } patch_ext;
+    const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
+    if (!ap || !np || !pp || !sp || !px || p->get_extension(p, "clap.gui")) { printf("FAIL extensions\n"); return 1; }
+    clap_audio_port_info_t ai; ap->get(p, 0, false, &ai);
+    clap_note_port_info_t ni; np->get(p, 0, true, &ni);
+    printf("audio ports out %u in %u: '%s' %u ch type %s | note in ports %u: '%s' dialects %u\n",
+           ap->count(p, false), ap->count(p, true), ai.name, ai.channel_count, ai.port_type, np->count(p, true), ni.name, ni.supported_dialects);
+    uint32_t np_count = pp->count(p);
+    printf("controls: %u\n", np_count);
+    for (uint32_t i = 0; i < np_count; i += 37) {
+        clap_param_info_t pi; double v; char txt[32];
+        pp->get_info(p, i, &pi); pp->get_value(p, pi.id, &v); pp->value_to_text(p, pi.id, v, txt, sizeof txt);
+        printf("  param %2u %-18s [%g..%g] default %g value %s%s\n", pi.id, pi.name, pi.min_value, pi.max_value, pi.default_value, txt, (pi.flags & CLAP_PARAM_IS_STEPPED) ? " stepped" : "");
+    }
+    double parsed = 0; if (!pp->text_to_value(p, K_HELIX_TIMBRE, " 0.75 ", &parsed) || fabs(parsed - 0.75) > 1e-12) { printf("FAIL text_to_value\n"); return 1; }
+
+    const double sr = 48000.0; const uint32_t block = 480; const uint32_t blocks = 400; /* 4 s */
+    p->activate(p, sr, 1, block); p->start_processing(p);
+    float *L = calloc(block * blocks, sizeof(float)), *R = calloc(block * blocks, sizeof(float));
+    float bl[480], br[480]; float *chans[2] = {bl, br};
+    clap_audio_buffer_t out = {chans, NULL, 2, 0, 0};
+    evlist list; clap_input_events_t in = {&list, ev_size, ev_get}; clap_output_events_t oe = {NULL, ev_push};
+    clap_event_note_t n1, n2, n3, n4; clap_event_param_value_t pv, pv2;
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (uint32_t b = 0; b < blocks; b++) {
+        list.n = 0;
+        if (b == 0)   { pv = param(0, K_HELIX_TIMBRE, 0.0); list.ev[list.n++] = &pv.header;            /* timbre 0: pure sine */
+                        n1 = note(CLAP_EVENT_NOTE_ON, 100, 69, 0.8); list.ev[list.n++] = &n1.header; }
+        if (b == 100) { n2 = note(CLAP_EVENT_NOTE_OFF, 0, 69, 0.0); list.ev[list.n++] = &n2.header; }
+        if (b == 200) { pv2 = param(0, K_HELIX_TIMBRE, 1.0); list.ev[list.n++] = &pv2.header;          /* timbre 1: full fold */
+                        n3 = note(CLAP_EVENT_NOTE_ON, 0, 45, 0.8); list.ev[list.n++] = &n3.header; }
+        if (b == 300) { n4 = note(CLAP_EVENT_NOTE_OFF, 0, 45, 0.0); list.ev[list.n++] = &n4.header; }
+        clap_process_t pr = {b * (int64_t)block, block, NULL, NULL, &out, 0, 1, &in, &oe};
+        if (p->process(p, &pr) == CLAP_PROCESS_ERROR) { printf("FAIL process\n"); return 1; }
+        memcpy(L + b * block, bl, sizeof bl); memcpy(R + b * block, br, sizeof br);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+    printf("speed: %.2f s of audio in %.3f s = %.1fx real time, one voice at a time\n", blocks * block / sr, el, blocks * block / sr / el);
+    /* cables */
+    uint32_t c0 = px->count(p);
+    px->connect(p, O_HELIX_MAIN_WAVE, I_APERTURE_IN_A); /* duplicate: queued, then ignored by the engine */
+    px->connect(p, O_FLUX_OUT_A, I_DOCK_IN_2);
+    uint32_t queued = px->count(p);
+    { list.n = 0; clap_process_t pr = {0, 16, NULL, NULL, &out, 0, 1, &in, &oe}; p->process(p, &pr); } /* the audio thread applies them */
+    printf("cables: init patch %u, still %u while queued, %u after the next block (duplicate ignored), out-of-range refused: %s\n", c0, queued, px->count(p), px->connect(p, 9999, 0) ? "NO" : "yes");
+    /* state round trip */
+    static membuf mb, bad; memset(&mb, 0, sizeof mb); memset(&bad, 0, sizeof bad);
+    clap_ostream_t os = {&mb, mem_write}; clap_istream_t is = {&mb, mem_read};
+    double before, after, wiped;
+    pp->get_value(p, K_HELIX_TIMBRE, &before);
+    bool saved = sp->save(p, &os);
+    list.n = 0; clap_event_param_value_t z = param(0, K_HELIX_TIMBRE, 0.123); list.ev[list.n++] = &z.header; pp->flush(p, &in, &oe);
+    pp->get_value(p, K_HELIX_TIMBRE, &wiped);
+    px->clear(p); px->flush(p);
+    uint32_t cleared = px->count(p);
+    bool loaded = sp->load(p, &is);
+    pp->get_value(p, K_HELIX_TIMBRE, &after);
+    printf("state: saved %d (%llu bytes) loaded %d  timbre %.3f -> %.3f -> %.3f, cables %u after clear, %u after load\n", saved, (unsigned long long)mb.len, loaded, before, wiped, after, cleared, px->count(p));
+    clap_istream_t bis = {&bad, mem_read};
+    printf("state: load of empty stream refused: %s\n", sp->load(p, &bis) ? "NO" : "yes");
+    /* four voices, every optional module patched in */
+    px->connect(p, O_PRISM_OUT_1, I_SIDEBAND_SIG_IN); px->connect(p, O_SIDEBAND_UP_1, I_DOCK_IN_3);
+    px->connect(p, O_CADENCE_CV_A, I_PRISM_WARP_IN); px->connect(p, O_FLUX_HOLD_A, I_FLUX_FRQ_CV_A);
+    px->connect(p, O_DOCK_PRE_A, I_DOCK_IN_4);
+    clap_event_note_t ch[4]; list.n = 0;
+    for (int k = 0; k < 4; k++) { ch[k] = note(CLAP_EVENT_NOTE_ON, 0, (int16_t)(48 + 5 * k), 0.8); list.ev[list.n++] = &ch[k].header; }
+    float xin[480]; float *xch[2] = {xin, xin}; clap_audio_buffer_t inb = {xch, NULL, 2, 0, 0};
+    clap_event_transport_t tr = {{sizeof tr, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0}, CLAP_TRANSPORT_HAS_TEMPO}; tr.tempo = 137.0;
+    double pk = 0; bool finite = true; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (uint32_t b = 0; b < 200; b++) {
+        for (uint32_t i = 0; i < block; i++) xin[i] = 0.1f * (float)sin(2 * M_PI * 330.0 * i / sr);
+        clap_process_t pr = {0, block, &tr, &inb, &out, 1, 1, &in, &oe};
+        p->process(p, &pr); list.n = 0;
+        for (uint32_t i = 0; i < block; i++) { if (!isfinite(bl[i]) || !isfinite(br[i])) finite = false; if (fabs(bl[i]) > pk) pk = fabs(bl[i]); }
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1); el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+    printf("four voices, all modules, %u cables: %.1fx real time, peak %.3f, finite: %s\n", px->count(p), 2.0 / el, pk, finite ? "yes" : "NO");
+    p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
+
+    FILE *f = fopen(wav, "wb"); uint32_t n = block * blocks, bytes = n * 2 * 4, u; uint16_t s;
+    fwrite("RIFF", 1, 4, f); u = 36 + bytes; fwrite(&u, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
+    u = 16; fwrite(&u, 4, 1, f); s = 3; fwrite(&s, 2, 1, f); s = 2; fwrite(&s, 2, 1, f); u = 48000; fwrite(&u, 4, 1, f);
+    u = 48000 * 8; fwrite(&u, 4, 1, f); s = 8; fwrite(&s, 2, 1, f); s = 32; fwrite(&s, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f);
+    for (uint32_t i = 0; i < n; i++) { fwrite(L + i, 4, 1, f); fwrite(R + i, 4, 1, f); }
+    fclose(f);
+    printf("wrote %s (%u frames)\n", wav, n);
+    return 0;
+}

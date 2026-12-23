@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Convert assets/*.png to the raw RGB files the editor loads. Development tooling.
+Needs Pillow. Run after cloning and whenever the PNGs change."""
+import os
+from PIL import Image
+d = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
+for n in ('plate', 'knob_big', 'knob_small'):
+    im = Image.open(os.path.join(d, n + '.png')).convert('RGB')
+    open(os.path.join(d, n + '.rgb'), 'wb').write(im.tobytes())
+    print(n, im.size)

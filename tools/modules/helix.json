@@ -1,0 +1,580 @@
+{
+ "id": "helix",
+ "name": "HELIX",
+ "reference": "261e",
+ "tag": "Dual oscillator with internal FM and wavefolding",
+ "width": 460,
+ "sections": [
+  {
+   "title": "MOD OSCILLATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "MOD PITCH",
+       "value": 0.5
+      },
+      {
+       "label": "SHAPE",
+       "value": 0
+      },
+      {
+       "label": "INDEX",
+       "value": 0
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "MOD FINE",
+       "value": 0.5
+      },
+      {
+       "label": "MOD FM AMT",
+       "value": 0
+      },
+      {
+       "label": "MOD CV AMT",
+       "value": 0.5
+      },
+      {
+       "label": "MOD TRIM",
+       "value": 0.5
+      },
+      {
+       "label": "SHAPE AMT",
+       "value": 0.5
+      },
+      {
+       "label": "INDEX AMT",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "RANGE",
+       "positions": [
+        "LOW",
+        "HIGH",
+        "TRACK"
+       ],
+       "pos": 1
+      },
+      {
+       "label": "SYNC",
+       "positions": [
+        "OFF",
+        "SOFT",
+        "HARD"
+       ],
+       "pos": 0
+      },
+      {
+       "label": "SYNC TO",
+       "positions": [
+        "MAIN",
+        "NOTE"
+       ],
+       "pos": 0
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "MOD FM",
+       "dir": "in"
+      },
+      {
+       "label": "MOD CV",
+       "dir": "in"
+      },
+      {
+       "label": "SHAPE CV",
+       "dir": "in"
+      },
+      {
+       "label": "INDEX CV",
+       "dir": "in"
+      },
+      {
+       "label": "MOD SINE",
+       "dir": "out"
+      },
+      {
+       "label": "MOD WAVE",
+       "dir": "out"
+      },
+      {
+       "label": "MOD CV OUT",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "MODULATE MAIN",
+   "rows": [
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "TO PITCH",
+       "lit": true
+      },
+      {
+       "label": "TO AMP",
+       "lit": false
+      },
+      {
+       "label": "TO TIMBRE",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "MAIN OSCILLATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "MAIN PITCH",
+       "value": 0.5
+      },
+      {
+       "label": "TIMBRE",
+       "value": 0
+      },
+      {
+       "label": "SYMMETRY",
+       "value": 0
+      },
+      {
+       "label": "HIGH ORDER",
+       "value": 0
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "MAIN FINE",
+       "value": 0.5
+      },
+      {
+       "label": "MAIN FM AMT",
+       "value": 0
+      },
+      {
+       "label": "MAIN CV AMT",
+       "value": 0.5
+      },
+      {
+       "label": "MAIN TRIM",
+       "value": 0.5
+      },
+      {
+       "label": "TIMBRE AMT",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "NOTES",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "MAIN FM",
+       "dir": "in"
+      },
+      {
+       "label": "MAIN CV",
+       "dir": "in"
+      },
+      {
+       "label": "TIMBRE CV",
+       "dir": "in"
+      },
+      {
+       "label": "SYM CV",
+       "dir": "in"
+      },
+      {
+       "label": "ORDER CV",
+       "dir": "in"
+      },
+      {
+       "label": "MAIN SINE",
+       "dir": "out"
+      },
+      {
+       "label": "MAIN WAVE",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "MOD PITCH",
+   "function": "Coarse frequency of the modulation oscillator. In TRACK it sets the interval away from the main oscillator instead of an absolute pitch.",
+   "range": "LOW about 0.25-64 Hz; HIGH about 27-7040 Hz; in TRACK the offset is zero at the 440 Hz setting (knob centre)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "SHAPE",
+   "function": "Base waveform of the modulation oscillator's shaped output, moving continuously from sine through square to narrow pulse.",
+   "range": "0 = sine, middle = square, 1 = narrow pulse; intermediate mapping undocumented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "INDEX",
+   "function": "Depth of the internal modulation from the modulation oscillator. One amount is shared by every selected destination.",
+   "range": "0 to full; units not published",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MOD FINE",
+   "function": "Small tuning adjustment for the modulation oscillator.",
+   "range": "Suggested +/-2 semitones, taken from a licensed emulation of the sibling 259e, not from 261e data",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MOD FM AMT",
+   "function": "Level of the external signal at MOD FM. One-directional attenuator.",
+   "range": "0 to full",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MOD CV AMT",
+   "function": "Amount and direction of pitch control from MOD CV.",
+   "range": "Bipolar, centre = none; end stops = +/- one octave per octave",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "MOD TRIM",
+   "function": "Fine correction of the MOD CV scale, so that octaves can be deliberately stretched or compressed. Corresponds to a screwdriver trim on the reference.",
+   "range": "Centre = exact octaves; span undocumented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "SHAPE AMT",
+   "function": "Amount and direction of SHAPE CV.",
+   "range": "Bipolar, centre = none",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "INDEX AMT",
+   "function": "Amount and direction of INDEX CV.",
+   "range": "Bipolar, centre = none",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "RANGE",
+   "function": "Chooses slow range, audio range, or following the main oscillator's pitch.",
+   "range": "LOW / HIGH / TRACK",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "SYNC",
+   "function": "Turns synchronisation of the modulation oscillator off, or selects phase-locked (SOFT) or cycle-restart (HARD) behaviour.",
+   "range": "OFF / SOFT / HARD",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "SYNC TO",
+   "function": "Chooses what the modulation oscillator synchronises to: the main oscillator, including subdivisions of it, or incoming note-on events.",
+   "range": "MAIN / NOTE",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "MOD FM",
+   "function": "Audio-rate frequency modulation input for the modulation oscillator.",
+   "range": "Scaled by MOD FM AMT",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MOD CV",
+   "function": "Pitch control input for the modulation oscillator.",
+   "range": "Scaled by MOD CV AMT",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "SHAPE CV",
+   "function": "Control input added to SHAPE.",
+   "range": "Scaled by SHAPE AMT",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "INDEX CV",
+   "function": "Control input added to INDEX.",
+   "range": "Scaled by INDEX AMT",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MOD SINE",
+   "function": "Unshaped sine output of the modulation oscillator.",
+   "range": "Audio",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MOD WAVE",
+   "function": "Modulation oscillator output after the waveshaper.",
+   "range": "Audio",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MOD CV OUT",
+   "function": "Modulation oscillator signal intended for use as a control source, for example as an LFO in LOW.",
+   "range": "DC coupled; polarity and level not published for the 261e",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "TO PITCH",
+   "function": "Sends the modulation oscillator to the main oscillator's frequency as linear FM. Uses the sine whatever SHAPE is set to.",
+   "range": "On/off, combines freely with the other two",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "TO AMP",
+   "function": "Sends the modulation oscillator to the main oscillator's amplitude. One depth setting reaches a null that acts as ring modulation.",
+   "range": "On/off, combinable",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "TO TIMBRE",
+   "function": "Sends the modulation oscillator to the TIMBRE amount.",
+   "range": "On/off, combinable",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MAIN PITCH",
+   "function": "Coarse frequency of the main sine oscillator.",
+   "range": "About 27-7040 Hz (8 octaves), continuous",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "TIMBRE",
+   "function": "Base fold amount; raising it adds harmonics to the main sine.",
+   "range": "0 = unfolded",
+   "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+  },
+  {
+   "label": "SYMMETRY",
+   "function": "Base bias of the shaper, making the two halves of the cycle fold differently.",
+   "range": "0 = symmetrical",
+   "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+  },
+  {
+   "label": "HIGH ORDER",
+   "function": "Shifts weight from low to high harmonics, thinning the wave toward a spike.",
+   "range": "0 = sine/fold unaffected, 1 = spike",
+   "source": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445"
+  },
+  {
+   "label": "MAIN FINE",
+   "function": "Small tuning adjustment for the main oscillator.",
+   "range": "Suggested +/-1.5 semitones, from a licensed emulation of the sibling 259e",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MAIN FM AMT",
+   "function": "Level of the external signal at MAIN FM. One-directional attenuator.",
+   "range": "0 to full",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MAIN CV AMT",
+   "function": "Amount and direction of pitch control from MAIN CV.",
+   "range": "Bipolar, centre = none; end stops = +/- one octave per octave",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MAIN TRIM",
+   "function": "Fine correction of the MAIN CV scale for stretched octaves; a screwdriver trim on the reference.",
+   "range": "Centre = exact octaves; span undocumented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "TIMBRE AMT",
+   "function": "Amount and direction of TIMBRE CV.",
+   "range": "Bipolar, centre = none",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "NOTES",
+   "function": "Lets MIDI notes set pitch. While on, the note replaces the MAIN PITCH setting.",
+   "range": "On/off; per-bus fine tune on the reference is about +/-49 cents",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MAIN FM",
+   "function": "Audio-rate frequency modulation input for the main oscillator.",
+   "range": "Scaled by MAIN FM AMT",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "MAIN CV",
+   "function": "Pitch control input for the main oscillator.",
+   "range": "Scaled by MAIN CV AMT",
+   "source": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator"
+  },
+  {
+   "label": "TIMBRE CV",
+   "function": "Control input added to TIMBRE.",
+   "range": "Scaled by TIMBRE AMT",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "SYM CV",
+   "function": "Control input added to SYMMETRY.",
+   "range": "Fixed scale; no amount control is documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "ORDER CV",
+   "function": "Control input added to HIGH ORDER.",
+   "range": "Fixed scale; no amount control is documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf"
+  },
+  {
+   "label": "MAIN SINE",
+   "function": "Main oscillator sine taken before the timbre stage.",
+   "range": "Audio",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "MAIN WAVE",
+   "function": "Main oscillator output after timbre, symmetry and high-order processing; the usual listening output.",
+   "range": "Audio",
+   "source": "https://electro-music.org/forum/topic-20126.html"
+  },
+  {
+   "label": "BUS",
+   "function": "Chooses which note bus (A to D) NOTES follows. Steps through the buses on each press.",
+   "range": "A / B / C / D; default A",
+   "source": "SpaceLab original design"
+  }
+ ],
+ "behaviour": [
+  "Signal flow: modulation oscillator -> INDEX (shared depth) -> any of main pitch, main amplitude, main fold amount. Main sine -> timbre stage -> MAIN WAVE. MAIN SINE bypasses the timbre stage.",
+  "Defaults are deliberately plain: with TIMBRE, SYMMETRY and HIGH ORDER at zero, MAIN WAVE is a sine.",
+  "Effective value of each voltage-controlled parameter = knob offset + CV x amount, then clamp. Amounts are bipolar for TIMBRE, SHAPE, INDEX and both pitch CVs; both FM inputs are plain attenuators. SYM CV and ORDER CV have no amount control. INDEX CV being invertible comes from an owner's forum post.",
+  "TO PITCH is linear FM and always uses the modulation sine, independent of SHAPE. An owner describes the reference as linear and not thru-zero. CB-SPMP can go thru-zero: use it as the native SpaceLab behaviour, and treat a non-thru-zero mode as an optional authenticity setting.",
+  "Whether SHAPE affects the TO AMP and TO TIMBRE paths is only implied (the docs single out pitch as sine-only). Proposed: those two use the shaped wave.",
+  "TO AMP: design proposal, crossfade from unmodulated through AM to balanced (ring) modulation as INDEX rises. Sources report a null point but not where it falls on the knob.",
+  "RANGE TRACK: mod frequency = main frequency x ratio, ratio = knob frequency / 440 Hz, so knob centre is unison. MOD CV then shifts the interval; with no MOD CV the ratio is constant. The reference shows zero offset by a two-colour light going dark; give MOD PITCH a ring or pointer light that does the same.",
+  "SYNC HARD restarts the modulation waveform; SOFT is a phase-locked loop that settles to a simple division of the main frequency. SYNC TO NOTE uses note-on events as the reference: restart phase on each note-on. SOFT with NOTE is undefined in the docs; proposed: treat it as HARD.",
+  "NOTES: a note overrides the MAIN PITCH knob. On the reference, enabling MIDI fine tuning additionally disables that oscillator's pitch knob, FM input and CV input; SpaceLab should not copy that restriction unless wanted.",
+  "CB-SPMP mapping: sine for both cores; the sine-to-square-to-pulse sweep of SHAPE is a crossfade from sine into the pulse shape followed by width reduction; hard sync and FM are native. New work needed: the SOFT phase-locked loop and HIGH ORDER.",
+  "Timbre stage: reuse the CB-SPMP folder. TIMBRE = drive into the folder, SYMMETRY = DC bias before the folder (block DC after it). HIGH ORDER = crossfade from the folded wave toward a band-limited spike locked to the main phase, normalised for loudness. It is not a high-pass filter, though it can sound like one. This is our own algorithm, not a circuit copy.",
+  "Modulated fold drive and bias at audio rate create wide spectra, so the folder needs the same alias suppression under modulation as the oscillator. The reference does its timbre processing in analog, hence without wavetable aliasing.",
+  "MOD CV OUT is DC coupled and should carry the shaped waveform, so LOW range works as an LFO; keep the audio outputs DC-free.",
+  "Pitch CV standard should follow the SpaceLab-wide volts-per-octave choice; TRIM multiplies that scale (suggest about +/-5 percent).",
+  "MEASURED FROM A PUBLIC RECORDING - timbre sweep: output level stays within 2.2 dB (-7.2 to -5.0 dBFS RMS) from no fold to full fold. Version 1 target: HELIX level within +/-1.5 dB across TIMBRE.",
+  "MEASURED FROM A PUBLIC RECORDING - full fold at 54-57 Hz, the same spectrum on four passes: fundamental -15 to -16 dB; harmonics 2-8 at -7 to -12 dB; harmonics 9-20 at -16 to -25 dB. Version 1 target for the CB-SPMP folder at TIMBRE = 1: fundamental at least 13 dB below the total, harmonics 2-8 within 6 dB of each other, energy still within 25 dB at harmonic 20.",
+  "MEASURED FROM A PUBLIC RECORDING - modulation oscillator shape: one end is near sine (harmonic 3 at -25 dB); the middle is an odd-harmonic square with even harmonics below -45 dB and odd harmonics falling as about 1/n^1.17 (h3 -11, h5 -16, h7 -20, h9 -23, h11 -25 dB; an ideal square gives -9.5, -14, -17, -19, -21); past that, even harmonics rise to -6 dB, which is a narrowing rectangle. Confirms SHAPE = sine -> square -> narrow pulse. Version 1 default: the square's edges are softened to match the 1/n^1.17 slope (constant HELIX_SHAPE_EDGE).",
+  "MEASURED FROM A PUBLIC RECORDING, PROVENANCE UNCERTAIN - the plain sine carries a third harmonic at -19 to -26 dB and a second at -34 to -50 dB at every pitch from 48 to 886 Hz. The recording chain included a vactrol gate, which may be the cause. Version 1: HELIX's sine stays pure; a constant HELIX_SINE_H3 (default 0) is reserved.",
+  "OBSERVED - the timbre-sweep clip never returns to a pure sine: at its lowest point the second harmonic sits at -9 dB, so symmetry or order was probably not at zero. The fold-versus-knob law therefore cannot be fitted from this clip.",
+  "SETTLED 2026-12-23 - HELIX follows any of note buses A to D through its BUS button, A by default, as PRISM does. A lamp beside MOD PITCH goes dark at zero offset in TRACK."
+ ],
+ "sources": [
+  {
+   "title": "Buchla 200e User's Guide v2.2 (261e section)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_2.2.pdf",
+   "used_for": "Primary: ranges, tracking, sync types, waveshape, targets, timbre CVs, stretch tuning, MIDI. Read through WebFetch summaries"
+  },
+  {
+   "title": "Buchla 200e User's Guide v1.2 (261e section)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Cross-check of v2.2"
+  },
+  {
+   "title": "Buchla 261e product page",
+   "url": "https://buchla.com/product/261e/",
+   "used_for": "Voltage-controlled pitch, amplitude, timbre; analog timbre processing; sync and tracking"
+  },
+  {
+   "title": "SchneidersLaden 261e listing",
+   "url": "https://schneidersladen.de/en/buchla-u.s.a.-261e-complex-waveform-generator",
+   "used_for": "LOW/HIGH/TRACK switch, attenuator types, index CV, mod CV and audio outputs"
+  },
+  {
+   "title": "electro-music forum: 261e topic",
+   "url": "https://electro-music.org/forum/topic-20126.html",
+   "used_for": "Owner reports: fine knobs, sine and processed outputs, shared index, amplitude null, linear FM"
+  },
+  {
+   "title": "electro-music forum: 261e post",
+   "url": "https://electro-music.org/forum/post-314252.html",
+   "used_for": "FM always uses the sine; trims usable for stretch tuning"
+  },
+  {
+   "title": "djjondent 261e notes",
+   "url": "https://djjondent.blogspot.com/2019/08/buchla-261e-notes.html",
+   "used_for": "Effect of timbre, symmetry, high order; sine at zero settings"
+  },
+  {
+   "title": "VCV community: 261e components",
+   "url": "https://community.vcvrack.com/t/buchla-261e-whence-components-vco-shaper-folder-consists-off/22445",
+   "used_for": "Functional description of the three timbre parameters"
+  },
+  {
+   "title": "synth.market 261e listing",
+   "url": "https://synth.market/en/catalogue/buchla/261e_complex_waveform_generator/",
+   "used_for": "Cross-check of targets and depth CV"
+  },
+  {
+   "title": "Matrixsynth: 259 and 261e",
+   "url": "https://www.matrixsynth.com/2007/05/buchla-259-and-261e.html",
+   "used_for": "Character of the modulation waveshape sweep"
+  },
+  {
+   "title": "Softube Buchla 259e manual",
+   "url": "https://cdn.softube.com/user-manuals/Buchla-259e",
+   "used_for": "Proxy only: fine-tune spans and sync-mode cycle of the sibling module"
+  },
+  {
+   "title": "Sound On Sound 200e review, part 2",
+   "url": "https://www.soundonsound.com/reviews/buchla-200e-part-2",
+   "used_for": "Checked; covers only the sibling 259e"
+  },
+  "http://www.rewiremusic.com/Audio/Demos/Buchla/ (REwire, 2007; five 261e clips, 320 kbps MP3, recorded through a third-party vactrol gate; measured 2026-12-23 by FFT of 16384-sample frames, levels in dB relative to the summed harmonics)"
+ ],
+ "open_questions": [
+  "The official guide does not list jacks. The four audio outputs (sine and processed per oscillator) come from an owner's forum post, and the control output from a dealer listing.",
+  "Order of the symmetry, fold and high-order stages is not documented in the sources used.",
+  "No SYM CV or ORDER CV amount control was found; the guide credits all three shapers with magnitude and direction in one sentence but gives symmetry and order only an offset in another. Verify on the public product photo.",
+  "Fine-tune spans, TRIM span, index units, CV sensitivity and output levels are unpublished for this module.",
+  "Which division ratios soft sync locks to, and what soft means with note-on sync, are not stated.",
+  "No document found describes a sync or phase-lock input jack, so none is included.",
+  "Whether MIDI notes drive both oscillators or only the main one (with the modulation oscillator following in TRACK) is unclear.",
+  "Left out on purpose: preset storage and remote-enable button, bus-ID switches, bus display and the pot-calibration procedure. The two-colour tracking light has no element type in this layout format and must be added by the renderer."
+ ]
+}

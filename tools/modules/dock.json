@@ -1,0 +1,456 @@
+{
+ "id": "dock",
+ "name": "DOCK",
+ "reference": "207e",
+ "tag": "Six-input stereo mixer with external input",
+ "width": 540,
+ "sections": [
+  {
+   "title": "MIXER",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "LEVEL 1",
+       "value": 0.7
+      },
+      {
+       "label": "LEVEL 2",
+       "value": 0.7
+      },
+      {
+       "label": "LEVEL 3",
+       "value": 0.7
+      },
+      {
+       "label": "LEVEL 4",
+       "value": 0.7
+      },
+      {
+       "label": "LEVEL 5",
+       "value": 0.7
+      },
+      {
+       "label": "LEVEL 6",
+       "value": 0.7
+      },
+      {
+       "label": "MONITOR",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "PAN 2",
+       "value": 0.5
+      },
+      {
+       "label": "PAN 3",
+       "value": 0.5
+      },
+      {
+       "label": "PAN 4",
+       "value": 0.5
+      },
+      {
+       "label": "PAN 5",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PAN 1",
+       "dir": "in"
+      },
+      {
+       "label": "IN 1",
+       "dir": "in"
+      },
+      {
+       "label": "IN 2",
+       "dir": "in"
+      },
+      {
+       "label": "IN 3",
+       "dir": "in"
+      },
+      {
+       "label": "IN 4",
+       "dir": "in"
+      },
+      {
+       "label": "IN 5",
+       "dir": "in"
+      },
+      {
+       "label": "IN 6",
+       "dir": "in"
+      },
+      {
+       "label": "PAN 6",
+       "dir": "in"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "OUTPUT",
+   "rows": [
+    {
+     "type": "meter"
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "RECALL",
+       "lit": true
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "OUT L",
+       "dir": "out"
+      },
+      {
+       "label": "OUT R",
+       "dir": "out"
+      },
+      {
+       "label": "MON L",
+       "dir": "out"
+      },
+      {
+       "label": "MON R",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "EXTERNAL INPUT",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "GAIN",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "RANGE",
+       "positions": [
+        "10 DB",
+        "25 DB",
+        "40 DB"
+       ],
+       "pos": 0
+      }
+     ]
+    },
+    {
+     "type": "meter"
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "EXT IN",
+       "dir": "in"
+      },
+      {
+       "label": "PRE A",
+       "dir": "out"
+      },
+      {
+       "label": "PRE B",
+       "dir": "out"
+      },
+      {
+       "label": "ENV",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "LEVEL 1",
+   "function": "Sets how much of channel 1 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "LEVEL 2",
+   "function": "Sets how much of channel 2 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "LEVEL 3",
+   "function": "Sets how much of channel 3 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "LEVEL 4",
+   "function": "Sets how much of channel 4 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "LEVEL 5",
+   "function": "Sets how much of channel 5 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "LEVEL 6",
+   "function": "Sets how much of channel 6 reaches the stereo mix; stored in presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "MONITOR",
+   "function": "Volume of the monitor copy of the stereo mix; leaves OUT L/R untouched and is excluded from presets.",
+   "range": "Not documented; proposed off to unity",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PAN 2",
+   "function": "Places channel 2 between left and right by hand; stored in presets.",
+   "range": "full left to full right",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PAN 3",
+   "function": "Places channel 3 between left and right by hand; stored in presets.",
+   "range": "full left to full right",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PAN 4",
+   "function": "Places channel 4 between left and right by hand; stored in presets.",
+   "range": "full left to full right",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PAN 5",
+   "function": "Places channel 5 between left and right by hand; stored in presets.",
+   "range": "full left to full right",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PAN 1",
+   "function": "CV position of channel 1. Unpatched, the channel sits hard left; a rising voltage carries it to the right. There is no knob for this channel.",
+   "range": "0 to 10 V is the 200e-wide CV span; the pan-specific span is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PAN 6",
+   "function": "CV position of channel 6, mirrored: hard right when unpatched, travelling left as voltage rises. There is no knob for this channel.",
+   "range": "0 to 10 V is the 200e-wide CV span; the pan-specific span is not stated",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 1",
+   "function": "Signal input of mixer channel 1.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 2",
+   "function": "Signal input of mixer channel 2.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 3",
+   "function": "Signal input of mixer channel 3.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 4",
+   "function": "Signal input of mixer channel 4.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 5",
+   "function": "Signal input of mixer channel 5.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "IN 6",
+   "function": "Signal input of mixer channel 6.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "METER (OUTPUT)",
+   "function": "Unlabelled meter row: separate left and right level ladders for the mix, with a top segment warning that clipping is close.",
+   "range": "Top segment at +10 dB, just below clipping",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+  },
+  {
+   "label": "RECALL",
+   "function": "Counterpart of the remote-enable button: lit, the module follows system-wide preset recall; unlit, it keeps its current settings.",
+   "range": "on / off",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+  },
+  {
+   "label": "OUT L",
+   "function": "Left mix output. In SpaceLab it also feeds the host's left channel.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "OUT R",
+   "function": "Right mix output. In SpaceLab it also feeds the host's right channel.",
+   "range": "Nominal audio about 1 V, up to about 20 dB hotter (200e-wide figure)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MON L",
+   "function": "Left side of the monitor feed, after MONITOR. Stands in for one half of the stereo headphone socket.",
+   "range": "Set by MONITOR",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "MON R",
+   "function": "Right side of the monitor feed, after MONITOR. Stands in for the other half of the stereo headphone socket.",
+   "range": "Set by MONITOR",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "GAIN",
+   "function": "Continuous adjustment of external input gain, working together with RANGE. Excluded from presets on the reference.",
+   "range": "Knob span not documented",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "RANGE",
+   "function": "Chooses the coarse amplification step of the external input.",
+   "range": "10, 25 or 40 dB",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "METER (EXTERNAL INPUT)",
+   "function": "Unlabelled meter row: shows whether the external signal is low, healthy or clipping so gain can be set.",
+   "range": "Three zones: low, normal, clip",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e"
+  },
+  {
+   "label": "EXT IN",
+   "function": "Signal feed for the preamp, replacing the microphone connector. SpaceLab addition: with nothing patched it takes the host's external audio input.",
+   "range": "Reference is described only as accepting a wide span of input levels",
+   "source": "https://buchla.com/product/207e/"
+  },
+  {
+   "label": "PRE A",
+   "function": "Amplified external signal.",
+   "range": "Same signal as PRE B",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "PRE B",
+   "function": "Second copy of the amplified external signal.",
+   "range": "Same signal as PRE A",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  },
+  {
+   "label": "ENV",
+   "function": "Control voltage that tracks the loudness of the external signal.",
+   "range": "Not stated; 0 to 10 V assumed from the 200e-wide CV span",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md"
+  }
+ ],
+ "behaviour": [
+  "Mixer flow (207e docs; same mixer as 206e): IN n -> LEVEL n -> pan -> left/right sum -> OUT L/R. Meters read the sums.",
+  "Channels 2 to 5 are panned by knob only; channels 1 and 6 are panned by CV only. Neither group has the other's control on the reference.",
+  "Pan position p runs 0 = left to 1 = right. Proposed: p1 = clamp(V/10, 0, 1); p6 = 1 - clamp(V/10, 0, 1). An unpatched jack reads 0 V, giving hard left for channel 1 and hard right for channel 6. One CV patched to both makes them cross over.",
+  "Design choice, not documented: equal-power pan law, gL = cos(p*pi/2), gR = sin(p*pi/2). Evaluate CV pan at audio rate with no added slew; smooth knob moves only.",
+  "Design choice, not documented: LEVEL uses an audio taper from silence to unity, reaching unity at full rotation.",
+  "Monitor: stereo sum times MONITOR goes to MON L/R only. It must not alter OUT L/R or the meters. Optionally expose it as a second host output bus.",
+  "Host output: OUT L/R feed the plugin's stereo output whether or not cables are attached. Block DC and guard against overload at the host boundary only, leaving the patchable jacks DC-coupled.",
+  "Meters: warn at +10 dB relative to nominal. With a 1 V nominal level that is about 3.16 V. Meter ballistics are a free choice.",
+  "External input flow: host input, or EXT IN when patched -> RANGE step and GAIN -> PRE A and PRE B (identical) and -> envelope detector -> ENV. The preamp is not documented as feeding the mixer, so patch PRE A or PRE B into an IN jack to hear it.",
+  "Design choice, not documented: treat GAIN as a trim from -10 to +10 dB around the RANGE step, so the default centre position equals the printed step. Sum a stereo host input to mono at -6 dB.",
+  "Envelope follower: take the detector signal after gain, full-wave rectify, smooth, and output 0 to 10 V. No attack or decay control is documented for the 207e. Proposed fixed values: 2 ms attack, 100 ms release; tune by ear.",
+  "Presets: store the six levels and four pans. Never store MONITOR or GAIN; excluding RANGE as well follows from the reference not storing mic gain. RECALL off makes the module ignore system preset recall. In a plugin, the host project state should still save every control.",
+  "SETTLED 2026-12-23 - The RECALL switch is replaced by the header RECALL button every module has. No master level, as none is documented for the reference. DOCK is shared across voices and sums them."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "206e and 207e sections: mixer layout, direction of CV pan, meters; general CV and audio levels"
+  },
+  {
+   "title": "Buchla documentation: 207e (markdown page)",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/207e-md",
+   "used_for": "207e only: gain steps plus knob, two preamp outputs, envelope output, headphone, preset storage"
+  },
+  {
+   "title": "Buchla documentation: Model 207e Mixer / Preamplifier",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/207e",
+   "used_for": "207e: mixer equivalence to 206e, meter zones, remote enable"
+  },
+  {
+   "title": "Buchla documentation: 206e",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/206e",
+   "used_for": "206e: cross-check that gain, pan, metering and monitor match the 207e"
+  },
+  {
+   "title": "207e product page",
+   "url": "https://buchla.com/product/207e/",
+   "used_for": "207e: feature list; mic gain and headset level not stored"
+  },
+  {
+   "title": "Schneidersladen: 207e",
+   "url": "https://schneidersladen.de/en/buchla-u.s.a.-207e-mixer-preamplifier",
+   "used_for": "207e: retailer cross-check of pan split, summed headphone feed and preset exclusions"
+  },
+  {
+   "title": "Matrixsynth: 207e",
+   "url": "https://www.matrixsynth.com/2012/12/buchla-207e-mixer-mic-preamplifier.html",
+   "used_for": "207e: secondary cross-check of the feature list"
+  }
+ ],
+ "open_questions": [
+  "Phantom power is left out because it only matters for hardware microphones.",
+  "The sources differ on preamp gain: the markdown page describes a knob plus a stepped button, while the user's guide mentions only a switch. DOCK provides both. The knob's span is undocumented.",
+  "Envelope attack, decay and output scaling are not published for the 207e.",
+  "Pan law, exact pan CV span, level taper and maximum channel gain are not published.",
+  "The product page says the preamp LEDs show output level; the markdown page says input level. DOCK meters after gain.",
+  "No master level, aux send, mute, solo or expansion input is documented for the 207e, so none was added.",
+  "The guide says the phantom switch acts on all channels, while the product page describes a single preamp. DOCK assumes one mono preamp.",
+  "MONITOR sits in the MIXER section beside the levels, away from its MON jacks, to stay inside the height budget.",
+  "MON L/R as patchable jacks and EXT IN as a patchable override are SpaceLab interpretations of hardware connectors.",
+  "No in-depth independent review was found; the third-party pages are a retailer listing and a news post that largely repeat the maker's information."
+ ]
+}

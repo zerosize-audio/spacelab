@@ -1,0 +1,1134 @@
+/// The SpaceLab voice engine: ten modules, a cable list and four voices, in flat fixed-size
+/// state so it lives behind a C pointer and never allocates on the audio thread.
+///
+/// SCAFFOLDING STATUS (read before trusting the sound):
+/// - Signals are plain samples at twice the host rate, and a cable carries the previous
+///   sample's value. The spec's polynomial-and-events signal model with delay-free feedback
+///   (ported from CB-SPMP and EXCO) replaces this inner loop later.
+/// - The folder uses CB-SPMP's cell table as a placeholder; HELIX needs its own curve.
+/// - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use
+///   twelve fixed MIDI controller numbers; preset slots hold controls and cables for the whole
+///   instrument (no per-module RECALL yet).
+///
+/// Conventions: audio is +/-5 V, control 0..10 V, pitch 1.2 V per octave (0.1 V per semitone),
+/// gates 10 V at the attack falling to 5 V while held. Knobs are 0..1.
+namespace spacelab.engine
+
+pub const VOICES: u64 = 4
+pub const MAXC: u64 = 256
+pub const HB_TAPS: u64 = 15
+const TAU: f64 = 6.283185307179586
+
+@repr(C)
+@derive(Copy)
+pub struct Voice {
+    key: f64            // note number
+    vel: f64            // 0..1
+    gate: f64           // 1 while held
+    held: u64           // oversampled ticks since note-on
+    live: u64           // 1 once the voice has been given a note
+    detune: f64         // semitones, set by UNISON spread
+    out: [f64; 87]
+    inp: [f64; 89]
+    hx_pm: f64
+    hx_p: f64
+    pr_pm: f64
+    pr_p: f64
+    rng: u64
+    pink: [f64; 3]
+    fx_ph: [f64; 2]
+    fx_hold: [f64; 2]
+    fx_slew: [f64; 2]
+    fx_trig: [f64; 2]
+    svf: [f64; 4]
+    sb_ap: [f64; 32]
+    sb_z: f64
+    sb_ph: f64
+    sb_car: f64
+    ap_g: [f64; 4]
+    ap_l1: [f64; 4]
+    ap_l2: [f64; 4]
+    arc_env: [f64; 4]
+    arc_stage: [u64; 4]     // 0 idle, 1 rise, 2 hold, 3 fall
+    arc_trig: [f64; 4]
+    arc_end: [u64; 4]       // ticks left of the end pulse
+    arc_quad: [u64; 2]      // quadrature step per pair: 0 idle, 1 first rises, 2 second rises, 3 first falls, 4 second falls
+    hx_prev: f64            // main phase last tick, for sync
+    pr_prev: f64
+    expr: [f64; 3]          // targets: pressure 0..1, slide 0..1, bend in semitones
+    expr_s: [f64; 3]        // smoothed
+}
+
+/// Everything the voices read but do not write.
+@repr(C)
+pub struct Shared {
+    sr2: f64                // oversampled rate
+    params: [f64; 194]
+    src: [u8; 256]
+    dst: [u8; 256]
+    ncab: u64
+    patched: [u8; 89]       // cables arriving at each input
+    comp: [f64; 17]         // fold level compensation
+    ptab: [f64; 4096]       // PRISM tables: 2 banks x 8 positions x 256 samples
+    cad_out: [f64; 8]       // CADENCE outputs this tick
+    need: [u8; 5]           // 1 when a cable leaves PRISM, FLUX, SIDEBAND, CADENCE, DOCK's input section
+    ctrl: [f64; 12]         // RELAY controller buses 1A..6B, volts
+    arp_out: [f64; 3]       // VECTOR arpeggiator pitch, velocity, gate
+    lift: f64               // last release velocity, volts
+    ext: f64                // host audio input this tick, volts
+    pre: f64                // DOCK preamp output this tick
+    env: f64                // DOCK envelope follower
+}
+
+@repr(C)
+pub struct Engine {
+    sr: f64
+    counter: u64
+    rotate: u64
+    voices: [Voice; 4]
+    shared: Shared
+    hb: [f64; 15]
+    ring_l: [f64; 16]
+    ring_r: [f64; 16]
+    ring_pos: u64
+    cad_phase: f64
+    cad_stage: [u64; 4]
+    cad_pulse: [u64; 4]
+    cad_table: [f64; 64]    // 4 sequencers x 16 stage voltages
+    cad_len: [u8; 64]       // clock ticks each stage lasts, 1..8
+    cad_left: [u8; 4]       // ticks left in the current stage
+    cad_run: [u8; 4]        // started by a START pulse
+    cad_trig: [f64; 8]      // START and STOP inputs last tick
+    tempo: f64              // host tempo, beats per minute
+    // VECTOR arpeggiator
+    held: [f64; 16]
+    held_vel: [f64; 16]
+    nheld: u64
+    down: u64               // keys physically down
+    hold_stale: u64         // 1 when HOLD is keeping notes whose keys are up
+    arp_phase: f64
+    arp_step: u64
+    arp_key: f64            // sounding note, -1 for none
+    arp_gate: u64           // ticks until the sounding note is released; 0 = tied
+    arp_clock: f64
+    arp_rng: u64
+    // RELAY presets: 30 slots of controls and cables
+    slot_used: [u8; 30]
+    slot_params: [f64; 5820]
+    slot_src: [u8; 7680]
+    slot_dst: [u8; 7680]
+    slot_ncab: [u64; 30]
+}
+
+// ---- Small helpers ------------------------------------------------------------------------
+
+@inline fn bip(p: f64) -> f64 { 2.0 * p - 1.0 }
+@inline fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
+@inline fn wrap(p: f64) -> f64 { p - std.f64.floor(p) }
+/// 27.5 Hz to 7040 Hz over the knob's travel (eight octaves).
+@inline fn audio_hz(p: f64) -> f64 { 27.5 * std.f64.exp2(8.0 * p) }
+/// 0.25 Hz to 64 Hz over the knob's travel.
+@inline fn slow_hz(p: f64) -> f64 { 0.25 * std.f64.exp2(8.0 * p) }
+
+fn fold_rms(drive: f64) -> f64 {
+    let acc: f64 = 0.0
+    for k in 0..256 {
+        let y = spacelab.dsp.fold(drive * std.f64.sin(TAU * k.to_f64() / 256.0))
+        acc = acc + y * y
+    }
+    std.f64.sqrt(acc / 256.0)
+}
+
+@inline
+fn next_noise(mut v: Voice) -> f64 {
+    let x = v.rng
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 7)
+    let c = b ^ (b << 17)
+    v.rng = c
+    (c >> 11).to_f64() / 4503599627370496.0 - 1.0     // 2^52: uniform in -1..1
+}
+
+// ---- Setup, notes, parameters, cables ------------------------------------------------------
+
+pub fn Engine.init(mut e: Engine, sr: f64) {
+    e.sr = sr
+    e.shared.sr2 = 2.0 * sr
+    e.counter = 0
+    e.rotate = 0
+    e.ring_pos = 0
+    e.cad_phase = 0.0
+    for i in 0..NP { e.shared.params[i] = PARAM_DEFAULT[i] }
+    e.shared.ncab = 0
+    for i in 0..NIN { e.shared.patched[i] = 0 }
+    for i in 0..8 { e.shared.cad_out[i] = 0.0 }
+    for i in 0..4 {
+        e.cad_stage[i] = 0
+        e.cad_pulse[i] = 0
+    }
+    // A rising pattern as the default sequence: semitone steps of a minor scale, in volts.
+    let scale: [f64; 8] = [0.0, 0.2, 0.3, 0.5, 0.7, 0.8, 1.0, 1.2]
+    for i in 0..64 { e.cad_table[i] = scale[i % 8] + 1.2 * ((i % 16) / 8).to_f64() }
+    for i in 0..64 { e.cad_len[i] = 1 }
+    for i in 0..4 {
+        e.cad_left[i] = 1
+        e.cad_run[i] = 0
+    }
+    for i in 0..8 { e.cad_trig[i] = 0.0 }
+    for i in 0..12 { e.shared.ctrl[i] = 0.0 }
+    for i in 0..3 { e.shared.arp_out[i] = 0.0 }
+    e.shared.lift = 0.0
+    e.shared.ext = 0.0
+    e.shared.pre = 0.0
+    e.shared.env = 0.0
+    e.tempo = 120.0
+    e.nheld = 0
+    e.down = 0
+    e.hold_stale = 0
+    e.arp_phase = 0.0
+    e.arp_step = 0
+    e.arp_key = -1.0
+    e.arp_gate = 0
+    e.arp_clock = 0.0
+    e.arp_rng = 0x1234567887654321
+    for i in 0..30 {
+        e.slot_used[i] = 0
+        e.slot_ncab[i] = 0
+    }
+    for vi in 0..VOICES { e.voices[vi].reset(vi) }
+    for i in 0..17 { e.shared.comp[i] = 0.5 / fold_rms(1.0 + 8.5 * i.to_f64() / 16.0) }
+    // PRISM tables. Bank A adds every harmonic, bank B odd harmonics only; position sets how many.
+    for bank in 0..2 {
+        for pos in 0..8 {
+            let top = 1 + 2 * pos
+            let norm: f64 = 0.0
+            for k in 0..256 {
+                let ph = k.to_f64() / 256.0
+                let acc: f64 = 0.0
+                for h in 1..=top {
+                    let n = if bank == 0 { h.to_f64() } else { (2 * h - 1).to_f64() }
+                    acc = acc + std.f64.sin(TAU * n * ph) / n
+                }
+                e.shared.ptab[(bank * 8 + pos) * 256 + k] = acc
+                norm = std.f64.max(norm, std.f64.abs(acc))
+            }
+            for k in 0..256 { e.shared.ptab[(bank * 8 + pos) * 256 + k] = e.shared.ptab[(bank * 8 + pos) * 256 + k] / norm }
+        }
+    }
+    let sum: f64 = 0.0
+    for i in 0..HB_TAPS {
+        let n = i.to_f64() - 7.0
+        let w = 0.42 - 0.5 * std.f64.cos(TAU * i.to_f64() / 14.0) + 0.08 * std.f64.cos(2.0 * TAU * i.to_f64() / 14.0)
+        let s = if i == 7 { 0.5 } else { std.f64.sin(std.f64.PI * n / 2.0) / (std.f64.PI * n) }
+        e.hb[i] = s * w
+        sum = sum + s * w
+    }
+    for i in 0..HB_TAPS { e.hb[i] = e.hb[i] / sum }
+    for i in 0..16 {
+        e.ring_l[i] = 0.0
+        e.ring_r[i] = 0.0
+    }
+    e.init_patch()
+}
+
+fn Voice.reset(mut v: Voice, index: u64) {
+    v.key = 69.0
+    v.vel = 0.0
+    v.gate = 0.0
+    v.held = 0
+    v.live = 0
+    v.detune = 0.0
+    for i in 0..NOUT { v.out[i] = 0.0 }
+    for i in 0..NIN { v.inp[i] = 0.0 }
+    v.hx_pm = 0.0
+    v.hx_p = 0.0
+    v.pr_pm = 0.0
+    v.pr_p = 0.0
+    v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
+    for i in 0..3 { v.pink[i] = 0.0 }
+    for i in 0..2 {
+        v.fx_ph[i] = 0.0
+        v.fx_hold[i] = 0.0
+        v.fx_slew[i] = 0.0
+        v.fx_trig[i] = 0.0
+    }
+    for i in 0..4 {
+        v.svf[i] = 0.0
+        v.ap_g[i] = 0.0
+        v.ap_l1[i] = 0.0
+        v.ap_l2[i] = 0.0
+        v.arc_env[i] = 0.0
+        v.arc_stage[i] = 0
+        v.arc_trig[i] = 0.0
+        v.arc_end[i] = 0
+    }
+    for i in 0..32 { v.sb_ap[i] = 0.0 }
+    v.sb_z = 0.0
+    v.sb_ph = 0.0
+    v.sb_car = 0.0
+    v.arc_quad[0] = 0
+    v.arc_quad[1] = 0
+    v.hx_prev = 0.0
+    v.pr_prev = 0.0
+    for i in 0..3 {
+        v.expr[i] = 0.0
+        v.expr_s[i] = 0.0
+    }
+}
+
+/// A new sample rate: keeps controls and cables, silences the voices.
+pub fn Engine.set_rate(mut e: Engine, sr: f64) {
+    e.sr = sr
+    e.shared.sr2 = 2.0 * sr
+    e.reset_voices()
+}
+
+pub fn Engine.reset_voices(mut e: Engine) {
+    for vi in 0..VOICES { e.voices[vi].reset(vi) }
+    for i in 0..16 {
+        e.ring_l[i] = 0.0
+        e.ring_r[i] = 0.0
+    }
+    e.cad_phase = 0.0
+}
+
+/// The patch a new instance starts with: oscillator through gate A to mixer input 1, with
+/// generator A opening the gate. Everything else comes from the documented internal routes.
+pub fn Engine.init_patch(mut e: Engine) {
+    e.clear_cables()
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_APERTURE_IN_A)
+    let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
+    let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    e.shared.params[K_APERTURE_LEVEL_A] = 0.0
+    e.shared.params[K_DOCK_LEVEL_1] = 0.8
+    e.shared.params[K_HELIX_TIMBRE] = 0.25
+    e.shared.params[K_HELIX_INDEX] = 0.0
+    e.shared.params[K_HELIX_SYMMETRY] = 0.0
+    e.shared.params[K_HELIX_HIGH_ORDER] = 0.0
+    e.shared.params[K_ARC_ATTACK_A] = 0.05
+    e.shared.params[K_ARC_DECAY_A] = 0.55
+    e.shared.params[B_ARC_TRANS_A] = 0.0
+    e.shared.params[B_ARC_SUST_A] = 1.0
+    e.shared.params[S_APERTURE_MODE_A] = 1.0
+}
+
+/// Work out which optional modules any cable listens to, so the rest can be skipped.
+fn Engine.mark_needed(mut e: Engine) {
+    for m in 0..5 { e.shared.need[m] = 0 }
+    for c in 0..e.shared.ncab {
+        let o = e.shared.src[c].to_u64()
+        if o >= O_PRISM_MOD_OUT && o <= O_PRISM_OUT_2 { e.shared.need[0] = 1 }
+        if o >= O_FLUX_LOW && o <= O_FLUX_OUT_B { e.shared.need[1] = 1 }
+        if o >= O_SIDEBAND_DOWN_1 && o <= O_SIDEBAND_BLEND_2 { e.shared.need[2] = 1 }
+        if o >= O_CADENCE_PULSE_A && o <= O_CADENCE_CV_D { e.shared.need[3] = 1 }
+        if o >= O_DOCK_PRE_A && o <= O_DOCK_ENV { e.shared.need[4] = 1 }
+    }
+}
+
+/// Add a cable from output `o` to input `i`. False when it exists already or the list is full.
+pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
+    if o >= NOUT || i >= NIN || e.shared.ncab >= MAXC { return false }
+    for c in 0..e.shared.ncab {
+        if e.shared.src[c].to_u64() == o && e.shared.dst[c].to_u64() == i { return false }
+    }
+    e.shared.src[e.shared.ncab] = o.to_u8()
+    e.shared.dst[e.shared.ncab] = i.to_u8()
+    e.shared.ncab += 1
+    e.shared.patched[i] = e.shared.patched[i] + 1
+    e.mark_needed()
+    true
+}
+
+/// Remove the cable from `o` to `i`. False when there is none.
+pub fn Engine.disconnect(mut e: Engine, o: u64, i: u64) -> bool {
+    for c in 0..e.shared.ncab {
+        if e.shared.src[c].to_u64() == o && e.shared.dst[c].to_u64() == i {
+            let last = e.shared.ncab - 1
+            e.shared.src[c] = e.shared.src[last]
+            e.shared.dst[c] = e.shared.dst[last]
+            e.shared.ncab = last
+            e.shared.patched[i] = e.shared.patched[i] - 1
+            e.mark_needed()
+            return true
+        }
+    }
+    false
+}
+
+pub fn Engine.clear_cables(mut e: Engine) {
+    e.shared.ncab = 0
+    for i in 0..NIN { e.shared.patched[i] = 0 }
+    for m in 0..5 { e.shared.need[m] = 0 }
+}
+
+/// VECTOR: give a note to a voice. ASSIGN picks how; a busy pool steals the quietest.
+fn Engine.voice_on(mut e: Engine, key: f64, vel: f64) {
+    let limit = 1 + (clamp01(e.shared.params[K_VECTOR_VOICES]) * 3.0 + 0.5).to_u64()
+    let assign = e.shared.params[S_VECTOR_ASSIGN].to_u64()
+    e.counter += 1
+    if assign == 2 {
+        // UNISON: every voice plays the note, detuned around it by SPREAD (up to 50 cents).
+        let spread = 0.5 * e.shared.params[K_VECTOR_SPREAD]
+        for v in 0..limit {
+            let off = if limit > 1 { (v.to_f64() / (limit - 1).to_f64() - 0.5) * 2.0 * spread } else { 0.0 }
+            e.voices[v].start(key, vel)
+            e.voices[v].detune = off
+        }
+        return
+    }
+    let pick: u64 = 0
+    let best: f64 = 1.0e9
+    for k in 0..limit {
+        let v = if assign == 0 { (e.rotate + k) % limit } else { k }
+        let level = e.voices[v].arc_env[0] + e.voices[v].ap_g[0]
+        let score = if e.voices[v].gate < 0.5 && level < 1.0e-4 { -1.0 } else { level + e.voices[v].gate }
+        if score < best {
+            best = score
+            pick = v
+        }
+    }
+    e.rotate = (pick + 1) % limit
+    e.voices[pick].start(key, vel)
+    e.voices[pick].detune = 0.0
+}
+
+fn Voice.start(mut v: Voice, key: f64, vel: f64) {
+    v.key = key
+    v.vel = vel
+    v.gate = 1.0
+    v.held = 0
+    v.live = 1
+    for i in 0..3 { v.expr[i] = 0.0 }
+}
+
+fn Engine.voice_off(mut e: Engine, key: f64) {
+    for v in 0..VOICES {
+        if e.voices[v].gate > 0.5 && e.voices[v].key == key { e.voices[v].gate = 0.0 }
+    }
+}
+
+@inline
+fn Engine.arp_drives(e: Engine) -> bool {
+    e.shared.params[B_VECTOR_ARP_ON] > 0.5 && e.shared.params[B_VECTOR_TO_BUS_A] > 0.5
+}
+
+/// A key goes down. With the arpeggiator driving bus A the key joins the held set; otherwise it
+/// plays directly.
+pub fn Engine.note_on(mut e: Engine, key: f64, vel: f64) {
+    let arp = e.shared.params[B_VECTOR_ARP_ON] > 0.5
+    if arp {
+        let latch = e.shared.params[B_VECTOR_LATCH] > 0.5
+        // HOLD: the first new key after all keys were released replaces the kept notes.
+        if e.hold_stale == 1 && !latch { e.nheld = 0 }
+        e.hold_stale = 0
+        let known = false
+        for i in 0..e.nheld { if e.held[i] == key { known = true } }
+        if !known && e.nheld < 16 {
+            e.held[e.nheld] = key
+            e.held_vel[e.nheld] = vel
+            e.nheld += 1
+        }
+    }
+    e.down += 1
+    if !e.arp_drives() { e.voice_on(key, vel) }
+}
+
+/// A key comes up. `lift` is the release velocity, 0..1.
+pub fn Engine.note_off(mut e: Engine, key: f64, lift: f64) {
+    e.shared.lift = 10.0 * clamp01(lift)
+    if e.down > 0 { e.down -= 1 }
+    let keep = e.shared.params[B_VECTOR_HOLD] > 0.5 || e.shared.params[B_VECTOR_LATCH] > 0.5
+    if keep {
+        if e.down == 0 { e.hold_stale = 1 }
+    } else {
+        let n: u64 = 0
+        for i in 0..e.nheld {
+            if e.held[i] != key {
+                e.held[n] = e.held[i]
+                e.held_vel[n] = e.held_vel[i]
+                n += 1
+            }
+        }
+        e.nheld = n
+    }
+    if !e.arp_drives() { e.voice_off(key) }
+}
+
+/// Per-note expression. `kind`: 0 pressure (0..1), 1 slide (0..1), 2 bend (semitones).
+/// `key` below zero addresses every voice.
+pub fn Engine.express(mut e: Engine, kind: u64, key: f64, value: f64) {
+    if kind > 2 { return }
+    for v in 0..VOICES {
+        if key < 0.0 || e.voices[v].key == key { e.voices[v].expr[kind] = value }
+    }
+}
+
+/// A MIDI controller. Twelve fixed numbers feed RELAY's controller buses 1A to 6B.
+pub fn Engine.controller(mut e: Engine, number: u64, value: f64) {
+    let map: [u64; 12] = [1, 2, 11, 7, 71, 72, 73, 75, 76, 77, 78, 79]
+    for i in 0..12 {
+        if map[i] == number { e.shared.ctrl[i] = 10.0 * clamp01(value) }
+    }
+    if number == 74 { e.express(1, -1.0, clamp01(value)) }
+}
+
+pub fn Engine.set_tempo(mut e: Engine, bpm: f64) {
+    if bpm > 1.0 && bpm < 1000.0 { e.tempo = bpm }
+}
+
+// ---- RELAY presets -------------------------------------------------------------------------
+
+fn Engine.slot_index(e: Engine) -> u64 { (clamp01(e.shared.params[K_RELAY_PRESET]) * 29.0 + 0.5).to_u64() }
+
+pub fn Engine.store_slot(mut e: Engine, slot: u64) {
+    if slot >= 30 { return }
+    for i in 0..NP { e.slot_params[slot * NP + i] = e.shared.params[i] }
+    for c in 0..e.shared.ncab {
+        e.slot_src[slot * 256 + c] = e.shared.src[c]
+        e.slot_dst[slot * 256 + c] = e.shared.dst[c]
+    }
+    e.slot_ncab[slot] = e.shared.ncab
+    e.slot_used[slot] = 1
+}
+
+/// Recall a slot. False when the slot is empty. The momentary RELAY buttons stay released.
+pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
+    if slot >= 30 || e.slot_used[slot] == 0 { return false }
+    let preset = e.shared.params[K_RELAY_PRESET]
+    for i in 0..NP { e.shared.params[i] = e.slot_params[slot * NP + i] }
+    e.shared.params[K_RELAY_PRESET] = preset
+    e.release_relay_buttons()
+    e.clear_cables()
+    for c in 0..e.slot_ncab[slot] {
+        let _ = e.connect(e.slot_src[slot * 256 + c].to_u64(), e.slot_dst[slot * 256 + c].to_u64())
+    }
+    true
+}
+
+fn Engine.release_relay_buttons(mut e: Engine) {
+    e.shared.params[B_RELAY_STORE] = 0.0
+    e.shared.params[B_RELAY_RECALL] = 0.0
+    e.shared.params[B_RELAY_PREV] = 0.0
+    e.shared.params[B_RELAY_NEXT] = 0.0
+    e.shared.params[B_RELAY_RESET] = 0.0
+}
+
+pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
+    if i >= NP { return }
+    let v = std.f64.clamp(value, 0.0, PARAM_MAX[i])
+    e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
+    // RELAY's preset buttons are momentary: act on the press, then release.
+    if v > 0.5 && (i == B_RELAY_STORE || i == B_RELAY_RECALL || i == B_RELAY_PREV || i == B_RELAY_NEXT || i == B_RELAY_RESET) {
+        let slot = e.slot_index()
+        if i == B_RELAY_STORE { e.store_slot(slot) }
+        else if i == B_RELAY_RECALL { let _ = e.recall_slot(slot) }
+        else if i == B_RELAY_RESET {
+            for k in 0..NP { e.shared.params[k] = PARAM_DEFAULT[k] }
+            e.init_patch()
+        } else {
+            let next = if i == B_RELAY_NEXT { (slot + 1) % 30 } else { (slot + 29) % 30 }
+            e.shared.params[K_RELAY_PRESET] = next.to_f64() / 29.0
+            let _ = e.recall_slot(next)
+        }
+        e.release_relay_buttons()
+        return
+    }
+    if i == K_CADENCE_INTERVAL {
+        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 { e.cad_len[q * 16 + stage] = 1 + (v * 7.0 + 0.5).to_u8() }
+        }
+    }
+    // CADENCE: turning VOLTAGE writes the selected stage of every sequencer whose EDIT is lit.
+    if i == K_CADENCE_VOLTAGE {
+        let stage = (clamp01(e.shared.params[K_CADENCE_STAGE]) * 15.0 + 0.5).to_u64()
+        let edits: [u64; 4] = [B_CADENCE_EDIT_A, B_CADENCE_EDIT_B, B_CADENCE_EDIT_C, B_CADENCE_EDIT_D]
+        for q in 0..4 {
+            if e.shared.params[edits[q]] > 0.5 { e.cad_table[q * 16 + stage] = 10.0 * v }
+        }
+    }
+}
+
+/// Set a control without side effects (no preset button actions, no sequencer edits).
+pub fn Engine.restore_param(mut e: Engine, i: u64, value: f64) {
+    if i >= NP { return }
+    let v = std.f64.clamp(value, 0.0, PARAM_MAX[i])
+    e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
+    e.release_relay_buttons()
+}
+
+/// Semitones of a full pitch-bend throw, from VECTOR's BEND RANGE (1 to 96).
+pub fn Engine.bend_range(e: Engine) -> f64 { 1.0 + std.f64.round(95.0 * clamp01(e.shared.params[K_VECTOR_BEND_RANGE])) }
+
+pub fn Engine.param(e: Engine, i: u64) -> f64 {
+    if i < NP { e.shared.params[i] } else { 0.0 }
+}
+
+// ---- Modules ------------------------------------------------------------------------------
+
+/// RELAY and VECTOR outputs for this voice: note buses, controller buses, expression, arpeggio.
+@inline
+fn relay(mut v: Voice, s: Shared) {
+    let smooth = 1.0 - std.f64.exp(-1.0 / ((0.0005 + 0.2 * s.params[K_VECTOR_SMOOTH]) * s.sr2))
+    for i in 0..3 { v.expr_s[i] = v.expr_s[i] + (v.expr[i] - v.expr_s[i]) * smooth }
+    let pitch = (v.key + v.detune + v.expr_s[2] - 60.0) * 0.1
+    let gate = if v.gate < 0.5 { 0.0 } else if v.held.to_f64() < 0.002 * s.sr2 { 10.0 } else { 5.0 }
+    let vel = 10.0 * v.vel
+    for b in 0..4 {
+        v.out[O_RELAY_PITCH_E + 3 * b] = pitch
+        v.out[O_RELAY_VEL_E + 3 * b] = vel
+        v.out[O_RELAY_GATE_E + 3 * b] = gate
+    }
+    for i in 0..12 { v.out[O_RELAY_1A + i] = s.ctrl[i] }
+    v.out[O_VECTOR_PRESSURE] = 10.0 * v.expr_s[0]
+    v.out[O_VECTOR_SLIDE] = 10.0 * v.expr_s[1]
+    v.out[O_VECTOR_BEND] = 0.1 * v.expr_s[2]
+    v.out[O_VECTOR_LIFT] = s.lift
+    v.out[O_VECTOR_ARP_PITCH] = s.arp_out[0]
+    v.out[O_VECTOR_ARP_VEL] = s.arp_out[1]
+    v.out[O_VECTOR_ARP_GATE] = s.arp_out[2]
+    v.out[O_DOCK_PRE_A] = s.pre
+    v.out[O_DOCK_PRE_B] = s.pre
+    v.out[O_DOCK_ENV] = s.env
+    v.held += 1
+}
+
+/// The note as the oscillators hear it, in semitones from A4: key, unison detune and bend.
+@inline fn Voice.note_semis(v: Voice) -> f64 { v.key + v.detune + v.expr_s[2] - 69.0 }
+
+/// ARC: four function generators. Straight segments, the spec's time law, end pulses, OR pairs.
+@inline
+fn arc(mut v: Voice, s: Shared) {
+    let note_gate = v.out[O_RELAY_GATE_E]
+    for g in 0..4 {
+        let trig = if s.patched[I_ARC_TRIG_A + 3 * g] > 0 { v.inp[I_ARC_TRIG_A + 3 * g] } else { note_gate }
+        let high = trig > 2.5
+        let rising = high && v.arc_trig[g] <= 2.5
+        v.arc_trig[g] = trig
+        let trans = s.params[B_ARC_TRANS_A + 3 * g] > 0.5
+        let sust = s.params[B_ARC_SUST_A + 3 * g] > 0.5
+        let cycle = s.params[B_ARC_CYCLE_A + 3 * g] > 0.5
+        let enabled = trans || sust || cycle
+        if enabled && (rising || (cycle && v.arc_stage[g] == 0)) { v.arc_stage[g] = 1 }
+        let ta = spacelab.dsp.arc_time(s.params[K_ARC_ATTACK_A + 2 * g] + v.inp[I_ARC_ATK_A + 3 * g] / 10.0)
+        let td = spacelab.dsp.arc_time(s.params[K_ARC_DECAY_A + 2 * g] + v.inp[I_ARC_DEC_A + 3 * g] / 10.0)
+        if v.arc_stage[g] == 1 {
+            v.arc_env[g] = v.arc_env[g] + 1.0 / (ta * s.sr2)
+            if v.arc_env[g] >= 1.0 {
+                v.arc_env[g] = 1.0
+                v.arc_stage[g] = if sust && high { 2 } else { 3 }
+            }
+        } else if v.arc_stage[g] == 2 {
+            if !high { v.arc_stage[g] = 3 }
+        } else if v.arc_stage[g] == 3 {
+            v.arc_env[g] = v.arc_env[g] - 1.0 / (td * s.sr2)
+            if v.arc_env[g] <= 0.0 {
+                v.arc_env[g] = 0.0
+                v.arc_stage[g] = 0
+                v.arc_end[g] = (0.001 * s.sr2).to_u64()
+            }
+        }
+        let level = if g == 1 { s.params[K_ARC_LEVEL_B] } else if g == 3 { s.params[K_ARC_LEVEL_D] } else { 1.0 }
+        v.out[O_ARC_OUT_A + 2 * g] = 10.0 * v.arc_env[g] * level
+        v.out[O_ARC_END_A + 2 * g] = if v.arc_end[g] > 0 { 10.0 } else { 0.0 }
+        if v.arc_end[g] > 0 { v.arc_end[g] = v.arc_end[g] - 1 }
+    }
+    // Quadrature: a trigger on the first generator of a pair walks both through four stages.
+    for p in 0..2 {
+        if s.params[B_ARC_QUAD_AB + p] > 0.5 {
+            let a = 2 * p
+            let b = a + 1
+            let trig = if s.patched[I_ARC_TRIG_A + 3 * a] > 0 { v.inp[I_ARC_TRIG_A + 3 * a] } else { note_gate }
+            // arc_trig was updated above, so detect the edge from the stage the trigger just started.
+            if v.arc_quad[p] == 0 && trig > 2.5 && v.arc_stage[a] == 1 && v.arc_env[a] < 0.5 { v.arc_quad[p] = 1 }
+            let ra = 1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_ATTACK_A + 2 * a]) * s.sr2)
+            let fa = 1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_DECAY_A + 2 * a]) * s.sr2)
+            let rb = 1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_ATTACK_A + 2 * b]) * s.sr2)
+            let fb = 1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_DECAY_A + 2 * b]) * s.sr2)
+            if v.arc_quad[p] != 0 {
+                // The pair is driven here; hold the independent state machines still.
+                v.arc_stage[a] = 0
+                v.arc_stage[b] = 0
+                if v.arc_quad[p] == 1 {
+                    v.arc_env[a] = std.f64.min(1.0, v.arc_env[a] + ra)
+                    if v.arc_env[a] >= 1.0 { v.arc_quad[p] = 2 }
+                } else if v.arc_quad[p] == 2 {
+                    v.arc_env[b] = std.f64.min(1.0, v.arc_env[b] + rb)
+                    if v.arc_env[b] >= 1.0 { v.arc_quad[p] = 3 }
+                } else if v.arc_quad[p] == 3 {
+                    v.arc_env[a] = std.f64.max(0.0, v.arc_env[a] - fa)
+                    if v.arc_env[a] <= 0.0 {
+                        v.arc_quad[p] = 4
+                        v.arc_end[a] = (0.001 * s.sr2).to_u64()
+                    }
+                } else {
+                    v.arc_env[b] = std.f64.max(0.0, v.arc_env[b] - fb)
+                    if v.arc_env[b] <= 0.0 {
+                        v.arc_quad[p] = 0
+                        v.arc_end[b] = (0.001 * s.sr2).to_u64()
+                    }
+                }
+                v.out[O_ARC_OUT_A + 2 * a] = 10.0 * v.arc_env[a]
+                v.out[O_ARC_OUT_A + 2 * b] = 10.0 * v.arc_env[b] * (if p == 0 { s.params[K_ARC_LEVEL_B] } else { s.params[K_ARC_LEVEL_D] })
+            }
+        } else {
+            v.arc_quad[p] = 0
+        }
+    }
+    v.out[O_ARC_OR_AB] = std.f64.max(v.out[O_ARC_OUT_A], v.out[O_ARC_OUT_B])
+    v.out[O_ARC_OR_CD] = std.f64.max(v.out[O_ARC_OUT_C], v.out[O_ARC_OUT_D])
+}
+
+/// Sine through square to narrow pulse, with softened edges.
+@inline
+fn shape_wave(sine: f64, shape: f64) -> f64 {
+    if shape <= 0.5 {
+        let a = 1.0 + 30.0 * shape * 2.0 * shape * 2.0
+        std.f64.tanh(sine * a) / std.f64.tanh(a)
+    } else {
+        let thr = std.f64.min(0.98, (shape - 0.5) * 2.0)     // raises the threshold: narrower pulse
+        std.f64.tanh((sine - thr) * 31.0)
+    }
+}
+
+/// HELIX: modulation oscillator, main sine, three modulation routings and the folder.
+@inline
+fn helix(mut v: Voice, s: Shared) {
+    let notes = s.params[B_HELIX_NOTES] > 0.5
+    let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
+    let f_main = audio_hz(s.params[K_HELIX_MAIN_PITCH]) * std.f64.exp2(key_oct + bip(s.params[K_HELIX_MAIN_FINE]) / 6.0 + v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0)
+    let range = s.params[S_HELIX_RANGE].to_u64()
+    let pm = s.params[K_HELIX_MOD_PITCH]
+    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f_main * std.f64.exp2(bip(pm) * 2.0) }
+    let f_mod = base_mod * std.f64.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0)
+        + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
+    v.hx_pm = wrap(v.hx_pm + f_mod / s.sr2)
+    // SYNC: restart the modulation oscillator when the main one wraps (MAIN) or at note-on (NOTE).
+    // HARD always restarts; SOFT only in the second half of the cycle, so it locks without the edge.
+    let sync = s.params[S_HELIX_SYNC].to_u64()
+    if sync != 0 {
+        let event = if s.params[S_HELIX_SYNC_TO] > 0.5 { v.held == 1 } else { v.hx_p < v.hx_prev }
+        if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_pm = 0.0 }
+    }
+    v.hx_prev = v.hx_p
+    let m_sine = std.f64.sin(TAU * v.hx_pm)
+    let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
+    let m_wave = shape_wave(m_sine, shape)
+    let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
+    let fm_in = v.inp[I_HELIX_MAIN_FM] / 5.0 * s.params[K_HELIX_MAIN_FM_AMT] * f_main
+    let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
+    v.hx_p = wrap(v.hx_p + (f_main + fm_in + fm_mod) / s.sr2)
+    let sine = std.f64.sin(TAU * v.hx_p)
+    let t_mod = if s.params[B_HELIX_TO_TIMBRE] > 0.5 { 0.5 * index * m_wave } else { 0.0 }
+    let timbre = clamp01(s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]) + t_mod)
+    let ci = (timbre * 16.0).to_u64()
+    let comp = if ci >= 16 { s.comp[16] } else { s.comp[ci] + (s.comp[ci + 1] - s.comp[ci]) * (timbre * 16.0 - ci.to_f64()) }
+    let bias = 1.2 * clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0)
+    let folded = spacelab.dsp.fold((1.0 + 8.5 * timbre) * sine + bias) * comp
+    let order = clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0)
+    let thin = folded * folded * folded * 4.0
+    let wave = folded + (std.f64.clamp(thin, -1.0, 1.0) - folded) * order
+    let am = if s.params[B_HELIX_TO_AMP] > 0.5 { 1.0 - index * (0.5 - 0.5 * m_wave) * 2.0 } else { 1.0 }
+    v.out[O_HELIX_MOD_SINE] = 5.0 * m_sine
+    v.out[O_HELIX_MOD_WAVE] = 5.0 * m_wave
+    v.out[O_HELIX_MOD_CV_OUT] = 5.0 + 5.0 * m_wave
+    v.out[O_HELIX_MAIN_SINE] = 5.0 * sine
+    v.out[O_HELIX_MAIN_WAVE] = 5.0 * wave * am
+}
+
+@inline
+fn table_read(s: Shared, bank: u64, pos: f64, ph: f64) -> f64 {
+    let p = std.f64.clamp(pos, 0.0, 1.0) * 7.0
+    let p0 = std.num.min(p.to_u64(), 6)
+    let pf = p - p0.to_f64()
+    let x = ph * 256.0
+    let i0 = x.to_u64() % 256
+    let i1 = (i0 + 1) % 256
+    let xf = x - std.f64.floor(x)
+    let a = s.ptab[(bank * 8 + p0) * 256 + i0] + (s.ptab[(bank * 8 + p0) * 256 + i1] - s.ptab[(bank * 8 + p0) * 256 + i0]) * xf
+    let b = s.ptab[(bank * 8 + p0 + 1) * 256 + i0] + (s.ptab[(bank * 8 + p0 + 1) * 256 + i1] - s.ptab[(bank * 8 + p0 + 1) * 256 + i0]) * xf
+    a + (b - a) * pf
+}
+
+/// PRISM: wavetable oscillator with MORPH between two banks and WARP through each bank.
+@inline
+fn prism(mut v: Voice, s: Shared) {
+    let notes = s.params[B_PRISM_NOTES] > 0.5
+    let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
+    let f = audio_hz(s.params[K_PRISM_PITCH]) * std.f64.exp2(key_oct + bip(s.params[K_PRISM_FINE]) / 6.0 + v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0)
+    let range = s.params[S_PRISM_RANGE].to_u64()
+    let pm = s.params[K_PRISM_MOD_PITCH]
+    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * std.f64.exp2(bip(pm) * 2.0) }
+    let f_mod = base_mod * std.f64.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
+        + v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod
+    v.pr_pm = wrap(v.pr_pm + f_mod / s.sr2)
+    let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
+    let soft = s.params[B_PRISM_SOFT_SYNC] > 0.5
+    if hard || soft {
+        let event = if s.params[B_PRISM_NOTE_SYNC] > 0.5 { v.held == 1 } else { v.pr_p < v.pr_prev }
+        if event && (hard || v.pr_pm > 0.5) { v.pr_pm = 0.0 }
+    }
+    v.pr_prev = v.pr_p
+    let shape = s.params[S_PRISM_SHAPE].to_u64()
+    let m = if shape == 0 { 2.0 * v.pr_pm - 1.0 } else if shape == 1 { if v.pr_pm < 0.5 { 1.0 } else { -1.0 } } else { 1.0 - 4.0 * std.f64.abs(v.pr_pm - 0.5) }
+    let depth = clamp01(s.params[K_PRISM_MOD_DEPTH] + v.inp[I_PRISM_DEPTH_IN] / 10.0 * bip(s.params[K_PRISM_DEPTH_CV]))
+    let fm = v.inp[I_PRISM_FM_IN] / 5.0 * bip(s.params[K_PRISM_FM]) * f + (if s.params[B_PRISM_TO_PITCH] > 0.5 { depth * 4.0 * f_mod * m } else { 0.0 })
+    v.pr_p = wrap(v.pr_p + (f + fm) / s.sr2)
+    let morph = clamp01(s.params[K_PRISM_MORPH] + v.inp[I_PRISM_MORPH_IN] / 10.0 * bip(s.params[K_PRISM_MORPH_CV]) + (if s.params[B_PRISM_TO_MORPH] > 0.5 { 0.5 * depth * m } else { 0.0 }))
+    let warp = clamp01(s.params[K_PRISM_WARP] + v.inp[I_PRISM_WARP_IN] / 10.0 * bip(s.params[K_PRISM_WARP_CV]) + (if s.params[B_PRISM_TO_WARP] > 0.5 { 0.5 * depth * m } else { 0.0 }))
+    let ph = if v.pr_p < 0.0 { 0.0 } else { v.pr_p }
+    let a = table_read(s, 0, warp, ph)
+    let b = table_read(s, 1, warp, ph)
+    v.out[O_PRISM_MOD_OUT] = 5.0 * m
+    v.out[O_PRISM_MOD_CV_OUT] = 5.0 + 5.0 * m
+    v.out[O_PRISM_OUT_1] = 5.0 * (a + (b - a) * morph)
+    v.out[O_PRISM_OUT_2] = 5.0 * b
+}
+
+/// FLUX: three noise colours, two random voltages and two band-pass filters.
+@inline
+fn flux(mut v: Voice, s: Shared) {
+    let w = next_noise(mut v)
+    v.pink[0] = 0.99765 * v.pink[0] + w * 0.0990460
+    v.pink[1] = 0.96300 * v.pink[1] + w * 0.2965164
+    v.pink[2] = 0.57000 * v.pink[2] + w * 1.0526913
+    let low = (v.pink[0] + v.pink[1] + v.pink[2] + w * 0.1848) * 0.25
+    v.out[O_FLUX_LOW] = 5.0 * low
+    v.out[O_FLUX_FLAT] = 5.0 * w
+    v.out[O_FLUX_HIGH] = 5.0 * (w - low) * 0.7
+    for r in 0..2 {
+        let rate = 0.05 * std.f64.exp2(10.0 * clamp01(s.params[K_FLUX_RATE_A + 2 * r] + v.inp[I_FLUX_RATE_CV_A + 3 * r] / 10.0))
+        v.fx_ph[r] = v.fx_ph[r] + rate / s.sr2
+        let ext = s.patched[I_FLUX_SAMPLE_A + 3 * r] > 0
+        let trig = v.inp[I_FLUX_SAMPLE_A + 3 * r]
+        let fire = if ext { trig > 2.5 && v.fx_trig[r] <= 2.5 } else { v.fx_ph[r] >= 1.0 }
+        v.fx_trig[r] = trig
+        if v.fx_ph[r] >= 1.0 { v.fx_ph[r] = v.fx_ph[r] - 1.0 }
+        if fire {
+            let source = if s.patched[I_FLUX_CV_IN_A + 3 * r] > 0 { v.inp[I_FLUX_CV_IN_A + 3 * r] } else { 5.0 + 5.0 * next_noise(mut v) }
+            v.fx_hold[r] = source * s.params[K_FLUX_RANDOM_A + 2 * r]
+        }
+        v.fx_slew[r] = v.fx_slew[r] + (v.fx_hold[r] - v.fx_slew[r]) * std.f64.min(1.0, 4.0 * rate / s.sr2)
+        v.out[O_FLUX_HOLD_A + 2 * r] = v.fx_hold[r]
+        v.out[O_FLUX_MIX_A + 2 * r] = v.fx_slew[r]
+    }
+    for q in 0..2 {
+        let own = v.inp[I_FLUX_IN_A + 5 * q]
+        let has = s.patched[I_FLUX_IN_A + 5 * q] > 0
+        // Internal routes: IN A takes the flat noise, IN B takes whatever IN A has.
+        let x = if has { own } else if q == 1 && s.patched[I_FLUX_IN_A] > 0 { v.inp[I_FLUX_IN_A] } else { v.out[O_FLUX_FLAT] }
+        let depth = clamp01(s.params[K_FLUX_DEPTH_A + q] + v.inp[I_FLUX_DEP_CV_A + 5 * q] / 10.0)
+        let md = v.inp[I_FLUX_MOD_A + 5 * q] / 5.0 * depth
+        let fm = if s.params[B_FLUX_FM_A + 3 * q] > 0.5 { 2.0 * md } else { 0.0 }
+        let bw = if s.params[B_FLUX_BWM_A + 3 * q] > 0.5 { 2.0 * md } else { 0.0 }
+        let am = if s.params[B_FLUX_AM_A + 3 * q] > 0.5 { 1.0 + md } else { 1.0 }
+        let hz = std.f64.min(0.24 * s.sr2, 20.0 * std.f64.exp2(10.0 * s.params[K_FLUX_FREQ_A + 2 * q] + v.inp[I_FLUX_FRQ_CV_A + 5 * q] / 1.2 + fm))
+        let res = 0.5 * std.f64.exp2(6.0 * clamp01(s.params[K_FLUX_WIDTH_A + 2 * q] + v.inp[I_FLUX_WID_CV_A + 5 * q] / 10.0) + bw)
+        // Zero-delay state-variable filter, band-pass output.
+        let g = std.f64.tan(std.f64.PI * hz / s.sr2)
+        let k = 1.0 / std.f64.max(res, 0.3)
+        let a1 = 1.0 / (1.0 + g * (g + k))
+        let v3 = x - v.svf[2 * q + 1]
+        let v1 = a1 * v.svf[2 * q] + a1 * g * v3
+        let v2 = v.svf[2 * q + 1] + g * v1
+        v.svf[2 * q] = 2.0 * v1 - v.svf[2 * q]
+        v.svf[2 * q + 1] = 2.0 * v2 - v.svf[2 * q + 1]
+        v.out[O_FLUX_OUT_A + q] = std.f64.clamp(v1 * k * am, -10.0, 10.0)
+    }
+}
+
+@inline
+fn allpass(mut v: Voice, slot: u64, c: f64, x: f64) -> f64 {
+    // y[n] = c * (x[n] + y[n-2]) - x[n-2]; state: x1, x2, y1, y2
+    let y = c * (x + v.sb_ap[slot + 3]) - v.sb_ap[slot + 1]
+    v.sb_ap[slot + 1] = v.sb_ap[slot]
+    v.sb_ap[slot] = x
+    v.sb_ap[slot + 3] = v.sb_ap[slot + 2]
+    v.sb_ap[slot + 2] = y
+    y
+}
+
+/// SIDEBAND: frequency shifter (two all-pass chains 90 degrees apart) and balanced modulator.
+@inline
+fn sideband(mut v: Voice, s: Shared) {
+    let x = v.inp[I_SIDEBAND_SIG_IN] / 5.0
+    let a = allpass(mut v, 12, 0.99749927, allpass(mut v, 8, 0.97659758, allpass(mut v, 4, 0.87621849, allpass(mut v, 0, 0.47940086, x))))
+    let b = allpass(mut v, 28, 0.99059915, allpass(mut v, 24, 0.94534970, allpass(mut v, 20, 0.73302893, allpass(mut v, 16, 0.16175850, x))))
+    let i_part = v.sb_z
+    v.sb_z = a
+    let q_part = b
+    let k = bip(s.params[K_SIDEBAND_SHIFT]) + v.inp[I_SIDEBAND_SHIFT_CV] / 10.0 * bip(s.params[K_SIDEBAND_CV_AMT])
+    let shift = 5000.0 * k * k * k + v.inp[I_SIDEBAND_FM_IN] / 5.0 * s.params[K_SIDEBAND_FM_AMT] * 500.0
+    let ext_ref = s.params[S_SIDEBAND_REF_SOURCE] > 0.5
+    v.sb_ph = wrap(v.sb_ph + shift / s.sr2)
+    let c = if ext_ref { v.inp[I_SIDEBAND_REF_IN] / 5.0 } else { std.f64.cos(TAU * v.sb_ph) }
+    let sn = if ext_ref { 0.0 } else { std.f64.sin(TAU * v.sb_ph) }
+    let up = 5.0 * (i_part * c - q_part * sn)
+    let down = 5.0 * (i_part * c + q_part * sn)
+    v.out[O_SIDEBAND_UP_1] = up
+    v.out[O_SIDEBAND_UP_2] = up
+    v.out[O_SIDEBAND_DOWN_1] = down
+    v.out[O_SIDEBAND_DOWN_2] = down
+    let f_car = audio_hz(s.params[K_SIDEBAND_CARRIER]) * std.f64.exp2(v.inp[I_SIDEBAND_CAR_CV] / 1.2 * bip(s.params[K_SIDEBAND_CAR_CV_AMT]) * 2.0)
+        + v.inp[I_SIDEBAND_CAR_FM] / 5.0 * s.params[K_SIDEBAND_CAR_FM_AMT] * 500.0
+    v.sb_car = wrap(v.sb_car + f_car / s.sr2)
+    let car = if s.params[S_SIDEBAND_CAR_SOURCE] > 0.5 { v.inp[I_SIDEBAND_CAR_IN] / 5.0 } else { std.f64.sin(TAU * v.sb_car) }
+    let mod_in = v.inp[I_SIDEBAND_MOD_IN]
+    let ring = mod_in * car
+    let blend = clamp01(s.params[K_SIDEBAND_BLEND] + v.inp[I_SIDEBAND_BLEND_CV] / 10.0 * bip(s.params[K_SIDEBAND_BLEND_AMT]))
+    let mixed = mod_in + (ring - mod_in) * blend
+    v.out[O_SIDEBAND_RING_1] = ring
+    v.out[O_SIDEBAND_RING_2] = ring
+    v.out[O_SIDEBAND_BLEND_1] = mixed
+    v.out[O_SIDEBAND_BLEND_2] = mixed
+}
+
+/// APERTURE: four gates. Fast to open, slow to close (1 ms and 30 ms time constants).
+@inline
+fn aperture(mut v: Voice, s: Shared) {
+    let up = 1.0 - std.f64.exp(-1.0 / (0.001 * s.sr2))
+    let down = 1.0 - std.f64.exp(-1.0 / (0.030 * s.sr2))
+    let note_vel = s.params[B_APERTURE_NOTE_VEL] > 0.5
+    let mix: f64 = 0.0
+    for c in 0..4 {
+        let vel = if s.patched[I_APERTURE_VEL_A + c] > 0 { clamp01(v.inp[I_APERTURE_VEL_A + c] / 10.0) } else if note_vel { 0.25 + 0.75 * v.vel } else { 1.0 }
+        let target = clamp01(s.params[K_APERTURE_LEVEL_A + c] + v.inp[I_APERTURE_CV_A + c] / 10.0) * vel
+        let coef = if target > v.ap_g[c] { up } else { down }
+        v.ap_g[c] = v.ap_g[c] + (target - v.ap_g[c]) * coef
+        let mode = s.params[S_APERTURE_MODE_A + c].to_u64()
+        let x = v.inp[I_APERTURE_IN_A + c]
+        let y = if mode == 0 {
+            x * v.ap_g[c]
+        } else {
+            let hz = std.f64.min(20.0 * std.f64.exp2(v.ap_g[c] * 10.0), 0.45 * s.sr2)
+            let g = 1.0 - std.f64.exp(-TAU * hz / s.sr2)
+            v.ap_l1[c] = v.ap_l1[c] + (x - v.ap_l1[c]) * g
+            v.ap_l2[c] = v.ap_l2[c] + (v.ap_l1[c] - v.ap_l2[c]) * g
+            if mode == 1 { v.ap_l2[c] * v.ap_g[c] } else { v.ap_l2[c] }
+        }
+        v.out[O_APERTURE_OUT_A + c] = y
+        mix = mix + y
+    }
+    v.out[O_APERTURE_MIX] = mix
+}
+
+/// DOCK, per voice: six inputs with level and pan. Returns this voice's left and right volts.
+@inline
+fn dock(mut v: Voice, s: Shared) -> (f64, f64) {
+    let l: f64 = 0.0
+    let r: f64 = 0.0
+    for c in 0..6 {
+        let x = v.inp[I_DOCK_IN_1 + c] * s.params[K_DOCK_LEVEL_1 + c]
+        let pan = if c == 0 { 0.5 + v.inp[I_DOCK_PAN_1] / 20.0 }
+            else if c == 5 { 0.5 + v.inp[I_DOCK_PAN_6] / 20.0 }
+            else { s.params[K_DOCK_PAN_2 + c - 1] }
+        let p = clamp01(pan)
+        l = l + x * std.f64.cos(0.25 * TAU * p)
+        r = r + x * std.f64.sin(0.25 * TAU * p)
+    }
+    (l, r)
+}
+
+/// One oversampled tick of one voice: gather inputs from last tick's outputs, then run modules.
+fn Voice.tick(mut v: Voice, s: Shared) -> (f64, f64) {
+    for i in 0..NIN { v.inp[i] = 0.0 }
+    for c in 0..s.ncab { v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()] }
+    for i in 0..8 { v.out[O_CADENCE_PULSE_A + i] = s.cad_out[i] }
+    relay(mut v, s)
+    arc(mut v, s)
+    helix(mut v, s)
+    if s.need[0] == 1 { prism(mut v, s) }
+    if s.need[1] == 1 { flux(mut v, s) }
+    if s.need[2] == 1 { sideband(mut v, s) }
+    aperture(mut v, s)
+    dock(mut v, s)
+}
+
+/// CADENCE, shared by all voices: a clock and four sequences of stage voltages and lengths.
+/// START and STOP pulses and CLOCK CV are read from the first voice's sockets.
+fn Engine.cadence(mut e: Engine) {
+    let bpm = 30.0 * std.f64.pow(10.0, clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
+    let div = std.f64.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
+    e.cad_phase = e.cad_phase + bpm / 60.0 * div / e.shared.sr2
+    let step = e.cad_phase >= 1.0
+    if step { e.cad_phase = e.cad_phase - 1.0 }
+    let last = 1 + (clamp01(e.shared.params[K_CADENCE_LOOP_END]) * 15.0 + 0.5).to_u64()
+    let reverse = e.shared.params[B_CADENCE_REVERSE] > 0.5
+    let runs: [u64; 4] = [B_CADENCE_RUN_A, B_CADENCE_RUN_B, B_CADENCE_RUN_C, B_CADENCE_RUN_D]
+    for q in 0..4 {
+        let start = e.voices[0].inp[I_CADENCE_START_A + 2 * q]
+        let stop = e.voices[0].inp[I_CADENCE_STOP_A + 2 * q]
+        if start > 2.5 && e.cad_trig[2 * q] <= 2.5 {
+            e.cad_run[q] = 1
+            e.cad_stage[q] = if reverse { last - 1 } else { 0 }
+            e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
+            e.cad_pulse[q] = (0.005 * e.shared.sr2).to_u64()
+        }
+        if stop > 2.5 && e.cad_trig[2 * q + 1] <= 2.5 { e.cad_run[q] = 0 }
+        e.cad_trig[2 * q] = start
+        e.cad_trig[2 * q + 1] = stop
+        if step && (e.shared.params[runs[q]] > 0.5 || e.cad_run[q] == 1) {
+            if e.cad_left[q] > 1 {
+                e.cad_left[q] = e.cad_left[q] - 1
+            } else {
+                let cur = e.cad_stage[q] % last
+                e.cad_stage[q] = if reverse { (cur + last - 1) % last } else { (cur + 1) % last }
+                e.cad_left[q] = e.cad_len[q * 16 + e.cad_stage[q]]
+                e.cad_pulse[q] = (0.005 * e.shared.sr2).to_u64()
+            }
+        }
+        e.shared.cad_out[2 * q] = if e.cad_pulse[q] > 0 { 10.0 } else { 0.0 }
+        e.shared.cad_out[2 * q + 1] = e.cad_table[q * 16 + e.cad_stage[q] % 16]
+        if e.cad_pulse[q] > 0 { e.cad_pulse[q] = e.cad_pulse[q] - 1 }
+    }
+}
+
+/// VECTOR's arpeggiator, shared by all voices. Steps through the held notes on its clock.
+fn Engine.arpeggiate(mut e: Engine) {
+    let on = e.shared.params[B_VECTOR_ARP_ON] > 0.5
+    if !on || e.nheld == 0 {
+        if e.arp_key >= 0.0 {
+            if e.shared.params[B_VECTOR_TO_BUS_A] > 0.5 { e.voice_off(e.arp_key) }
+            e.arp_key = -1.0
+        }
+        e.shared.arp_out[2] = 0.0
+        e.arp_phase = 1.0      // the first step fires as soon as notes arrive
+        return
+    }
+    let clock = e.shared.params[S_VECTOR_CLOCK].to_u64()
+    let rate = e.shared.params[K_VECTOR_RATE]
+    let per_beat: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
+    let hz = if clock == 0 { e.tempo / 60.0 * per_beat[std.num.min((rate * 7.99).to_u64(), 7)] } else { 0.5 * std.f64.pow(80.0, rate) }
+    // Swing: odd steps start late by up to half a step.
+    let swing = 0.5 * e.shared.params[K_VECTOR_SWING]
+    let stretch = if e.arp_step % 2 == 1 { 1.0 + swing } else { 1.0 - swing }
+    let fire = if clock == 2 {
+        let c = e.voices[0].inp[I_VECTOR_CLOCK_IN]
+        let edge = c > 2.5 && e.arp_clock <= 2.5
+        e.arp_clock = c
+        edge
+    } else {
+        e.arp_phase = e.arp_phase + hz / (stretch * e.shared.sr2)
+        if e.arp_phase >= 1.0 {
+            e.arp_phase = e.arp_phase - std.f64.floor(e.arp_phase)
+            true
+        } else { false }
+    }
+    let reset = e.voices[0].inp[I_VECTOR_RESET] > 2.5
+    if reset { e.arp_step = 0 }
+    let to_bus = e.shared.params[B_VECTOR_TO_BUS_A] > 0.5
+    if e.arp_gate > 0 {
+        e.arp_gate -= 1
+        if e.arp_gate == 0 && e.arp_key >= 0.0 {
+            if to_bus { e.voice_off(e.arp_key) }
+            e.shared.arp_out[2] = 0.0
+        }
+    }
+    if fire {
+        if e.arp_key >= 0.0 && to_bus { e.voice_off(e.arp_key) }
+        // Sort the held notes upward (insertion sort on a copy; at most sixteen).
+        let keys: [f64; 16] = e.held
+        let vels: [f64; 16] = e.held_vel
+        for i in 1..e.nheld {
+            loop (j: u64 = i) {
+                if j == 0 || keys[j - 1] <= keys[j] { break }
+                let k = keys[j]
+                keys[j] = keys[j - 1]
+                keys[j - 1] = k
+                let w = vels[j]
+                vels[j] = vels[j - 1]
+                vels[j - 1] = w
+                continue(j - 1)
+            }
+        }
+        let octaves = 1 + (clamp01(e.shared.params[K_VECTOR_OCTAVES]) * 3.0 + 0.5).to_u64()
+        let total = e.nheld * octaves
+        let order = e.shared.params[S_VECTOR_ORDER].to_u64()
+        let pos = if order == 2 {
+            let x = e.arp_rng
+            let a = x ^ (x << 13)
+            let b = a ^ (a >> 7)
+            e.arp_rng = b ^ (b << 17)
+            (e.arp_rng >> 33) % total
+        } else if order == 1 { total - 1 - (e.arp_step % total) } else { e.arp_step % total }
+        let key = keys[pos % e.nheld] + 12.0 * (pos / e.nheld).to_f64()
+        let vel = vels[pos % e.nheld]
+        e.arp_step += 1
+        e.arp_key = key
+        if to_bus { e.voice_on(key, vel) }
+        e.shared.arp_out[0] = (key - 60.0) * 0.1
+        e.shared.arp_out[1] = 10.0 * vel
+        e.shared.arp_out[2] = 10.0
+        let gate = e.shared.params[K_VECTOR_GATE]
+        let period = if hz > 0.0 { stretch * e.shared.sr2 / hz } else { e.shared.sr2 }
+        e.arp_gate = if gate >= 0.999 || clock == 2 && gate >= 0.999 { 0 } else { std.num.max(2, ((0.05 + 0.95 * gate) * period).to_u64()) }
+    } else if e.shared.arp_out[2] > 5.0 && e.arp_gate != 0 {
+        // After the attack the gate sits at 5 V, like RELAY's.
+        e.shared.arp_out[2] = 5.0
+    }
+}
+
+/// DOCK's input section, shared: preamp on the host input (or the EXT IN socket) and a follower.
+fn Engine.preamp(mut e: Engine) {
+    let x = if e.shared.patched[I_DOCK_EXT_IN] > 0 { e.voices[0].inp[I_DOCK_EXT_IN] } else { e.shared.ext }
+    let range: [f64; 3] = [10.0, 25.0, 40.0]
+    let db = range[std.num.min(e.shared.params[S_DOCK_RANGE].to_u64(), 2)] * e.shared.params[K_DOCK_GAIN]
+    e.shared.pre = std.f64.clamp(x * std.f64.pow(10.0, db / 20.0), -10.0, 10.0)
+    let level = std.f64.abs(e.shared.pre) * 2.0
+    let c = if level > e.shared.env { 1.0 - std.f64.exp(-1.0 / (0.002 * e.shared.sr2)) } else { 1.0 - std.f64.exp(-1.0 / (0.1 * e.shared.sr2)) }
+    e.shared.env = std.f64.min(10.0, e.shared.env + (level - e.shared.env) * c)
+}
+
+/// Gentle limiter: linear below 0.8 of full scale, then a smooth knee that never passes 1.
+@inline
+fn limit(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    if a <= 0.8 { x } else { std.f64.copysign(0.8 + 0.2 * std.f64.tanh((a - 0.8) / 0.2), x) }
+}
+
+/// Render `left.len()` stereo samples at the host rate. `ext` is the host's audio input, mono,
+/// as full-scale floats; pass an empty slice when there is none.
+pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32]) {
+    let n = std.num.min(left.len(), right.len())
+    let limit_v = 1 + (clamp01(e.shared.params[K_VECTOR_VOICES]) * 3.0 + 0.5).to_u64()
+    let monitor = e.shared.params[K_DOCK_MONITOR]
+    // Shared sources reach the patch through voice 1, so keep it running when they are patched.
+    if e.shared.need[3] == 1 || e.shared.need[4] == 1 { e.voices[0].live = 1 }
+    for i in 0..n {
+        e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
+        for half in 0..2 {
+            if e.shared.need[3] == 1 { e.cadence() }
+            if e.shared.need[4] == 1 { e.preamp() }
+            e.arpeggiate()
+            let l: f64 = 0.0
+            let r: f64 = 0.0
+            for vi in 0..limit_v {
+                if e.voices[vi].live == 1 {
+                    let (vl, vr) = e.voices[vi].tick(e.shared)
+                    l = l + vl
+                    r = r + vr
+                    e.voices[vi].out[O_DOCK_OUT_L] = vl
+                    e.voices[vi].out[O_DOCK_OUT_R] = vr
+                    e.voices[vi].out[O_DOCK_MON_L] = vl * monitor
+                    e.voices[vi].out[O_DOCK_MON_R] = vr * monitor
+                }
+            }
+            e.ring_l[e.ring_pos] = l
+            e.ring_r[e.ring_pos] = r
+            e.ring_pos = (e.ring_pos + 1) % 16
+            if half == 1 {
+                let al: f64 = 0.0
+                let ar: f64 = 0.0
+                for k in 0..HB_TAPS {
+                    let idx = (e.ring_pos + 15 - k) % 16
+                    al = al + e.hb[k] * e.ring_l[idx]
+                    ar = ar + e.hb[k] * e.ring_r[idx]
+                }
+                // 5 V is full scale; leave 6 dB of headroom for four voices, then limit.
+                left[i] = limit(al * 0.1).to_f32()
+                right[i] = limit(ar * 0.1).to_f32()
+            }
+        }
+    }
+}

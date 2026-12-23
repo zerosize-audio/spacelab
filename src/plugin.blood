@@ -1,0 +1,703 @@
+/// The CLAP plugin: every callback CLAP calls. The tables that point here are in
+/// shim/clap_tables.c, the project's one C file.
+namespace spacelab.plugin
+
+// ---- CLAP records, laid out as C lays them out -------------------------------------------
+
+/// `clap_plugin_t`: twelve pointers. Copied from the C template when an instance is created.
+@repr(C)
+@derive(Copy)
+pub struct PluginHead {
+    desc: u64
+    plugin_data: u64
+    fns: [u64; 10]
+}
+
+/// The extended factory record of shim/clap_tables.c.
+@repr(C)
+@derive(Copy)
+pub struct Factory {
+    fns: [u64; 3]
+    desc: u64
+    tmpl: PluginHead
+    ext: [u64; 5]
+}
+
+/// One plugin instance. `head` comes first, so the `clap_plugin_t *` the host holds is also
+/// the address of this record.
+@repr(C)
+pub struct State {
+    head: PluginHead
+    queue: u64          // address of the cable-edit queue (QUEUE_WORDS words); must stay at offset 96
+    q_head: u64         // next slot the audio thread reads
+    host: u64
+    ext: [u64; 5]
+    active: bool
+    engine: spacelab.engine.Engine
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Process {
+    steady_time: i64
+    frames_count: u32
+    transport: u64
+    audio_inputs: u64
+    audio_outputs: u64
+    audio_inputs_count: u32
+    audio_outputs_count: u32
+    in_events: u64
+    out_events: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AudioBuffer {
+    data32: u64
+    data64: u64
+    channel_count: u32
+    latency: u32
+    constant_mask: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventList {
+    ctx: u64
+    size_fn: u64
+    get_fn: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct EventHeader {
+    size: u32
+    time: u32
+    space_id: u16
+    kind: u16
+    flags: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct NoteEvent {
+    header: EventHeader
+    note_id: i32
+    port_index: i16
+    channel: i16
+    key: i16
+    velocity: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ParamValueEvent {
+    header: EventHeader
+    param_id: u32
+    cookie: u64
+    note_id: i32
+    port_index: i16
+    channel: i16
+    key: i16
+    value: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct NoteExpressionEvent {
+    header: EventHeader
+    expression_id: i32
+    note_id: i32
+    port_index: i16
+    channel: i16
+    key: i16
+    value: f64
+}
+
+/// The start of `clap_event_transport_t`: enough to read the tempo.
+@repr(C)
+@derive(Copy)
+pub struct Transport {
+    header: EventHeader
+    flags: u32
+    song_pos_beats: i64
+    song_pos_seconds: i64
+    tempo: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MidiEvent {
+    header: EventHeader
+    port_index: u16
+    data: [u8; 3]
+}
+
+@repr(C)
+pub struct AudioPortInfo {
+    id: u32
+    name: [u8; 256]
+    flags: u32
+    channel_count: u32
+    port_type: u64
+    in_place_pair: u32
+}
+
+@repr(C)
+pub struct NotePortInfo {
+    id: u32
+    supported_dialects: u32
+    preferred_dialect: u32
+    name: [u8; 256]
+}
+
+@repr(C)
+pub struct ParamInfo {
+    id: u32
+    flags: u32
+    cookie: u64
+    name: [u8; 256]
+    module: [u8; 1024]
+    min_value: f64
+    max_value: f64
+    default_value: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Stream {
+    ctx: u64
+    io_fn: u64
+}
+
+const EVENT_NOTE_ON: u16 = 0
+const EVENT_NOTE_OFF: u16 = 1
+const EVENT_NOTE_CHOKE: u16 = 2
+const EVENT_NOTE_EXPRESSION: u16 = 4
+const EVENT_PARAM_VALUE: u16 = 5
+const EVENT_MIDI: u16 = 10
+const STATE_MAGIC: u64 = 0x53504C4142303032   // "SPLAB002"
+const CHUNK: u64 = 256
+// Cable-edit queue, its own allocation so the main thread never borrows the instance record:
+// 64 slots, then the writer's index, then the cable count the audio thread last published.
+// A slot holds 0 when free. The writer fills a free slot; the reader takes it and zeroes it.
+// Each side owns its index and every hand-over is one word, so no ordering between words matters.
+const QUEUE_SLOTS: u64 = 64
+const QUEUE_WRITER: u64 = 64
+const QUEUE_COUNT: u64 = 65
+const QUEUE_WORDS: u64 = 66
+const QUEUE_OFFSET: u64 = 96
+
+// ---- C calls ------------------------------------------------------------------------------
+
+extern service Raw {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<State> = "calloc"
+    fn free(p: std.ffi.MutPtr<State>) = "free"
+    fn calloc_words(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u64> = "calloc"
+    fn free_words(p: std.ffi.MutPtr<u64>) = "free"
+    fn setup_raw(p: std.ffi.MutPtr<State>, fac: Factory, host: u64, queue: u64) = "spl_setup"
+}
+
+/// Calls through function pointers the host hands us.
+extern service HostCall {
+    @indirect fn list_size(fp: u64, list: u64) -> u32;
+    @indirect fn list_get(fp: u64, list: u64, index: u32) -> u64;
+    @indirect fn stream_write(fp: u64, stream: u64, data: [u8]) -> i64;
+    @indirect fn stream_read(fp: u64, stream: u64, mut data: [u8]) -> i64;
+}
+
+// ---- Helpers ------------------------------------------------------------------------------
+
+/// Copy `s` into a C character array, always NUL-terminated.
+fn put_text(mut dst: [u8], s: str) {
+    let b: [u8] = s
+    let n = std.num.min(b.len(), dst.len() - 1)
+    for i in 0..n { dst[i] = b[i] }
+    dst[n] = 0
+}
+
+// ---- Factory ------------------------------------------------------------------------------
+
+@export("spl_factory_count")
+pub fn factory_count(fac: Factory) -> u32 { 1 }
+
+@export("spl_factory_desc")
+pub fn factory_desc(fac: Factory, index: u32) -> u64 {
+    if index == 0 { fac.desc } else { 0 }
+}
+
+/// Fill a freshly zeroed instance. Called through C so the raw allocation becomes a `mut State`.
+@export("spl_setup")
+pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64) {
+    st.head = fac.tmpl
+    st.queue = queue
+    st.q_head = 0
+    st.host = host
+    st.ext = fac.ext
+    st.active = false
+    st.engine.init(48000.0)
+    provide { std.Unsafe } { drain_edits(mut st) }
+}
+
+@export("spl_create_plugin")
+pub fn create_plugin(fac: Factory, host: u64, id: std.ffi.CStr) -> std.ffi.MutPtr<State> {
+    let wanted = (id.to_str() ?? "") == "audio.zerosize.spacelab"
+    if !wanted { return std.ffi.MutPtr.null() }
+    provide { Raw } {
+        let p = Raw.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(std.mem.size_of<State>()))
+        if p.is_null() { return p }
+        let q = Raw.calloc_words(std.ffi.CSize.from_u64(QUEUE_WORDS), std.ffi.CSize.from_u64(8))
+        if q.is_null() {
+            Raw.free(p)
+            return std.ffi.MutPtr.null()
+        }
+        Raw.setup_raw(p, fac, host, q.raw())
+        p
+    }
+}
+
+// ---- Plugin lifecycle ---------------------------------------------------------------------
+
+@export("spl_plugin_init")
+pub fn plugin_init(mut st: State) -> bool { true }
+
+@export("spl_plugin_destroy")
+pub fn plugin_destroy(p: std.ffi.MutPtr<State>) {
+    if p.is_null() { return }
+    provide { std.Unsafe } { provide { Raw } {
+        let q = std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read()
+        if q != 0 { Raw.free_words(std.ffi.MutPtr<u64>.from_raw(q)) }
+        Raw.free(p)
+    } }
+}
+
+@export("spl_plugin_activate")
+pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_frames: u32) -> bool {
+    st.engine.set_rate(sample_rate)
+    st.active = true
+    true
+}
+
+@export("spl_plugin_deactivate")
+pub fn plugin_deactivate(mut st: State) { st.active = false }
+
+@export("spl_plugin_start")
+pub fn plugin_start(mut st: State) -> bool { true }
+
+@export("spl_plugin_stop")
+pub fn plugin_stop(mut st: State) {}
+
+@export("spl_plugin_reset")
+pub fn plugin_reset(mut st: State) {
+    st.engine.reset_voices()
+}
+
+@export("spl_plugin_main_thread")
+pub fn plugin_main_thread(mut st: State) {}
+
+@export("spl_plugin_extension")
+pub fn plugin_extension(st: State, id: std.ffi.CStr) -> u64 {
+    let name = id.to_str() ?? ""
+    if name == "clap.audio-ports" { st.ext[0] }
+    else if name == "clap.note-ports" { st.ext[1] }
+    else if name == "clap.params" { st.ext[2] }
+    else if name == "clap.state" { st.ext[3] }
+    else if name == "spacelab.patch/1" { st.ext[4] }
+    else { 0 }
+}
+
+// ---- Events and audio ---------------------------------------------------------------------
+
+/// Apply one host event to the engine.
+fn apply_event(mut e: spacelab.engine.Engine, addr: u64) needs { std.Unsafe } {
+    let h = std.ffi.Ptr<EventHeader>.from_raw(addr).read()
+    if h.space_id != 0 { return }
+    if h.kind == EVENT_NOTE_ON {
+        let n = std.ffi.Ptr<NoteEvent>.from_raw(addr).read()
+        e.note_on(n.key.to_f64(), n.velocity)
+    } else if h.kind == EVENT_NOTE_OFF || h.kind == EVENT_NOTE_CHOKE {
+        let n = std.ffi.Ptr<NoteEvent>.from_raw(addr).read()
+        e.note_off(n.key.to_f64(), n.velocity)
+    } else if h.kind == EVENT_PARAM_VALUE {
+        let p = std.ffi.Ptr<ParamValueEvent>.from_raw(addr).read()
+        e.set_param(p.param_id.to_u64(), p.value)
+    } else if h.kind == EVENT_MIDI {
+        let m = std.ffi.Ptr<MidiEvent>.from_raw(addr).read()
+        let status = m.data[0] & 0xF0
+        let d1 = m.data[1].to_f64()
+        let d2 = m.data[2].to_f64()
+        if status == 0x90 && m.data[2] > 0 {
+            e.note_on(d1, d2 / 127.0)
+        } else if status == 0x80 || status == 0x90 {
+            e.note_off(d1, d2 / 127.0)
+        } else if status == 0xB0 {
+            e.controller(m.data[1].to_u64(), d2 / 127.0)
+        } else if status == 0xD0 {
+            e.express(0, -1.0, d1 / 127.0)
+        } else if status == 0xA0 {
+            e.express(0, d1, d2 / 127.0)
+        } else if status == 0xE0 {
+            let bend = (d2 * 128.0 + d1 - 8192.0) / 8192.0
+            e.express(2, -1.0, bend * e.bend_range())
+        }
+    } else if h.kind == EVENT_NOTE_EXPRESSION {
+        let x = std.ffi.Ptr<NoteExpressionEvent>.from_raw(addr).read()
+        let key = x.key.to_f64()
+        if x.expression_id == 2 { e.express(2, key, x.value) }
+        else if x.expression_id == 5 { e.express(1, key, x.value) }
+        else if x.expression_id == 6 { e.express(0, key, x.value) }
+    }
+}
+
+/// Render frames `from..to` into the first output bus: left, right, and left again for extras.
+/// The first input bus, if any, is summed to mono and fed to DOCK's external input.
+fn render_span(mut e: spacelab.engine.Engine, out: AudioBuffer, inp: AudioBuffer, from: u64, to: u64) needs { std.Unsafe } {
+    let left: [f32; 256] = [0.0; 256]
+    let right: [f32; 256] = [0.0; 256]
+    let ext: [f32; 256] = [0.0; 256]
+    let chans = std.ffi.Ptr<u64>.from_raw(out.data32)
+    let in_count = if inp.data32 != 0 { std.num.min(inp.channel_count.to_u64(), 2) } else { 0 }
+    loop (pos: u64 = from) {
+        if pos >= to { break }
+        let n = std.num.min(CHUNK, to - pos)
+        if in_count > 0 {
+            let ins = std.ffi.Ptr<u64>.from_raw(inp.data32)
+            let a = std.ffi.Ptr<f32>.from_raw(ins.read_at(0))
+            let b = std.ffi.Ptr<f32>.from_raw(ins.read_at(in_count - 1))
+            for i in 0..n { ext[i] = 0.5 * (a.read_at(pos + i) + b.read_at(pos + i)) }
+            e.render(mut left[0..n], mut right[0..n], ext[0..n])
+        } else {
+            e.render(mut left[0..n], mut right[0..n], [])
+        }
+        for c in 0..out.channel_count.to_u64() {
+            let ch = std.ffi.MutPtr<f32>.from_raw(chans.read_at(c))
+            if c == 1 {
+                for i in 0..n { ch.write_at(pos + i, right[i]) }
+            } else {
+                for i in 0..n { ch.write_at(pos + i, left[i]) }
+            }
+        }
+        continue(pos + n)
+    }
+}
+
+/// Audio thread: apply the cable edits the main thread queued, then publish the cable count.
+fn drain_edits(mut st: State) needs { std.Unsafe } {
+    if st.queue == 0 { return }
+    let q = std.ffi.MutPtr<u64>.from_raw(st.queue)
+    loop (taken: u64 = 0) {
+        if taken >= QUEUE_SLOTS { break }
+        let op = q.read_at(st.q_head)
+        if op == 0 { break }
+        let kind = op >> 32
+        let o = (op >> 16) & 0xFFFF
+        let i = op & 0xFFFF
+        if kind == 1 { let _ = st.engine.connect(o, i) }
+        else if kind == 2 { let _ = st.engine.disconnect(o, i) }
+        else if kind == 3 { st.engine.clear_cables() }
+        q.write_at(st.q_head, 0)
+        st.q_head = (st.q_head + 1) % QUEUE_SLOTS
+        continue(taken + 1)
+    }
+    q.write_at(QUEUE_COUNT, st.engine.shared.ncab)
+}
+
+/// Main thread: queue one cable edit. False when the queue is full. Touches only the queue.
+fn queue_edit(p: std.ffi.MutPtr<State>, kind: u64, o: u64, i: u64) -> bool needs { std.Unsafe } {
+    if p.is_null() { return false }
+    let addr = std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read()
+    if addr == 0 { return false }
+    let q = std.ffi.MutPtr<u64>.from_raw(addr)
+    let w = q.read_at(QUEUE_WRITER) % QUEUE_SLOTS
+    if q.read_at(w) != 0 { return false }
+    q.write_at(w, (kind << 32) | (o << 16) | i)
+    q.write_at(QUEUE_WRITER, (w + 1) % QUEUE_SLOTS)
+    true
+}
+
+@export("spl_plugin_process")
+pub fn plugin_process(mut st: State, p: Process) -> i32 {
+    provide { std.Unsafe } { provide { HostCall } {
+        drain_edits(mut st)
+        if p.transport != 0 {
+            let t = std.ffi.Ptr<Transport>.from_raw(p.transport).read()
+            if t.flags & 1 == 1 { st.engine.set_tempo(t.tempo) }
+        }
+        let frames = p.frames_count.to_u64()
+        let has_in = p.audio_inputs_count > 0 && p.audio_inputs != 0
+        let inp = if has_in { std.ffi.Ptr<AudioBuffer>.from_raw(p.audio_inputs).read() } else { AudioBuffer { data32: 0, data64: 0, channel_count: 0, latency: 0, constant_mask: 0 } }
+        let has_out = p.audio_outputs_count > 0 && p.audio_outputs != 0
+        let out = if has_out { std.ffi.Ptr<AudioBuffer>.from_raw(p.audio_outputs).read() } else { AudioBuffer { data32: 0, data64: 0, channel_count: 0, latency: 0, constant_mask: 0 } }
+        let can_render = has_out && out.data32 != 0
+        let events = if p.in_events != 0 { std.ffi.Ptr<EventList>.from_raw(p.in_events).read() } else { EventList { ctx: 0, size_fn: 0, get_fn: 0 } }
+        let count = if events.size_fn != 0 { HostCall.list_size(events.size_fn, p.in_events).to_u64() } else { 0 }
+        // Render up to each event's time, then apply it: sample-accurate notes and parameters.
+        let done: u64 = 0
+        for i in 0..count {
+            let addr = HostCall.list_get(events.get_fn, p.in_events, i.to_u32())
+            if addr != 0 {
+                let t = std.num.min(std.ffi.Ptr<EventHeader>.from_raw(addr).read().time.to_u64(), frames)
+                if t > done {
+                    if can_render { render_span(mut st.engine, out, inp, done, t) }
+                    done = t
+                }
+                apply_event(mut st.engine, addr)
+            }
+        }
+        if frames > done && can_render { render_span(mut st.engine, out, inp, done, frames) }
+        1   // CLAP_PROCESS_CONTINUE
+    } }
+}
+
+// ---- Audio and note ports -----------------------------------------------------------------
+
+@export("spl_audio_ports_count")
+pub fn audio_ports_count(st: State, is_input: bool) -> u32 {
+    1
+}
+
+@export("spl_audio_ports_get")
+pub fn audio_ports_get(st: State, index: u32, is_input: bool, mut info: AudioPortInfo) -> bool {
+    if index != 0 { return false }
+    info.id = if is_input { 1 } else { 0 }
+    put_text(mut info.name, if is_input { "Ext In" } else { "Main Out" })
+    info.flags = if is_input { 0 } else { 1 }      // CLAP_AUDIO_PORT_IS_MAIN on the output
+    info.channel_count = 2
+    info.port_type = c"stereo".as_ptr()
+    info.in_place_pair = 0xFFFFFFFF   // CLAP_INVALID_ID
+    true
+}
+
+@export("spl_note_ports_count")
+pub fn note_ports_count(st: State, is_input: bool) -> u32 {
+    if is_input { 1 } else { 0 }
+}
+
+@export("spl_note_ports_get")
+pub fn note_ports_get(st: State, index: u32, is_input: bool, mut info: NotePortInfo) -> bool {
+    if !is_input || index != 0 { return false }
+    info.id = 0
+    info.supported_dialects = 3     // CLAP notes and MIDI
+    info.preferred_dialect = 1      // CLAP notes
+    put_text(mut info.name, "Notes")
+    true
+}
+
+// ---- Parameters ---------------------------------------------------------------------------
+
+@export("spl_params_count")
+pub fn params_count(st: State) -> u32 { spacelab.engine.NP.to_u32() }
+
+@export("spl_params_info")
+pub fn params_info(st: State, index: u32, mut info: ParamInfo) -> bool {
+    let i = index.to_u64()
+    if i >= spacelab.engine.NP { return false }
+    info.id = index
+    info.flags = if spacelab.engine.PARAM_STEPPED[i] { 33 } else { 32 }   // automatable (+ stepped)
+    info.cookie = 0
+    put_text(mut info.name, spacelab.engine.param_name(i))
+    put_text(mut info.module, "")
+    info.min_value = 0.0
+    info.max_value = spacelab.engine.PARAM_MAX[i]
+    info.default_value = spacelab.engine.PARAM_DEFAULT[i]
+    true
+}
+
+@export("spl_params_value")
+pub fn params_value(st: State, id: u32, out: std.ffi.MutPtr<f64>) -> bool {
+    let i = id.to_u64()
+    if i >= spacelab.engine.NP || out.is_null() { return false }
+    provide { std.Unsafe } { out.write(st.engine.param(i)) }
+    true
+}
+
+@export("spl_params_to_text")
+pub fn params_to_text(st: State, id: u32, value: f64, mut out: [u8]) -> bool {
+    if id.to_u64() >= spacelab.engine.NP || out.len() == 0 { return false }
+    // Two decimals, written by hand: no allocation on any thread.
+    let neg = value < 0.0
+    let scaled = (std.f64.abs(value) * 100.0 + 0.5).to_u64()
+    let whole = scaled / 100
+    let frac = scaled % 100
+    let tmp: [u8; 32] = [0; 32]
+    let n: u64 = 0
+    tmp[n] = '0' + (frac % 10).to_u8()
+    n += 1
+    tmp[n] = '0' + (frac / 10).to_u8()
+    n += 1
+    tmp[n] = '.'
+    n += 1
+    loop (w: u64 = whole) {
+        tmp[n] = '0' + (w % 10).to_u8()
+        n += 1
+        if w < 10 { break }
+        continue(w / 10)
+    }
+    if neg {
+        tmp[n] = '-'
+        n += 1
+    }
+    let m = std.num.min(n, out.len() - 1)
+    for i in 0..m { out[i] = tmp[n - 1 - i] }
+    out[m] = 0
+    true
+}
+
+@export("spl_params_from_text")
+pub fn params_from_text(st: State, id: u32, text: std.ffi.CStr, out: std.ffi.MutPtr<f64>) -> bool {
+    if id.to_u64() >= spacelab.engine.NP || out.is_null() { return false }
+    let v = std.num.parse_f64((text.to_str() ?? "").trim()) catch { std.Malformed { .. } => { return false } }
+    provide { std.Unsafe } { out.write(v) }
+    true
+}
+
+@export("spl_params_flush")
+pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
+    if in_events == 0 { return }
+    provide { std.Unsafe } { provide { HostCall } {
+        let events = std.ffi.Ptr<EventList>.from_raw(in_events).read()
+        let count = HostCall.list_size(events.size_fn, in_events)
+        for i in 0..count.to_u64() {
+            let addr = HostCall.list_get(events.get_fn, in_events, i.to_u32())
+            if addr != 0 { apply_event(mut st.engine, addr) }
+        }
+    } }
+}
+
+// ---- State --------------------------------------------------------------------------------
+
+/// Saved state, always STATE_BYTES long: magic, control count, every control value, cable count,
+/// 256 cable (output, input) byte pairs, then thirty preset slots (used flags, then per slot its
+/// control values, cable count and cable pairs).
+const STATE_BYTES: u64 = 64278    // 2088 + 30 + 30 * (8 * 194 + 8 + 512)
+const BASE_BYTES: u64 = 2088      // 8 * (2 + 194 + 1) + 2 * 256
+const SLOT_BYTES: u64 = 2072
+
+fn put_word_at(mut data: [u8], off: u64, bits: u64) {
+    for b in 0..8 { data[off + b] = ((bits >> (8 * b)) & 0xFF).to_u8() }
+}
+
+fn word_at(data: [u8], off: u64) -> u64 {
+    loop (b: u64 = 0, acc: u64 = 0) {
+        if b >= 8 { break acc }
+        continue(b + 1, acc | (data[off + b].to_u64() << (8 * b)))
+    }
+}
+
+@export("spl_state_save")
+pub fn state_save(st: State, stream: u64) -> bool {
+    if stream == 0 { return false }
+    let data: [u8; 64278] = [0; 64278]
+    let np = spacelab.engine.NP
+    put_word_at(mut data, 0, STATE_MAGIC)
+    put_word_at(mut data, 8, np)
+    for i in 0..np { put_word_at(mut data, 16 + 8 * i, st.engine.param(i).to_bits()) }
+    put_word_at(mut data, 16 + 8 * np, st.engine.shared.ncab)
+    let base = 8 * (3 + np)
+    for c in 0..st.engine.shared.ncab {
+        data[base + 2 * c] = st.engine.shared.src[c]
+        data[base + 2 * c + 1] = st.engine.shared.dst[c]
+    }
+    for s in 0..30 {
+        data[BASE_BYTES + s] = st.engine.slot_used[s]
+        if st.engine.slot_used[s] == 1 {
+            let at = BASE_BYTES + 30 + s * SLOT_BYTES
+            for i in 0..np { put_word_at(mut data, at + 8 * i, st.engine.slot_params[s * np + i].to_bits()) }
+            put_word_at(mut data, at + 8 * np, st.engine.slot_ncab[s])
+            for c in 0..st.engine.slot_ncab[s] {
+                data[at + 8 * np + 8 + 2 * c] = st.engine.slot_src[s * 256 + c]
+                data[at + 8 * np + 8 + 2 * c + 1] = st.engine.slot_dst[s * 256 + c]
+            }
+        }
+    }
+    provide { std.Unsafe } { provide { HostCall } {
+        let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
+        loop (off: u64 = 0) {
+            if off >= STATE_BYTES { break true }
+            let wrote = HostCall.stream_write(s.io_fn, stream, data[off..STATE_BYTES])
+            if wrote <= 0 { break false }
+            continue(off + wrote.to_u64())
+        }
+    } }
+}
+
+@export("spl_state_load")
+pub fn state_load(mut st: State, stream: u64) -> bool {
+    if stream == 0 { return false }
+    let data: [u8; 64278] = [0; 64278]
+    let ok = provide { std.Unsafe } { provide { HostCall } {
+        let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
+        loop (off: u64 = 0) {
+            if off >= STATE_BYTES { break true }
+            let got = HostCall.stream_read(s.io_fn, stream, mut data[off..STATE_BYTES])
+            if got <= 0 { break false }
+            continue(off + got.to_u64())
+        }
+    } }
+    let np = spacelab.engine.NP
+    if !ok || word_at(data, 0) != STATE_MAGIC || word_at(data, 8) != np { return false }
+    let ncab = word_at(data, 16 + 8 * np)
+    if ncab > spacelab.engine.MAXC { return false }
+    for s in 0..30 {
+        if data[BASE_BYTES + s] > 1 { return false }
+        if data[BASE_BYTES + s] == 1 && word_at(data, BASE_BYTES + 30 + s * SLOT_BYTES + 8 * np) > spacelab.engine.MAXC { return false }
+    }
+    // Presets first: restoring the controls below must not trigger a stored button press.
+    for s in 0..30 {
+        st.engine.slot_used[s] = data[BASE_BYTES + s]
+        if data[BASE_BYTES + s] == 1 {
+            let at = BASE_BYTES + 30 + s * SLOT_BYTES
+            for i in 0..np { st.engine.slot_params[s * np + i] = std.f64.from_bits(word_at(data, at + 8 * i)) }
+            st.engine.slot_ncab[s] = word_at(data, at + 8 * np)
+            for c in 0..st.engine.slot_ncab[s] {
+                st.engine.slot_src[s * 256 + c] = data[at + 8 * np + 8 + 2 * c]
+                st.engine.slot_dst[s * 256 + c] = data[at + 8 * np + 8 + 2 * c + 1]
+            }
+        }
+    }
+    for i in 0..np { st.engine.restore_param(i, std.f64.from_bits(word_at(data, 16 + 8 * i))) }
+    st.engine.clear_cables()
+    let base = 8 * (3 + np)
+    for c in 0..ncab {
+        let _ = st.engine.connect(data[base + 2 * c].to_u64(), data[base + 2 * c + 1].to_u64())
+    }
+    provide { std.Unsafe } { drain_edits(mut st) }     // also publishes the new cable count
+    true
+}
+
+// ---- Patch editing (SpaceLab's own extension, "spacelab.patch/1") --------------------------
+// The editor calls these on the main thread at any time. Edits are queued and the audio thread
+// applies them at the start of its next block, so they never race with rendering.
+
+@export("spl_patch_connect")
+pub fn patch_connect(p: std.ffi.MutPtr<State>, output: u32, input: u32) -> bool {
+    if output.to_u64() >= spacelab.engine.NOUT || input.to_u64() >= spacelab.engine.NIN { return false }
+    provide { std.Unsafe } { queue_edit(p, 1, output.to_u64(), input.to_u64()) }
+}
+
+@export("spl_patch_disconnect")
+pub fn patch_disconnect(p: std.ffi.MutPtr<State>, output: u32, input: u32) -> bool {
+    if output.to_u64() >= spacelab.engine.NOUT || input.to_u64() >= spacelab.engine.NIN { return false }
+    provide { std.Unsafe } { queue_edit(p, 2, output.to_u64(), input.to_u64()) }
+}
+
+@export("spl_patch_clear")
+pub fn patch_clear(p: std.ffi.MutPtr<State>) -> bool {
+    provide { std.Unsafe } { queue_edit(p, 3, 0, 0) }
+}
+
+/// Cables in the patch as the audio thread last published it; queued edits are not counted yet.
+@export("spl_patch_count")
+pub fn patch_count(p: std.ffi.MutPtr<State>) -> u32 {
+    if p.is_null() { return 0 }
+    provide { std.Unsafe } {
+        let addr = std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read()
+        if addr == 0 { 0 } else { std.ffi.Ptr<u64>.from_raw(addr).read_at(QUEUE_COUNT).to_u32() }
+    }
+}
+
+/// Apply queued edits now. Only for when audio is not running (tests, offline hosts).
+@export("spl_patch_flush")
+pub fn patch_flush(mut st: State) {
+    provide { std.Unsafe } { drain_edits(mut st) }
+}

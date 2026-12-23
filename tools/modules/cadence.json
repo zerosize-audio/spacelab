@@ -1,0 +1,737 @@
+{
+ "id": "cadence",
+ "name": "CADENCE",
+ "reference": "251e",
+ "tag": "Four looping sequencers with per-stage timing",
+ "width": 640,
+ "sections": [
+  {
+   "title": "SEQUENCERS",
+   "rows": [
+    {
+     "type": "display",
+     "left": "A 01   B 01",
+     "right": "C 01   D 01"
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "RUN A",
+       "lit": true
+      },
+      {
+       "label": "EDIT A",
+       "lit": true
+      },
+      {
+       "label": "RUN B",
+       "lit": false
+      },
+      {
+       "label": "EDIT B",
+       "lit": false
+      },
+      {
+       "label": "RUN C",
+       "lit": false
+      },
+      {
+       "label": "EDIT C",
+       "lit": false
+      },
+      {
+       "label": "RUN D",
+       "lit": false
+      },
+      {
+       "label": "EDIT D",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "START A",
+       "dir": "in"
+      },
+      {
+       "label": "STOP A",
+       "dir": "in"
+      },
+      {
+       "label": "START B",
+       "dir": "in"
+      },
+      {
+       "label": "STOP B",
+       "dir": "in"
+      },
+      {
+       "label": "START C",
+       "dir": "in"
+      },
+      {
+       "label": "STOP C",
+       "dir": "in"
+      },
+      {
+       "label": "START D",
+       "dir": "in"
+      },
+      {
+       "label": "STOP D",
+       "dir": "in"
+      },
+      {
+       "label": "CLOCK CV",
+       "dir": "in"
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "PULSE A",
+       "dir": "out"
+      },
+      {
+       "label": "CV A",
+       "dir": "out"
+      },
+      {
+       "label": "PULSE B",
+       "dir": "out"
+      },
+      {
+       "label": "CV B",
+       "dir": "out"
+      },
+      {
+       "label": "PULSE C",
+       "dir": "out"
+      },
+      {
+       "label": "CV C",
+       "dir": "out"
+      },
+      {
+       "label": "PULSE D",
+       "dir": "out"
+      },
+      {
+       "label": "CV D",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "SEQUENCE + MASTER CLOCK",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "TEMPO",
+       "value": 0.39
+      },
+      {
+       "label": "DELAY",
+       "value": 0
+      },
+      {
+       "label": "CLOCK RATE",
+       "value": 0.5
+      },
+      {
+       "label": "CLOCK CV AMT",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "SYNC NEXT",
+       "lit": false
+      },
+      {
+       "label": "REVERSE",
+       "lit": false
+      },
+      {
+       "label": "COPY SEQ",
+       "lit": false
+      },
+      {
+       "label": "CLEAR SEQ",
+       "lit": false
+      },
+      {
+       "label": "END",
+       "lit": true
+      },
+      {
+       "label": "CYCLE",
+       "lit": true
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "NORMAL",
+       "lit": true
+      },
+      {
+       "label": "STEP",
+       "lit": false
+      },
+      {
+       "label": "JUMP",
+       "lit": false
+      },
+      {
+       "label": "SAMPLE",
+       "lit": false
+      },
+      {
+       "label": "DIRECT",
+       "lit": false
+      },
+      {
+       "label": "MIDI",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "STAGE",
+   "rows": [
+    {
+     "type": "display",
+     "left": "STAGE 01   1/8",
+     "right": "0.0 V  +00 c"
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "STAGE",
+       "value": 0
+      },
+      {
+       "label": "INTERVAL",
+       "value": 0.5
+      },
+      {
+       "label": "VOLTAGE",
+       "value": 0
+      },
+      {
+       "label": "CENTS",
+       "value": 0
+      },
+      {
+       "label": "LOOP END",
+       "value": 0
+      },
+      {
+       "label": "START COUNT",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "OFF",
+       "lit": false
+      },
+      {
+       "label": "TRIG",
+       "lit": false
+      },
+      {
+       "label": "1/4",
+       "lit": false
+      },
+      {
+       "label": "1/2",
+       "lit": true
+      },
+      {
+       "label": "3/4",
+       "lit": false
+      },
+      {
+       "label": "FULL",
+       "lit": false
+      }
+     ]
+    },
+    {
+     "type": "buttons",
+     "items": [
+      {
+       "label": "REST",
+       "lit": false
+      },
+      {
+       "label": "DOTTED",
+       "lit": false
+      },
+      {
+       "label": "TRIPLET",
+       "lit": false
+      },
+      {
+       "label": "LOOP START",
+       "lit": false
+      },
+      {
+       "label": "COPY STAGE",
+       "lit": false
+      },
+      {
+       "label": "PASTE STAGE",
+       "lit": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "RUN A",
+   "function": "Starts or stops sequencer A by hand, equivalent to a pulse at its start or stop input; lit while running.",
+   "range": "toggle",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "EDIT A",
+   "function": "Points the SEQUENCE and STAGE sections at sequencer A. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+   "range": "edit / follow",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "START A",
+   "function": "Start pulse for sequencer A. Meaning depends on the mode buttons; also releases an endless loop.",
+   "range": "pulse, rising edge (edge choice is SpaceLab's)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STOP A",
+   "function": "Stop pulse for sequencer A; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+   "range": "pulse, or CV (0 to 10 V assumed)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PULSE A",
+   "function": "Pulse output of sequencer A, one per sounding stage, length set by the pulse-length buttons.",
+   "range": "10 V attack, 5 V sustain (system convention)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV A",
+   "function": "Voltage output of sequencer A: current stage's VOLTAGE plus CENTS.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RUN B",
+   "function": "Starts or stops sequencer B by hand, equivalent to a pulse at its start or stop input; lit while running.",
+   "range": "toggle",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "EDIT B",
+   "function": "Points the SEQUENCE and STAGE sections at sequencer B. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+   "range": "edit / follow",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "START B",
+   "function": "Start pulse for sequencer B. Meaning depends on the mode buttons; also releases an endless loop.",
+   "range": "pulse, rising edge (edge choice is SpaceLab's)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STOP B",
+   "function": "Stop pulse for sequencer B; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+   "range": "pulse, or CV (0 to 10 V assumed)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PULSE B",
+   "function": "Pulse output of sequencer B, one per sounding stage, length set by the pulse-length buttons.",
+   "range": "10 V attack, 5 V sustain (system convention)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV B",
+   "function": "Voltage output of sequencer B: current stage's VOLTAGE plus CENTS.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RUN C",
+   "function": "Starts or stops sequencer C by hand, equivalent to a pulse at its start or stop input; lit while running.",
+   "range": "toggle",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "EDIT C",
+   "function": "Points the SEQUENCE and STAGE sections at sequencer C. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+   "range": "edit / follow",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "START C",
+   "function": "Start pulse for sequencer C. Meaning depends on the mode buttons; also releases an endless loop.",
+   "range": "pulse, rising edge (edge choice is SpaceLab's)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STOP C",
+   "function": "Stop pulse for sequencer C; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+   "range": "pulse, or CV (0 to 10 V assumed)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PULSE C",
+   "function": "Pulse output of sequencer C, one per sounding stage, length set by the pulse-length buttons.",
+   "range": "10 V attack, 5 V sustain (system convention)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV C",
+   "function": "Voltage output of sequencer C: current stage's VOLTAGE plus CENTS.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RUN D",
+   "function": "Starts or stops sequencer D by hand, equivalent to a pulse at its start or stop input; lit while running.",
+   "range": "toggle",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "EDIT D",
+   "function": "Points the SEQUENCE and STAGE sections at sequencer D. Pressing it again while active gives a read-only view that follows playback (lamp blinks).",
+   "range": "edit / follow",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "START D",
+   "function": "Start pulse for sequencer D. Meaning depends on the mode buttons; also releases an endless loop.",
+   "range": "pulse, rising edge (edge choice is SpaceLab's)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STOP D",
+   "function": "Stop pulse for sequencer D; in SAMPLE and DIRECT it is read as a stage-address voltage instead.",
+   "range": "pulse, or CV (0 to 10 V assumed)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PULSE D",
+   "function": "Pulse output of sequencer D, one per sounding stage, length set by the pulse-length buttons.",
+   "range": "10 V attack, 5 V sustain (system convention)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV D",
+   "function": "Voltage output of sequencer D: current stage's VOLTAGE plus CENTS.",
+   "range": "0 to 10 V",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CLOCK CV",
+   "function": "Modulates the master clock multiplier shared by all four sequencers.",
+   "range": "result limited to 0.5x to 1.5x",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "TEMPO",
+   "function": "Tempo of the edited sequence; each sequence has its own.",
+   "range": "6 to 300 BPM (product page says 10 to 250)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DELAY",
+   "function": "Wait between a start or sync event and stage 1. Fully down means none, which also changes start into resume-from-here.",
+   "range": "none, 0.01 to 0.99 s",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CLOCK RATE",
+   "function": "Scales the tempo of all four sequencers together; centre is exactly 1x.",
+   "range": "0.5x to 1.5x",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CLOCK CV AMT",
+   "function": "Bipolar depth for CLOCK CV; centre is zero.",
+   "range": "inverted to positive (scale undocumented)",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "SYNC NEXT",
+   "function": "Flags the selected stage: arriving there resets the following sequencer to stage 1. Any number of stages may be flagged.",
+   "range": "on / off per stage; A>B>C>D>A",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "REVERSE",
+   "function": "Plays the edited sequence from last stage to first.",
+   "range": "on / off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "COPY SEQ",
+   "function": "Copies the edited sequence: press, press the destination's EDIT button, press again to finish.",
+   "range": "momentary sequence",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CLEAR SEQ",
+   "function": "Restores a sequence to defaults: press, press the target's EDIT button, press again to finish.",
+   "range": "momentary sequence",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "END",
+   "function": "Makes the selected stage the last one of the sequence.",
+   "range": "one stage per sequence",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CYCLE",
+   "function": "Makes the sequence return to stage 1 after its last stage. Off means it plays once.",
+   "range": "on / off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "NORMAL",
+   "function": "Runs from the internal tempo; start and stop pulses run and halt it.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STEP",
+   "function": "External stepping: start goes one stage forward, stop one stage back.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "JUMP",
+   "function": "External stepping: start goes one stage forward, stop skips to the next loop-start stage, or to the beginning if none exists.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SAMPLE",
+   "function": "A start pulse samples the voltage at the stop input and goes to the matching stage.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DIRECT",
+   "function": "The voltage at the stop input continuously picks the stage; a start pulse holds the choice off.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "MIDI",
+   "function": "Follows host/MIDI clock and ignores the start and stop inputs.",
+   "range": "1 of 6 modes",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "STAGE",
+   "function": "Picks which stage is shown and edited.",
+   "range": "1 to 50 (guide v1.2 says 99)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "INTERVAL",
+   "function": "Time the selected stage lasts, as a note value.",
+   "range": "1/64 to 1/1 (product page starts at 1/32)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "VOLTAGE",
+   "function": "Output voltage of the selected stage.",
+   "range": "0.0 to 10 V in 0.1 V steps (one semitone at 1.2 V/oct)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CENTS",
+   "function": "Fine offset added to VOLTAGE.",
+   "range": "0 to 99 mV, about 1 cent per mV",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "LOOP END",
+   "function": "Marks the selected stage as a loop end and sets how often it sends playback back.",
+   "range": "off, 1 to 9, A (endless)",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "START COUNT",
+   "function": "How many times the selected loop-start stage is honoured before it is passed over.",
+   "range": "1 to 9, A (always)",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "OFF",
+   "function": "Selected stage sends no pulse; its voltage still changes.",
+   "range": "pulse length",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIG",
+   "function": "Attack-only pulse without sustain.",
+   "range": "pulse length; width undocumented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "1/4",
+   "function": "Pulse lasts a quarter of the stage interval.",
+   "range": "pulse length",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "1/2",
+   "function": "Pulse lasts half of the stage interval.",
+   "range": "pulse length",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "3/4",
+   "function": "Pulse lasts three quarters of the stage interval.",
+   "range": "pulse length",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "FULL",
+   "function": "Pulse lasts all of the stage interval.",
+   "range": "pulse length",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "REST",
+   "function": "Sets the interval to zero so the selected stage is skipped; pressing again brings the old interval back.",
+   "range": "on / off",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "DOTTED",
+   "function": "Lengthens the selected interval by half.",
+   "range": "x1.5; exclusive with TRIPLET",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "TRIPLET",
+   "function": "Shortens the selected interval to two thirds.",
+   "range": "x2/3; exclusive with DOTTED",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "LOOP START",
+   "function": "Marks the selected stage as a place loops return to.",
+   "range": "on / off per stage",
+   "source": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md"
+  },
+  {
+   "label": "COPY STAGE",
+   "function": "Arms stage copying; then touch the stage controls to be copied. Press again to finish.",
+   "range": "momentary sequence",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "PASTE STAGE",
+   "function": "Writes the chosen values to the stage selected with STAGE; hold while turning STAGE to fill a run of stages.",
+   "range": "momentary / hold",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  }
+ ],
+ "behaviour": [
+  "DATA MODEL: 4 independent sequencers. Per sequence: tempo, delay, reverse, mode, end stage, cycle. Per stage: interval index, none/dotted/triplet, rest flag, voltage, cents, pulse length, loop-start flag and count, loop-end count, sync-next flag. SpaceLab uses 50 stages; keep it a constant because sources disagree (50 vs 99).",
+  "STAGE TIME: seconds = note_fraction * modifier * 4 * 60 / (tempo * clock_mult), modifier 1, 1.5 or 2/3. Assumes the tempo counts quarter notes (not stated publicly).",
+  "MASTER CLOCK: one clock_mult for all four = clamp(CLOCK RATE + CLOCK CV AMT * CLOCK CV, 0.5, 1.5). Treat it as continuous: integrate phase and solve the crossing time so events stay exact when the CV moves. Do not latch it per stage. Apply it to internal tempo only, not to external stepping (SpaceLab choice).",
+  "STAGE ENTRY ORDER (same event time): update CV as a step, start the pulse, fire sync-next. No slew is documented. Setting CV before the pulse is a SpaceLab choice so sampled destinations see the new value.",
+  "PULSE: 1/4, 1/2, 3/4 and FULL are fractions of the actual stage time, so they follow the clock multiplier. TRIG is an attack without sustain. OFF is silent. Suggested levels: 10 V attack falling to 5 V sustain. With FULL, adjacent stages must still give a new 10 V attack.",
+  "NORMAL MODE: stop holds the current stage. Start with DELAY set goes to stage 1 and begins after the delay; start with no delay continues from the current stage. CYCLE and loop returns never apply DELAY. Sync resets do.",
+  "STEP: start = +1, stop = -1. JUMP: start = +1, stop = next loop-start stage or the beginning. Tempo does not advance these modes. For pulse length use the stage's nominal interval (SpaceLab choice).",
+  "SAMPLE: stage is chosen from the stop-input voltage at each start edge. DIRECT: it tracks the voltage continuously, and is held while start is high. Higher voltage means a higher stage. Suggested map: stage = 1 + floor(clamp(v,0,10)/10 * last_stage), limited to last_stage, with slight hysteresis in DIRECT.",
+  "MIDI: advance by host clock using the note intervals; ignore start and stop jacks.",
+  "END: after the last stage's interval, CYCLE on returns to stage 1; CYCLE off stops. Clear should leave a usable default; suggested: 8 stages, 1/8 notes, 0 V, half-length pulses, 120 BPM, CYCLE on.",
+  "LOOP END: when its stage finishes and its count is above 0, subtract 1 and go back to the nearest earlier loop-start that is still active, else stage 1. At 0, playback passes and the count reloads. So count N gives N returns and N+1 passes. A never runs out; a start pulse releases it.",
+  "LOOP START: its count drops each time it catches a return. At 0 it is dormant and the search continues to the next earlier start. This gives nested and shifting loop patterns. Suggested reload: when playback is sent back past the marker, and on any reset to stage 1.",
+  "One stage may hold at most one loop-start and one loop-end; both together repeat that single stage.",
+  "REVERSE: traversal runs from the last stage to stage 1 and loop-start / loop-end swap roles, so the count on the end marker becomes the start's count. Guide warns that reverse with sync is hard to predict; define: sync always resets the target to its own first-played stage.",
+  "SYNC NEXT: per-stage flag, chain A>B>C>D>A. The target goes to stage 1 and honours its DELAY. Rings are possible: give each sequencer at most one sync reset per event time.",
+  "REST: zero-length stages are skipped entirely, with no pulse and no CV change. If every reachable stage is a rest, halt instead of looping forever in zero time.",
+  "EDITING: works while running. Edits to the current stage: voltage at once, interval by rescheduling its end time (SpaceLab choice). When stopped, the output follows the stage being edited. Follow view tracks playback and blocks edits.",
+  "COPY/CLEAR: destination EDIT button blinks between the first and last press; a different button cancels (SpaceLab choice). Stage copy transfers only the parameters touched after arming.",
+  "PANEL MAPPING: push-knob functions on hardware become visible buttons or knobs here: six mode buttons, REST, CENTS, PASTE STAGE. Master-clock controls sit with SEQUENCE but act on all four sequencers; mark them GLOBAL in the UI.",
+  "SETTLED 2026-12-23 - Shared across voices. Teal lamps at the four pulse outputs show the running stage's pulses."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Modes, delay, stage parameters, loops, per-stage sync, clock range, pulse levels"
+  },
+  {
+   "title": "Buchla documentation site: 251e",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/251e",
+   "used_for": "Cross-check of the guide; states 50 stages"
+  },
+  {
+   "title": "Buchla documentation site: Buchla 251e",
+   "url": "https://buchlausa.github.io/buchla_doc/docs/200e/251e-md",
+   "used_for": "Jacks, buttons, loop marker rules, master clock CV with bipolar depth control"
+  },
+  {
+   "title": "Manufacturer product page",
+   "url": "https://buchla.com/product/251e/",
+   "used_for": "Alternate tempo and interval ranges, 50 stages, stopped editing"
+  },
+  {
+   "title": "SchneidersLaden listing",
+   "url": "https://schneidersladen.de/en/buchla-u.s.a.-251e-quad-sequential-voltage-source",
+   "used_for": "Independent confirmation of inputs, outputs, nested loops, 0.5 to 1.5 clock factor"
+  },
+  {
+   "title": "Sweetwater listing",
+   "url": "https://www.sweetwater.com/store/detail/251e--buchla-251e-quad-sequential-voltage-source-module",
+   "used_for": "Per-sequencer start/stop inputs and stage displays; conflicting stage counts"
+  }
+ ],
+ "open_questions": [
+  "Stage count: guide v1.2 says 99, product page and documentation site say 50, one retailer says both 50 and 100. 50 chosen.",
+  "Ranges differ: tempo 6-300 vs 10-250 BPM; shortest interval 1/64 vs 1/32; top voltage 10 vs 9.9 V. The wider guide values are used.",
+  "SYNC NEXT: the guide makes it a per-stage flag; one documentation page describes it as firing when the sequence returns to stage 1. Per-stage covers both.",
+  "Not documented: voltage-to-stage scaling for SAMPLE and DIRECT, whether DIRECT hold is level or edge based, clock CV scaling, trigger width, clear defaults.",
+  "Not explicit: what happens after the last stage with CYCLE off (stop is inferred), and what a start pulse does with no delay while already running (suggest ignore, except to release an endless loop).",
+  "Exact reload moment of loop-start counts, and loop order when start and end share a stage, are not fully specified.",
+  "Left out on purpose: preset storage and remote enable, which are system plumbing.",
+  "No step grid: the reference shows stage numbers, and a 128 px grid does not fit the height budget with every control kept."
+ ]
+}

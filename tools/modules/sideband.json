@@ -1,0 +1,403 @@
+{
+ "id": "sideband",
+ "name": "SIDEBAND",
+ "reference": "285e",
+ "tag": "Frequency shifter and balanced modulator",
+ "width": 480,
+ "sections": [
+  {
+   "title": "FREQUENCY SHIFTER",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "SHIFT",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "CV AMT",
+       "value": 0.5
+      },
+      {
+       "label": "FM AMT",
+       "value": 0.0
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "REF SOURCE",
+       "positions": [
+        "INT",
+        "EXT"
+       ],
+       "pos": 0
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "SIG IN",
+       "dir": "in"
+      },
+      {
+       "label": "REF IN",
+       "dir": "in"
+      },
+      {
+       "label": "SHIFT CV",
+       "dir": "in"
+      },
+      {
+       "label": "FM IN",
+       "dir": "in"
+      },
+      {
+       "label": "DOWN 1",
+       "dir": "out"
+      },
+      {
+       "label": "DOWN 2",
+       "dir": "out"
+      },
+      {
+       "label": "UP 1",
+       "dir": "out"
+      },
+      {
+       "label": "UP 2",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "BALANCED MODULATOR",
+   "rows": [
+    {
+     "type": "knobs",
+     "size": "big",
+     "items": [
+      {
+       "label": "CARRIER",
+       "value": 0.8
+      },
+      {
+       "label": "BLEND",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "knobs",
+     "size": "small",
+     "items": [
+      {
+       "label": "CAR CV AMT",
+       "value": 0.5
+      },
+      {
+       "label": "CAR FM AMT",
+       "value": 0.0
+      },
+      {
+       "label": "BLEND AMT",
+       "value": 0.5
+      }
+     ]
+    },
+    {
+     "type": "switches",
+     "items": [
+      {
+       "label": "CAR SOURCE",
+       "positions": [
+        "INT",
+        "EXT"
+       ],
+       "pos": 0
+      }
+     ]
+    },
+    {
+     "type": "jacks",
+     "items": [
+      {
+       "label": "MOD IN",
+       "dir": "in"
+      },
+      {
+       "label": "CAR IN",
+       "dir": "in"
+      },
+      {
+       "label": "CAR CV",
+       "dir": "in"
+      },
+      {
+       "label": "CAR FM",
+       "dir": "in"
+      },
+      {
+       "label": "BLEND CV",
+       "dir": "in"
+      },
+      {
+       "label": "RING 1",
+       "dir": "out"
+      },
+      {
+       "label": "RING 2",
+       "dir": "out"
+      },
+      {
+       "label": "BLEND 1",
+       "dir": "out"
+      },
+      {
+       "label": "BLEND 2",
+       "dir": "out"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "controls_doc": [
+  {
+   "label": "SHIFT",
+   "function": "Shifter: frequency of the internal reference, which is the number of Hz every partial is moved by. Inactive when REF SOURCE is EXT.",
+   "range": "1 Hz to 1 kHz (logarithmic taper is our choice)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CV AMT",
+   "function": "Shifter: attenuverter for the SHIFT CV jack; centre is off, left inverts.",
+   "range": "-1 to +1, zero at 0.5",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "FM AMT",
+   "function": "Shifter: depth of audio-rate modulation of the internal reference by the FM IN jack.",
+   "range": "zero to maximum; maximum deviation not documented",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "REF SOURCE",
+   "function": "Shifter: chooses the built-in sine or the REF IN jack as the reference.",
+   "range": "INT / EXT",
+   "source": "https://buchla.com/product/285e/"
+  },
+  {
+   "label": "SIG IN",
+   "function": "Shifter: programme signal to be shifted.",
+   "range": "audio",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "REF IN",
+   "function": "Shifter: external reference, heard only in EXT; may be a sine or any complex signal.",
+   "range": "audio",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "SHIFT CV",
+   "function": "Shifter: control voltage for the internal reference frequency, scaled by CV AMT.",
+   "range": "scaling not documented",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "FM IN",
+   "function": "Shifter: modulating signal for the internal reference, scaled by FM AMT.",
+   "range": "audio",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "DOWN 1",
+   "function": "Shifter: lower sideband (signal minus reference).",
+   "range": "audio",
+   "source": "https://buchla.com/product/285e/"
+  },
+  {
+   "label": "DOWN 2",
+   "function": "Shifter: second copy of the lower sideband output.",
+   "range": "identical to DOWN 1",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "UP 1",
+   "function": "Shifter: upper sideband (signal plus reference), available at the same time as DOWN.",
+   "range": "audio",
+   "source": "https://buchla.com/product/285e/"
+  },
+  {
+   "label": "UP 2",
+   "function": "Shifter: second copy of the upper sideband output.",
+   "range": "identical to UP 1",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "CARRIER",
+   "function": "Modulator: frequency of its own internal reference sine, separate from the shifter's. Inactive when CAR SOURCE is EXT.",
+   "range": "1 Hz to 1 kHz (logarithmic taper is our choice)",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "BLEND",
+   "function": "Modulator: depth sweep heard at the BLEND outputs, from untouched input through amplitude modulation to full ring modulation.",
+   "range": "0 = dry, 1 = same as RING",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "CAR CV AMT",
+   "function": "Modulator: attenuverter for the CAR CV jack.",
+   "range": "-1 to +1, zero at 0.5",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "CAR FM AMT",
+   "function": "Modulator: depth of modulation of the internal reference by the CAR FM jack.",
+   "range": "zero to maximum; maximum deviation not documented",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "BLEND AMT",
+   "function": "Modulator: attenuverter for the BLEND CV jack.",
+   "range": "-1 to +1, zero at 0.5",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "CAR SOURCE",
+   "function": "Modulator: chooses its internal sine or the CAR IN jack as the reference.",
+   "range": "INT / EXT",
+   "source": "https://buchla.com/product/285e/"
+  },
+  {
+   "label": "MOD IN",
+   "function": "Modulator: signal input; also the dry side of BLEND.",
+   "range": "audio",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CAR IN",
+   "function": "Modulator: external reference, heard only in EXT; any waveform.",
+   "range": "audio",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "CAR CV",
+   "function": "Modulator: control voltage for the internal reference frequency, scaled by CAR CV AMT.",
+   "range": "scaling not documented",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "CAR FM",
+   "function": "Modulator: modulating signal for the internal reference, scaled by CAR FM AMT.",
+   "range": "audio",
+   "source": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter"
+  },
+  {
+   "label": "BLEND CV",
+   "function": "Modulator: control voltage added to the BLEND position, scaled by BLEND AMT.",
+   "range": "scaling not documented",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "RING 1",
+   "function": "Modulator: fixed full ring modulation, unaffected by BLEND.",
+   "range": "audio",
+   "source": "https://buchla.com/product/285e/"
+  },
+  {
+   "label": "RING 2",
+   "function": "Modulator: second copy of the ring output.",
+   "range": "identical to RING 1",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  },
+  {
+   "label": "BLEND 1",
+   "function": "Modulator: output that follows BLEND and its CV.",
+   "range": "audio",
+   "source": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf"
+  },
+  {
+   "label": "BLEND 2",
+   "function": "Modulator: second copy of the blend output.",
+   "range": "identical to BLEND 1",
+   "source": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf"
+  }
+ ],
+ "behaviour": [
+  "DOCUMENTED: two independent processors, each with its own signal input, internal sine reference, FM input, frequency CV and INT/EXT choice. They share no control.",
+  "DOCUMENTED: both internal references cover about 1 Hz to 1 kHz. In EXT the internal oscillator, its frequency knob, CV and FM have no effect on the outputs.",
+  "DOCUMENTED: UP and DOWN are simultaneous. A shift adds a constant number of Hz to each partial, so harmonic ratios are not preserved (this is not pitch transposition).",
+  "MATHS, INT: let x be SIG IN, xh its Hilbert transform (cos becomes sin), phi the reference phase with dphi/dt = 2*pi*f(t). UP = x*cos(phi) - xh*sin(phi). DOWN = x*cos(phi) + xh*sin(phi). For x = cos(wt) these give cos(wt+phi) and cos(wt-phi).",
+  "MATHS, EXT: with reference r and its Hilbert transform rh, UP = x*r - xh*rh and DOWN = x*r + xh*rh. Every pair of partials then yields only its sum in UP and only its difference in DOWN. Output level follows the level of r.",
+  "CHECK: UP + DOWN = 2*x*r, so half their sum must equal ring modulation of the same phase-network-filtered signals; useful as a unit test.",
+  "THROUGH ZERO: when the shift exceeds a partial's frequency, that partial passes 0 Hz in DOWN and rises again with inverted phase (500 Hz shifted down by 700 Hz is heard at 200 Hz). Do not clamp.",
+  "MATHS, modulator: RING = x*r. BLEND output = x*((1-b) + b*r) with b = clamp(BLEND + a*cv, 0, 1), a the bipolar BLEND AMT. b=0 is dry, b=0.5 is full-depth AM at half level, b=1 equals RING. The endpoints and the AM region are documented; this exact linear law is our choice.",
+  "SUGGESTED frequency law: f = 1 Hz * 1000^knob, with CV added in the exponent and FM added linearly in Hz, allowed to go negative (through-zero). At negative f, UP and DOWN exchange roles.",
+  "SUGGESTED continuous-time shifter: approximate the Hilbert pair with two parallel chains of first-order all-pass sections, 90 degrees apart over roughly 20 Hz to 20 kHz. Each section is a linear ODE, so its state can be advanced exactly for a polynomial input segment (polynomial plus exponential terms), then refitted to the tick polynomial. In EXT run the reference through an identical pair, so both have matching phase treatment. In INT take sin and cos directly from the phase.",
+  "EVENTS: an ideal Hilbert transform has a logarithmic singularity at a step, but an all-pass chain passes a step as a finite step. Input jump events therefore stay at their exact time in UP and DOWN, with size dx*(cx*cos(phi) -/+ sx*sin(phi)) at the event time, where cx and sx are the high-frequency gains (+1 or -1) of the two chains. In the modulator the RING jump is r*dx + x*dr + dx*dr. Derivative jumps follow the product rule.",
+  "PRODUCTS: multiplying degree m and n polynomials gives degree m+n, so refit after each product or carry the higher degree. Sum frequencies can exceed the audible band; band-limit when converting to samples.",
+  "DC: the phase network cannot separate sidebands at or near DC, so DC on SIG IN would leak the reference to UP and DOWN. Suggest removing DC inside the shifter only. Keep the modulator DC-coupled, so a steady voltage on CAR IN acts as a gain control for MOD IN.",
+  "An ideal multiplier is silent when either input is silent. No carrier-leak emulation or squelch is documented, so none is specified.",
+  "The two copies of each output carry the same signal; compute once. A shift of a few Hz with DOWN and UP sent to opposite sides gives a wide, moving stereo image.",
+  "SETTLED 2026-12-23 - Per voice."
+ ],
+ "sources": [
+  {
+   "title": "200e User's Guide v1.2 (manufacturer)",
+   "url": "https://buchla.com/guides/200e_Users_Guide_v1.2.pdf",
+   "used_for": "Two processors, reference ranges, FM, external reference, voltage-controlled panning output"
+  },
+  {
+   "title": "285e product page (manufacturer)",
+   "url": "https://buchla.com/product/285e/",
+   "used_for": "Simultaneous up/down outputs, INT/EXT reference, separate ring output, independence of sections"
+  },
+  {
+   "title": "KMR Audio 285e retail page",
+   "url": "https://www.kmraudio.com/products/buchla-285e-frequency-shifter",
+   "used_for": "Published product photograph, read only as an inventory of controls, jacks and switches; no layout reproduced"
+  },
+  {
+   "title": "285t manual (Tiptop Audio, licensed Eurorack version)",
+   "url": "https://analoguehaven.com/tiptop-audio/285t/manual.pdf",
+   "used_for": "Sweep from dry through AM to ring, attenuverters, paired outputs, CV and FM acting on INT only. Related module, not the 285e itself"
+  },
+  {
+   "title": "SchneidersLaden 285e page",
+   "url": "https://schneidersladen.de/en/buchla-u.s.a.-285e-frequency-shifter-balanced-modulator",
+   "used_for": "Independent confirmation of separate internal oscillators, CV/FM and the depth sweep"
+  },
+  {
+   "title": "Perfect Circuit: Frequency Shifters",
+   "url": "https://www.perfectcircuit.com/signal/frequency-shifters",
+   "used_for": "Single-sideband principle, through-zero behaviour, original 285 having a through-zero reference"
+  }
+ ],
+ "open_questions": [
+  "Frequency CV scaling and maximum FM deviation are not published; choose to match other SpaceLab oscillators.",
+  "Whether the 285e internal references run through zero under FM is not stated. A review says so of the older 285; we suggest through-zero.",
+  "The exact BLEND curve and level compensation are not published; a linear law is proposed.",
+  "Sideband rejection, usable input bandwidth, carrier leakage and DC coupling are not published.",
+  "The guide gives the internal range as 1 Hz to 1 kHz; the related 285t manual gives 0 to 1 kHz. We follow the guide.",
+  "One retailer implies both sections share an internal generator; the guide, another retailer and the panel photograph indicate two independent ones. We use two.",
+  "Behaviour of an unpatched EXT reference (silence or a normalled source) is not documented; silence assumed.",
+  "Left out: remote enable, its indicator, preset storage and firmware-selection functions."
+ ]
+}

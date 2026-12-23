@@ -1,0 +1,273 @@
+namespace spacelab.engine
+
+/// A zeroed engine on the stack, initialised the way the plugin does it.
+fn fresh(mut e: Engine) { e.init(48000.0) }
+
+fn blank() -> Engine {
+    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], hx_pm: 0.0, hx_p: 0.0, pr_pm: 0.0, pr_p: 0.0, rng: 1,
+        pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 32], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
+        ap_g: [0.0; 4], ap_l1: [0.0; 4], ap_l2: [0.0; 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
+    Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
+        shared: Shared { sr2: 0.0, params: [0.0; 194], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], ptab: [0.0; 4096], cad_out: [0.0; 8], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
+        hb: [0.0; 15], ring_l: [0.0; 16], ring_r: [0.0; 16], ring_pos: 0, cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_left: [1; 4], cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0,
+        held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
+        slot_used: [0; 30], slot_params: [0.0; 5820], slot_src: [0; 7680], slot_dst: [0; 7680], slot_ncab: [0; 30] }
+}
+
+fn peak(xs: [f32]) -> f64 {
+    let m: f64 = 0.0
+    for x in xs { m = std.f64.max(m, std.f64.abs(x.to_f64())) }
+    m
+}
+
+test "the init patch has three cables and refuses duplicates" {
+    let e = blank()
+    fresh(mut e)
+    assert e.shared.ncab == 3
+    assert !e.connect(O_HELIX_MAIN_WAVE, I_APERTURE_IN_A)
+    assert e.connect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    assert e.shared.need[1] == 1
+    assert e.disconnect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    assert e.shared.need[1] == 0
+    assert !e.disconnect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    assert !e.connect(NOUT, 0)
+    assert !e.connect(0, NIN)
+}
+
+test "silent until a note, sounding while held, silent after release" {
+    let e = blank()
+    fresh(mut e)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    e.render(mut l, mut r, [])
+    assert peak(l) == 0.0
+    e.note_on(69.0, 0.9)
+    for k in 0..40 { e.render(mut l, mut r, []) }
+    assert peak(l) > 0.05
+    assert peak(l) < 1.0
+    e.note_off(69.0, 0.5)
+    for k in 0..800 { e.render(mut l, mut r, []) }
+    assert peak(l) < 1.0e-4
+}
+
+test "controls clamp to their range and stepped ones round" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(K_HELIX_TIMBRE, 7.0)
+    assert e.param(K_HELIX_TIMBRE) == 1.0
+    e.set_param(K_HELIX_TIMBRE, -3.0)
+    assert e.param(K_HELIX_TIMBRE) == 0.0
+    e.set_param(S_HELIX_RANGE, 1.4)
+    assert e.param(S_HELIX_RANGE) == 1.0
+    e.set_param(NP, 1.0)
+    assert e.param(NP) == 0.0
+}
+
+test "four notes take four voices and a fifth steals one" {
+    let e = blank()
+    fresh(mut e)
+    e.note_on(60.0, 0.8)
+    e.note_on(64.0, 0.8)
+    e.note_on(67.0, 0.8)
+    e.note_on(71.0, 0.8)
+    let held: u64 = 0
+    for v in 0..VOICES { if e.voices[v].gate > 0.5 { held += 1 } }
+    assert held == 4
+    e.note_on(74.0, 0.8)
+    let found = false
+    for v in 0..VOICES { if e.voices[v].key == 74.0 { found = true } }
+    assert found
+}
+
+test "every module stays finite with a dense patch and extreme controls" {
+    let e = blank()
+    fresh(mut e)
+    let _ = e.connect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    let _ = e.connect(O_PRISM_OUT_1, I_SIDEBAND_SIG_IN)
+    let _ = e.connect(O_SIDEBAND_UP_1, I_DOCK_IN_3)
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_SIDEBAND_MOD_IN)
+    let _ = e.connect(O_SIDEBAND_RING_1, I_APERTURE_IN_B)
+    let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_4)
+    let _ = e.connect(O_CADENCE_CV_A, I_HELIX_MAIN_CV)
+    let _ = e.connect(O_FLUX_HOLD_A, I_FLUX_FRQ_CV_A)
+    let _ = e.connect(O_HELIX_MOD_WAVE, I_HELIX_MAIN_FM)
+    let _ = e.connect(O_APERTURE_OUT_A, I_HELIX_MOD_FM)     // feedback through the gate
+    for i in 0..NP {
+        if !PARAM_STEPPED[i] { e.set_param(i, 1.0) }
+    }
+    e.note_on(40.0, 1.0)
+    e.note_on(90.0, 1.0)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    for k in 0..60 {
+        e.render(mut l, mut r, [])
+        for x in l { assert std.f64.is_finite(x.to_f64()) }
+        for x in r { assert std.f64.is_finite(x.to_f64()) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn render_once(mut e: Engine, mut l: [f32], mut r: [f32]) { e.render(mut l, mut r, []) }
+
+test "rendering never allocates" {
+    let e = blank()
+    fresh(mut e)
+    let _ = e.connect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    let _ = e.connect(O_PRISM_OUT_1, I_DOCK_IN_3)
+    e.note_on(57.0, 0.7)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    render_once(mut e, mut l, mut r)
+    assert peak(l) > 0.0
+}
+
+fn run(mut e: Engine, blocks: u64) -> f64 {
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let m: f64 = 0.0
+    for k in 0..blocks {
+        e.render(mut l, mut r, [])
+        m = std.f64.max(m, peak(l))
+    }
+    m
+}
+
+test "the limiter keeps a hot patch inside full scale" {
+    let e = blank()
+    fresh(mut e)
+    for c in 0..5 { let _ = e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_2 + c) }
+    for c in 0..6 { e.set_param(K_DOCK_LEVEL_1 + c, 1.0) }
+    e.set_param(K_APERTURE_LEVEL_A, 1.0)
+    e.note_on(50.0, 1.0)
+    e.note_on(57.0, 1.0)
+    e.note_on(62.0, 1.0)
+    e.note_on(66.0, 1.0)
+    let m = run(mut e, 60)
+    assert m > 0.8
+    assert m <= 1.0
+}
+
+test "a preset slot stores and recalls controls and cables" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(K_HELIX_TIMBRE, 0.9)
+    let _ = e.connect(O_FLUX_OUT_A, I_DOCK_IN_2)
+    e.set_param(K_RELAY_PRESET, 3.0 / 29.0)
+    e.set_param(B_RELAY_STORE, 1.0)
+    assert e.param(B_RELAY_STORE) == 0.0
+    e.set_param(K_HELIX_TIMBRE, 0.1)
+    e.clear_cables()
+    e.set_param(B_RELAY_RECALL, 1.0)
+    assert e.param(K_HELIX_TIMBRE) == 0.9
+    assert e.shared.ncab == 4
+    // An empty slot changes nothing.
+    e.set_param(K_RELAY_PRESET, 10.0 / 29.0)
+    e.set_param(B_RELAY_RECALL, 1.0)
+    assert e.param(K_HELIX_TIMBRE) == 0.9
+    // RESET returns to the starting patch.
+    e.set_param(B_RELAY_RESET, 1.0)
+    assert e.shared.ncab == 3
+    assert e.param(K_HELIX_TIMBRE) == 0.25
+}
+
+test "the arpeggiator steps through held notes and stops when they are released" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(B_VECTOR_ARP_ON, 1.0)
+    e.set_param(S_VECTOR_CLOCK, 1.0)       // FREE
+    e.set_param(K_VECTOR_RATE, 0.9)        // fast
+    e.set_param(K_VECTOR_GATE, 0.5)
+    e.note_on(60.0, 0.8)
+    e.note_on(64.0, 0.8)
+    e.note_on(67.0, 0.8)
+    assert e.nheld == 3
+    let seen: [bool; 3] = [false; 3]
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    for k in 0..400 {
+        e.render(mut l, mut r, [])
+        if e.arp_key == 60.0 { seen[0] = true }
+        if e.arp_key == 64.0 { seen[1] = true }
+        if e.arp_key == 67.0 { seen[2] = true }
+    }
+    assert seen[0] && seen[1] && seen[2]
+    assert e.arp_step > 3
+    e.note_off(60.0, 0.0)
+    e.note_off(64.0, 0.0)
+    e.note_off(67.0, 0.0)
+    assert e.nheld == 0
+    let _ = run(mut e, 4)
+    assert e.arp_key < 0.0
+    for v in 0..VOICES { assert e.voices[v].gate < 0.5 }
+}
+
+test "hold keeps the notes until a new key replaces them" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(B_VECTOR_ARP_ON, 1.0)
+    e.set_param(B_VECTOR_HOLD, 1.0)
+    e.note_on(60.0, 0.8)
+    e.note_on(64.0, 0.8)
+    e.note_off(60.0, 0.0)
+    e.note_off(64.0, 0.0)
+    assert e.nheld == 2
+    e.note_on(72.0, 0.8)
+    assert e.nheld == 1
+    assert e.held[0] == 72.0
+}
+
+test "pitch bend moves the note pitch and the BEND output" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(K_VECTOR_SMOOTH, 0.0)
+    e.note_on(69.0, 0.8)
+    e.express(2, -1.0, 2.0)
+    let _ = run(mut e, 20)
+    let v = e.voices[0]
+    assert std.f64.abs(v.out[O_VECTOR_BEND] - 0.2) < 1.0e-3
+    assert std.f64.abs(v.out[O_RELAY_PITCH_E] - 1.1) < 1.0e-3     // A4 is 0.9 V, plus two semitones
+}
+
+test "quadrature walks the pair in four stages" {
+    let e = blank()
+    fresh(mut e)
+    e.set_param(B_ARC_QUAD_AB, 1.0)
+    e.set_param(B_ARC_TRANS_A, 1.0)
+    e.set_param(B_ARC_SUST_A, 0.0)
+    for k in 0..4 { e.set_param(K_ARC_ATTACK_A + k, 0.2) }
+    e.note_on(60.0, 0.8)
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let order: [u64; 5] = [0; 5]
+    let n: u64 = 0
+    let both = false
+    for k in 0..400 {
+        e.render(mut l, mut r, [])
+        let q = e.voices[0].arc_quad[0]
+        if n < 5 && (n == 0 || order[n - 1] != q) {
+            order[n] = q
+            n += 1
+        }
+        if e.voices[0].arc_env[0] > 0.9 && e.voices[0].arc_env[1] > 0.99 { both = true }     // the first holds while the second peaks
+    }
+    assert order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 4 && order[4] == 0
+    assert both
+}
+
+test "the sequencer advances on its clock and reverses" {
+    let e = blank()
+    fresh(mut e)
+    let _ = e.connect(O_CADENCE_CV_A, I_HELIX_MAIN_CV)
+    e.set_param(K_CADENCE_TEMPO, 1.0)
+    e.set_param(K_CADENCE_CLOCK_RATE, 1.0)
+    e.set_param(K_CADENCE_LOOP_END, 3.0 / 15.0)     // four stages
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let max_stage: u64 = 0
+    for k in 0..400 {
+        e.render(mut l, mut r, [])
+        max_stage = std.num.max(max_stage, e.cad_stage[0])
+    }
+    assert max_stage == 3
+    assert e.shared.cad_out[1] == e.cad_table[e.cad_stage[0]]
+}

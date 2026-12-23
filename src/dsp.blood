@@ -1,0 +1,52 @@
+/// Scalar DSP building blocks. No allocation, no services.
+namespace spacelab.dsp
+
+pub const TAU: f64 = 6.283185307179586
+
+/// Soft cell clip used by the wave folder (C2-continuous, saturates at |u| = 3).
+@inline
+fn cell_clip(u: f64) -> f64 {
+    let uc = std.f64.clamp(u, -3.0, 3.0)
+    let u2 = uc * uc
+    uc * (27.0 + u2) / (27.0 + 9.0 * u2)
+}
+
+@inline
+fn cell(x: f64, threshold: f64, slope: f64, weight: f64) -> f64 {
+    let pos = std.f64.max(x - threshold, 0.0) * slope
+    let neg = std.f64.min(x + threshold, 0.0) * slope
+    weight * (cell_clip(pos) + cell_clip(neg))
+}
+
+/// Five-cell wave folder, ported from CB-SPMP's fold function (same cell table).
+/// HELIX needs its own table (see the spec's "Measured from recordings"); this is the placeholder.
+pub fn fold(x: f64) -> f64 {
+    let acc = 0.45 * x
+        + cell(x, 1.0, 2.6, -1.85)
+        + cell(x, 2.15, 2.4, 1.75)
+        + cell(x, 3.45, 2.3, -1.70)
+        + cell(x, 4.85, 2.2, 1.65)
+        + cell(x, 6.35, 2.1, -1.60)
+    cell_clip(0.55 * acc)
+}
+
+/// Attack and decay time law from the ARC spec: 1 ms to 30 ms over the first 37.5% of travel,
+/// then 30 ms to 10 s exponentially.
+pub fn arc_time(x: f64) -> f64 {
+    let v = std.f64.clamp(x, 0.0, 1.0)
+    if v <= 0.375 {
+        0.001 + 0.029 * (v / 0.375)
+    } else {
+        0.03 * std.f64.pow(10.0 / 0.03, (v - 0.375) / 0.625)
+    }
+}
+
+/// One-pole smoothing coefficient for a time constant in seconds at sample rate `sr`.
+pub fn tc_coef(tc: f64, sr: f64) -> f64 {
+    1.0 - std.f64.exp(-1.0 / (tc * sr))
+}
+
+/// Frequency of a pitch given as MIDI note number (69 = 440 Hz).
+pub fn note_hz(note: f64) -> f64 {
+    440.0 * std.f64.exp2((note - 69.0) / 12.0)
+}
