@@ -143,7 +143,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 
 The rule is everything in Blood. These are the exceptions.
 
-1. `shim/clap_tables.c`: about 100 lines, no headers, no logic beyond one string compare and
+1. `shim/clap_tables.c`, compiled by `scripts/build.sh`: about 100 lines, no headers, no logic beyond one string compare and
    copying the plugin path. A host finds a CLAP plugin through the exported data symbol
    `clap_entry` and constant tables of function pointers. Blood 0.0.19 exports functions, not
    data. Every function in those tables is Blood.
