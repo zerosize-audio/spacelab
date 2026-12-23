@@ -1,0 +1,137 @@
+namespace spacelab.cbexact
+
+fn line(phi: f64, w: f64) -> PhasePoly { unit([phi, w, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+fn one(g: PhasePoly) -> [PhasePoly; 8] { [g; 8] }
+
+/// The size of the component at `bin` cycles per 4096 samples.
+fn component(y: [f64; 4096], bin: u64) -> f64 {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for n in 0..4096 {
+        let a = 2.0 * std.f64.PI * (bin * n % 4096).to_f64() / 4096.0
+        re += y[n] * std.f64.cos(a)
+        im += y[n] * std.f64.sin(a)
+    }
+    std.f64.hypot(re, im) / 2048.0
+}
+
+/// 4096 ticks of `shape` at 563 cycles per 4096 ticks, through the projector. With `ratio` not
+/// zero the oscillator runs that many times faster and is hard-synced to one at the base rate.
+fn run(shape: Shape, ratio: f64) -> [f64; 4096] {
+    let p = spacelab.exco.projector()
+    let y: [f64; 4096] = [0.0; 4096]
+    let mu: [f64; 16] = [0.0; 16]
+    let w = 563.0 / 4096.0
+    let lead: f64 = 0.3
+    let phase: f64 = 0.3
+    for n in 0..4160u64 {
+        let sync: Sync = no_sync()
+        if ratio != 0.0 {
+            sync = sync_events(one(line(lead, w)), 1, 0.0, true)
+            lead = lead + w
+            lead = lead - std.f64.floor(lead)
+        }
+        let rate = if ratio != 0.0 { w * ratio } else { w }
+        let end = project_tick(one(line(phase, rate)), 1, shape, sync, mut mu)
+        phase = end - std.f64.floor(end)
+        let v = p.push(mu)
+        if n >= 64 { y[n - 64] = v }
+    }
+    y
+}
+
+test "a saw's moments are its integrals, with and without a wrap" {
+    let mu: [f64; 16] = [0.0; 16]
+    let end = project_tick(one(line(0.25, 0.4)), 1, saw(), no_sync(), mut mu)
+    assert std.f64.abs(end - 0.65) < 1.0e-15
+    assert std.f64.abs(mu[0] + 0.1) < 1.0e-14
+    assert std.f64.abs(mu[1] - 0.8 / 6.0) < 1.0e-14
+    for d in 2..16 { assert std.f64.abs(mu[d]) < 1.0e-12 }       // a line has no higher moments, to rounding
+    // phase 0.8 + 0.5 u wraps at u = 0.4
+    let _ = project_tick(one(line(0.8, 0.5)), 1, saw(), no_sync(), mut mu)
+    assert std.f64.abs(mu[0] + 0.1) < 1.0e-14
+    // and running backwards through zero
+    let _ = project_tick(one(line(0.2, -0.5)), 1, saw(), no_sync(), mut mu)
+    let fwd: [f64; 16] = [0.0; 16]
+    let _ = project_tick(one(line(0.7, 0.5)), 1, saw(), no_sync(), mut fwd)
+    // the same stretch of phase walked the other way has the mirrored moments
+    for d in 0..16 { assert std.f64.abs(mu[d] - (if d % 2 == 0 { fwd[d] } else { -fwd[d] })) < 1.0e-13 }
+}
+
+test "a phase polynomial moves to another part of the tick unchanged" {
+    let g = hermite(0.1, 0.3, 0.2, 0.55, 0.5, -0.1)
+    let h = g.on_domain(0.25, 4.0)
+    for i in 0..5 {
+        let u = 0.25 + 0.05 * i.to_f64()
+        assert std.f64.abs(g.eval(u) - h.eval(u)) < 1.0e-14
+        assert std.f64.abs(g.rate(u) - h.rate(u)) < 1.0e-13
+    }
+    assert std.f64.abs(g.eval(1.0) - 0.55) < 1.0e-14 && std.f64.abs(g.rate(1.0) - 0.5) < 1.0e-13
+}
+
+test "a leader's wraps are the follower's sync events" {
+    let s = sync_events(one(line(0.7, 0.5)), 1, 0.25, true)
+    assert s.n == 1 && std.f64.abs(s.u[0] - 0.6) < 1.0e-14 && s.phi[0] == 0.25
+    // backwards through zero counts only when asked
+    assert sync_events(one(line(0.2, -0.5)), 1, 0.0, true).n == 0
+    assert sync_events(one(line(0.2, -0.5)), 1, 0.0, false).n == 1
+}
+
+test "the saw has its harmonics and no aliases" {
+    let y = run(saw(), 0.0)
+    assert std.f64.abs(component(y, 563) - 2.0 / std.f64.PI) < 1.0e-6
+    assert std.f64.abs(component(y, 1126) - 1.0 / std.f64.PI) < 1.0e-6
+    assert component(y, 408) < 1.0e-7          // where the eighth harmonic would fold to
+    assert component(y, 100) < 1.0e-7
+}
+
+test "the pulse has its harmonics and no aliases, and a balanced one no DC" {
+    let y = run(pulse(level(0.3), level(1.0), false), 0.0)
+    assert std.f64.abs(component(y, 563) - 4.0 / std.f64.PI * std.f64.sin(0.3 * std.f64.PI)) < 1.0e-6
+    assert component(y, 408) < 1.0e-7
+    let z = run(pulse(level(0.3), level(1.0), true), 0.0)
+    assert component(z, 0) < 1.0e-9
+    assert std.f64.abs(component(z, 563) - 4.0 / std.f64.PI * std.f64.sin(0.3 * std.f64.PI)) < 1.0e-6
+}
+
+test "the triangle and the sine have their sizes and no aliases" {
+    let y = run(triangle(level(0.5)), 0.0)
+    assert std.f64.abs(component(y, 563) - 8.0 / (std.f64.PI * std.f64.PI)) < 1.0e-6
+    assert component(y, 971) < 1.0e-7          // where the ninth harmonic would fold to
+    let z = run(sine(), 0.0)
+    assert std.f64.abs(component(z, 563) - 1.0) < 1.0e-9
+    assert component(z, 1126) < 1.0e-9
+}
+
+test "a hard-synced saw repeats with its leader and does not alias" {
+    let y = run(saw(), 2.37)
+    assert component(y, 563) > 0.1             // the leader's pitch
+    assert component(y, 408) < 1.0e-7
+    assert component(y, 100) < 1.0e-7          // nothing between the leader's harmonics
+    assert component(y, 1000) < 1.0e-7
+}
+
+test "a pulse whose width moves inside the tick stays free of DC" {
+    // Width swept 0.2 to 0.8 and back, four times in the run: each tick's width is a cubic.
+    let p = spacelab.exco.projector()
+    let mu: [f64; 16] = [0.0; 16]
+    let w = 563.0 / 4096.0
+    let phase: f64 = 0.0
+    let sum: f64 = 0.0
+    let peak: f64 = 0.0
+    for n in 0..4160u64 {
+        let t0 = 2.0 * std.f64.PI * 4.0 * n.to_f64() / 4096.0
+        let step = 2.0 * std.f64.PI * 4.0 / 4096.0
+        let width = hermite3(0.5 + 0.3 * std.f64.sin(t0), 0.3 * step * std.f64.cos(t0), 0.5 + 0.3 * std.f64.sin(t0 + step), 0.3 * step * std.f64.cos(t0 + step))
+        let end = project_tick(one(line(phase, w)), 1, pulse(width, level(1.0), true), no_sync(), mut mu)
+        phase = end - std.f64.floor(end)
+        let v = p.push(mu)
+        if n >= 64 {
+            sum += v
+            peak = std.f64.max(peak, std.f64.abs(v))
+        }
+    }
+    assert std.f64.abs(sum / 4096.0) < 1.0e-6
+    assert peak > 1.0 && peak < 2.2
+}

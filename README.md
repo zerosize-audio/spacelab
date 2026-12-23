@@ -125,12 +125,17 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   in the order the patch implies, so a chain of modules has no cable delay, but a cable that
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
-- The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
+- The rest of CB-SPMP (the collocation clocks and coupled-operator solver, the folder shape,
+  the oscillator bank) and of
   EXCO (step-size control, the error check, the eigenvector solve, pitch hold). Ported and
   tested in `src/exco.blood`, but not yet used by a module: pole kinds, per-pole frequencies,
   loop sign, direct loop, response mixes, the excitation (a cubic plus edges at their exact
   times, the tick cut at each edge), sampled input, and the way back to samples (each step's
   output as Legendre moments, projected by a 32-tick kernel).
+  Likewise CB-SPMP's exact projection core (`src/cbexact.blood`): phase polynomials, events
+  located on them, saw, triangle, pulse with a width and gain that move inside the tick, sine,
+  and hard sync inside the tick, all as moments for the same projector. The modules still use
+  the earlier oscillator and filter paths; moving them over is the next step.
   The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
@@ -154,7 +159,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
 | `src/presets.blood` | The fifty factory presets |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
-| `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
+| `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
+| `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |

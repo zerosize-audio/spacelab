@@ -1,0 +1,432 @@
+/// A scalar port to Blood of CB-SPMP's exact projection core (src/exact.rs of
+/// github.com/zerosize-audio/cb-spmp; MIT OR Apache-2.0, Zerosize Audio).
+///
+/// A tick's phase is one or more polynomials of degree 7 on parts of the tick. The tick's
+/// sixteen Legendre moments of the waveform are found by cutting every piece at every waveform
+/// event (wrap, corner, pulse edge, hard-sync reset), located on the phase polynomial itself,
+/// and integrating each smooth part: piecewise-polynomial waveforms (saw, pulse with a
+/// polynomial width and gain) in closed form, the others (sine, triangle with a moving corner)
+/// by 16-point Gauss-Legendre on parts of at most a quarter cycle. The moments are in the format
+/// `spacelab.exco.Projector` turns into samples.
+///
+/// Ported: phase polynomials, event location, saw, triangle, pulse and sine, hard sync inside
+/// the tick. Not ported: the folder shape (SpaceLab's fold is its own curve), the collocation
+/// clocks and coupled-operator solver, the weighted and mixed saw projections, and the SIMD
+/// kernels; here nothing allocates and the event lists are fixed arrays.
+namespace spacelab.cbexact
+
+const GX: [f64; 16] = [-0.9894009349916499, -0.9445750230732326, -0.8656312023878318, -0.755404408355003, -0.6178762444026438, -0.45801677765722737, -0.2816035507792589, -0.09501250983763744, 0.09501250983763744, 0.2816035507792589, 0.45801677765722737, 0.6178762444026438, 0.755404408355003, 0.8656312023878318, 0.9445750230732326, 0.9894009349916499]
+const GW: [f64; 16] = [0.027152459411754176, 0.062253523938647456, 0.0951585116824926, 0.12462897125553407, 0.1495959888165767, 0.16915651939500265, 0.18260341504492364, 0.18945061045506864, 0.18945061045506864, 0.18260341504492364, 0.16915651939500265, 0.1495959888165767, 0.12462897125553407, 0.0951585116824926, 0.062253523938647456, 0.027152459411754176]
+
+/// A phase polynomial on the part `[a, a + 1 / inv_l]` of a tick: `phi(u) = sum c[k] s^k` with
+/// `s = (u - a) inv_l`, in cycles. It may run backwards.
+@repr(C)
+@derive(Copy)
+pub struct PhasePoly {
+    c: [f64; 8]
+    a: f64
+    inv_l: f64
+}
+
+/// On the whole tick.
+pub fn unit(c: [f64; 8]) -> PhasePoly { PhasePoly { c: c, a: 0.0, inv_l: 1.0 } }
+
+/// A steady value.
+pub fn level(v: f64) -> PhasePoly { unit([v, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+/// The cubic with values and slopes at the tick's two ends.
+pub fn hermite3(y0: f64, d0: f64, y1: f64, d1: f64) -> PhasePoly {
+    let dy = y1 - y0
+    unit([y0, d0, 3.0 * dy - 2.0 * d0 - d1, -2.0 * dy + d0 + d1, 0.0, 0.0, 0.0, 0.0])
+}
+
+/// The quintic with phase, frequency and its rate of change at the tick's two ends.
+pub fn hermite(phi0: f64, w0: f64, a0: f64, phi1: f64, w1: f64, a1: f64) -> PhasePoly {
+    let c2 = 0.5 * a0
+    let d0 = phi1 - (phi0 + w0 + c2)
+    let d1 = w1 - (w0 + 2.0 * c2)
+    let d2 = a1 - 2.0 * c2
+    unit([phi0, w0, c2, 10.0 * d0 - 4.0 * d1 + 0.5 * d2, -15.0 * d0 + 7.0 * d1 - d2, 6.0 * d0 - 3.0 * d1 + 0.5 * d2, 0.0, 0.0])
+}
+
+pub fn PhasePoly.end(g: PhasePoly) -> f64 { g.a + 1.0 / g.inv_l }
+
+pub fn PhasePoly.eval(g: PhasePoly, u: f64) -> f64 {
+    let s = (u - g.a) * g.inv_l
+    let acc: f64 = 0.0
+    for q in 0..8 { acc = acc * s + g.c[7 - q] }
+    acc
+}
+
+/// d phi / du.
+pub fn PhasePoly.rate(g: PhasePoly, u: f64) -> f64 {
+    let s = (u - g.a) * g.inv_l
+    let acc: f64 = 0.0
+    for q in 0..7 { acc = acc * s + (7 - q).to_f64() * g.c[7 - q] }
+    g.inv_l * acc
+}
+
+pub fn PhasePoly.shifted(g: PhasePoly, offset: f64) -> PhasePoly {
+    let s = g
+    s.c[0] += offset
+    s
+}
+
+/// The same polynomial written on another part of the tick.
+pub fn PhasePoly.on_domain(g: PhasePoly, a: f64, inv_l: f64) -> PhasePoly {
+    let m = (a - g.a) * g.inv_l
+    let r = g.inv_l / inv_l
+    let c = g.c
+    for i in 0..8 {
+        for q in 0..(7 - i) {
+            let j = 6 - q
+            c[j] = m * c[j + 1] + c[j]
+        }
+    }
+    let rk: f64 = 1.0
+    for k in 0..8 {
+        c[k] = c[k] * rk
+        rk = rk * r
+    }
+    PhasePoly { c: c, a: a, inv_l: inv_l }
+}
+
+/// Up to 64 event times, kept in an array.
+@repr(C)
+@derive(Copy)
+pub struct Cuts {
+    u: [f64; 64]
+    n: u64
+}
+
+fn Cuts.push(mut k: Cuts, u: f64) {
+    if k.n < 64 {
+        k.u[k.n] = u
+        k.n = k.n + 1
+    }
+}
+
+fn Cuts.sort(mut k: Cuts) {
+    for i in 1..k.n {
+        let v = k.u[i]
+        let j: u64 = i
+        loop {
+            if j == 0 || !(k.u[j - 1] > v) { break }
+            k.u[j] = k.u[j - 1]
+            j = j - 1
+        }
+        k.u[j] = v
+    }
+}
+
+/// The one `u` in [a, b] with `g(u) = target`, on a stretch where g does not turn: Newton's
+/// method kept inside a shrinking bracket.
+fn solve_on_arc(g: PhasePoly, target: f64, a: f64, b: f64) -> f64 {
+    let lo: f64 = a
+    let hi: f64 = b
+    let inc = g.eval(b) >= g.eval(a)
+    let u: f64 = 0.5 * (a + b)
+    for it in 0..60 {
+        let f = g.eval(u) - target
+        if (f < 0.0) == inc { lo = u } else { hi = u }
+        let r = g.rate(u)
+        let next: f64 = if r != 0.0 { u - f / r } else { 0.5 * (lo + hi) }
+        if !(next > lo && next < hi) { next = 0.5 * (lo + hi) }
+        if std.f64.abs(next - u) < 1.0e-16 || hi - lo < 1.0e-16 { return next }
+        u = next
+    }
+    u
+}
+
+/// Every `u` in (a, b) where `g(u)` is a whole number, appended unsorted.
+fn level_crossings(g: PhasePoly, a: f64, b: f64, mut out: Cuts) {
+    // Quick way out: the expansion about the midpoint bounds g on [a, b]. Most ticks hold no
+    // crossing, and then the turning points are not needed.
+    let m = (0.5 * (a + b) - g.a) * g.inv_l
+    let h = 0.5 * (b - a) * g.inv_l
+    let d = g.c
+    for i in 0..8 {
+        for q in 0..(7 - i) {
+            let j = 6 - q
+            d[j] = m * d[j + 1] + d[j]
+        }
+    }
+    let r: f64 = 0.0
+    let hk: f64 = 1.0
+    for k in 1..8 {
+        hk = hk * h
+        r += std.f64.abs(d[k]) * hk
+    }
+    let pad = 8.0 * 2.220446049250313e-16 * (1.0 + std.f64.abs(d[0]) + r)
+    if std.f64.floor(d[0] - r - pad) + 1.0 >= d[0] + r + pad { return }
+    // Cut where the rate changes sign, found by sampling and bisection (the rate has degree 6).
+    let turn: [f64; 9] = [0.0; 9]
+    turn[0] = a
+    let n: u64 = 1
+    let u0: f64 = a
+    let r0: f64 = g.rate(a)
+    for i in 1..33 {
+        let u1 = a + (b - a) * i.to_f64() / 32.0
+        let r1 = g.rate(u1)
+        if (r0 < 0.0 && r1 > 0.0) || (r0 > 0.0 && r1 < 0.0) {
+            let lo: f64 = u0
+            let hi: f64 = u1
+            let rlo: f64 = r0
+            for it in 0..64 {
+                let mid = 0.5 * (lo + hi)
+                let rm = g.rate(mid)
+                if (rm < 0.0) == (rlo < 0.0) {
+                    lo = mid
+                    rlo = rm
+                } else { hi = mid }
+                if hi - lo < 1.0e-16 { break }
+            }
+            if n < 8 {
+                turn[n] = 0.5 * (lo + hi)
+                n = n + 1
+            }
+        }
+        u0 = u1
+        r0 = r1
+    }
+    turn[n] = b
+    for w in 0..n {
+        let ua = turn[w]
+        let ub = turn[w + 1]
+        let ga = g.eval(ua)
+        let gb = g.eval(ub)
+        let lo = std.f64.min(ga, gb)
+        let hi = std.f64.max(ga, gb)
+        let v: f64 = std.f64.ceil(lo)
+        loop {
+            if !(v < hi) { break }
+            if v > lo { out.push(solve_on_arc(g, v, ua, ub)) }
+            v = v + 1.0
+        }
+    }
+}
+
+pub const SAW: u8 = 0           // 2 frac(phi) - 1
+pub const TRIANGLE: u8 = 1      // rising -1 to 1 on [0, ctl), falling on [ctl, 1)
+pub const PULSE: u8 = 2         // high while frac(phi) < ctl, times the gain
+pub const SINE: u8 = 3          // sin 2 pi phi
+
+/// The waveform to project. `ctl` is the triangle's corner or the pulse's width as a polynomial
+/// across the tick, `gain` the pulse's amplitude; a balanced pulse has levels 2 (1 - d) and
+/// -2 d, which leaves no DC at any width.
+@repr(C)
+@derive(Copy)
+pub struct Shape {
+    kind: u8
+    ctl: PhasePoly
+    gain: PhasePoly
+    balanced: bool
+}
+
+pub fn saw() -> Shape { Shape { kind: SAW, ctl: level(0.5), gain: level(1.0), balanced: false } }
+pub fn sine() -> Shape { Shape { kind: SINE, ctl: level(0.5), gain: level(1.0), balanced: false } }
+pub fn triangle(corner: PhasePoly) -> Shape { Shape { kind: TRIANGLE, ctl: corner, gain: level(1.0), balanced: false } }
+pub fn pulse(width: PhasePoly, gain: PhasePoly, balanced: bool) -> Shape { Shape { kind: PULSE, ctl: width, gain: gain, balanced: balanced } }
+
+/// `mu[d] += integral over [a, b] of P_d(2u - 1) f(s(u))` for a polynomial `f(s) = sum f[k] s^k`
+/// with `s = (u - a0) inv_l`, exactly: re-centred at the midpoint, the product with each Legendre
+/// polynomial is a polynomial in the distance from it, of which only even powers survive.
+fn poly_piece(mut mu: [f64; 16], a: f64, b: f64, f: [f64; 16], len: u64, a0: f64, inv_l: f64) {
+    if b <= a { return }
+    let m = 0.5 * (a + b)
+    let h = 0.5 * (b - a)
+    let fv = f
+    let sm = (m - a0) * inv_l
+    for i in 0..len {
+        for q in 0..(len - 1 - i) {
+            let j = len - 2 - q
+            fv[j] = sm * fv[j + 1] + fv[j]
+        }
+    }
+    let r: f64 = 1.0
+    for k in 0..len {
+        fv[k] = fv[k] * r
+        r = r * inv_l
+    }
+    // P_d(x0 + 2 v) as polynomials in v, by the recurrence.
+    let x0 = 2.0 * m - 1.0
+    let below: [f64; 16] = [0.0; 16]
+    let here: [f64; 16] = [0.0; 16]
+    here[0] = 1.0
+    // h^(k+1) / (k + 1) doubled, for even k
+    let even: [f64; 32] = [0.0; 32]
+    let hp: f64 = h
+    for k in 0..32 {
+        if k % 2 == 0 { even[k] = 2.0 * hp / (k + 1).to_f64() }
+        hp = hp * h
+    }
+    for d in 0..16 {
+        let acc: f64 = 0.0
+        for i in 0..(d + 1) {
+            if here[i] != 0.0 {
+                for j in 0..len {
+                    if (i + j) % 2 == 0 { acc += here[i] * fv[j] * even[i + j] }
+                }
+            }
+        }
+        mu[d] += acc
+        let n = d.to_f64()
+        let next: [f64; 16] = [0.0; 16]
+        for i in 0..16 {
+            let lower = if i > 0 { here[i - 1] } else { 0.0 }
+            next[i] = ((2.0 * n + 1.0) * (x0 * here[i] + 2.0 * lower) - n * below[i]) / (n + 1.0)
+        }
+        below = here
+        here = next
+    }
+}
+
+/// The waveform between two events: `k` is the cycle it is in and `first` whether it is on the
+/// first stretch of the cycle (rising, for a triangle).
+fn wave_at(kind: u8, g: PhasePoly, ctl: PhasePoly, k: f64, first: bool, u: f64) -> f64 {
+    if kind == SINE { return std.f64.sin(2.0 * std.f64.PI * g.eval(u)) }
+    let x = g.eval(u) - k
+    let s = ctl.eval(u)
+    if first { -1.0 + 2.0 * x / s } else { 1.0 - 2.0 * (x - s) / (1.0 - s) }
+}
+
+/// 16-point Gauss-Legendre on parts of at most a quarter cycle.
+fn smooth(mut mu: [f64; 16], a: f64, b: f64, rate: f64, kind: u8, g: PhasePoly, ctl: PhasePoly, k: f64, first: bool) {
+    let parts = std.num.clamp(std.f64.ceil(rate * (b - a) / 0.25).to_u64(), 1, 512)
+    let step = (b - a) / parts.to_f64()
+    for i in 0..parts {
+        let c = a + (i.to_f64() + 0.5) * step
+        let h = 0.5 * step
+        for q in 0..16 {
+            let u = c + h * GX[q]
+            let wf = h * GW[q] * wave_at(kind, g, ctl, k, first, u)
+            let x = 2.0 * u - 1.0
+            let below: f64 = 0.0
+            let here: f64 = 1.0
+            for d in 0..16 {
+                mu[d] += wf * here
+                let n = d.to_f64()
+                let next = ((2.0 * n + 1.0) * x * here - n * below) / (n + 1.0)
+                below = here
+                here = next
+            }
+        }
+    }
+}
+
+fn max_rate(g: PhasePoly, a: f64, b: f64) -> f64 {
+    let top: f64 = 0.0
+    for i in 0..9 { top = std.f64.max(top, std.f64.abs(g.rate(a + (b - a) * i.to_f64() / 8.0))) }
+    top
+}
+
+fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]) {
+    if b - a <= 0.0 { return }
+    // the controls on the piece's own part of the tick
+    let ctl = shape.ctl.on_domain(g.a, g.inv_l)
+    let gain = shape.gain.on_domain(g.a, g.inv_l)
+    let br = Cuts { u: [0.0; 64], n: 0 }
+    br.push(a)
+    if shape.kind != SINE { level_crossings(g, a, b, mut br) }
+    if shape.kind == TRIANGLE || shape.kind == PULSE {
+        let psi = g
+        for k in 0..8 { psi.c[k] = psi.c[k] - ctl.c[k] }
+        level_crossings(psi, a, b, mut br)
+    }
+    br.push(b)
+    br.sort()
+    for w in 0..(br.n - 1) {
+        let pa = br.u[w]
+        let pb = br.u[w + 1]
+        if pb <= pa { continue }
+        let mid = 0.5 * (pa + pb)
+        let pm = g.eval(mid)
+        let k = std.f64.floor(pm)
+        if shape.kind == SAW {
+            let f: [f64; 16] = [0.0; 16]
+            for q in 0..8 { f[q] = 2.0 * g.c[q] }
+            f[0] = f[0] - (2.0 * k + 1.0)
+            poly_piece(mut mu, pa, pb, f, 8, g.a, g.inv_l)
+        } else if shape.kind == PULSE {
+            let high = pm - k < ctl.eval(mid)
+            let lvl: [f64; 8] = [0.0; 8]
+            if shape.balanced {
+                for q in 0..8 { lvl[q] = -2.0 * ctl.c[q] }
+                if high { lvl[0] += 2.0 }
+            } else {
+                lvl[0] = if high { 1.0 } else { -1.0 }
+            }
+            let f: [f64; 16] = [0.0; 16]
+            for i in 0..8 { for j in 0..8 { f[i + j] += lvl[i] * gain.c[j] } }
+            poly_piece(mut mu, pa, pb, f, 15, g.a, g.inv_l)
+        } else if shape.kind == TRIANGLE {
+            smooth(mut mu, pa, pb, max_rate(g, pa, pb) + 1.0, TRIANGLE, g, ctl, k, pm - k < ctl.eval(mid))
+        } else {
+            smooth(mut mu, pa, pb, max_rate(g, pa, pb), SINE, g, ctl, 0.0, true)
+        }
+    }
+}
+
+/// Hard-sync events inside a tick: at each `u[i]` the phase jumps to `phi[i]` and goes on at the
+/// same speed.
+@repr(C)
+@derive(Copy)
+pub struct Sync {
+    u: [f64; 16]
+    phi: [f64; 16]
+    n: u64
+}
+
+pub fn no_sync() -> Sync { Sync { u: [0.0; 16], phi: [0.0; 16], n: 0 } }
+
+/// The moments of one tick of `shape` on the first `n` of `pieces`, which cover the tick in
+/// order, with the sync events in time order. Returns the phase at the tick's end after the
+/// resets, unwrapped.
+pub fn project_tick(pieces: [PhasePoly; 8], n: u64, shape: Shape, sync: Sync, mut mu: [f64; 16]) -> f64 {
+    for d in 0..16 { mu[d] = 0.0 }
+    let offset: f64 = 0.0
+    let si: u64 = 0
+    for q in 0..n {
+        let p = pieces[q]
+        let pb = p.end()
+        let seg: f64 = p.a
+        let cur: PhasePoly = p.shifted(offset)
+        loop {
+            if si >= sync.n || !(sync.u[si] < pb) { break }
+            let us = sync.u[si]
+            let init = sync.phi[si]
+            si = si + 1
+            if us > seg {
+                project_segment(cur, shape, seg, us, mut mu)
+                seg = us
+            }
+            offset = init - p.eval(us)
+            cur = p.shifted(offset)
+        }
+        project_segment(cur, shape, seg, pb, mut mu)
+    }
+    let last = pieces[n - 1]
+    last.eval(last.end()) + offset
+}
+
+/// The sync events a leader makes: every time its phase passes a whole number strictly inside
+/// the tick, in time order; with `rising_only`, only when it passes forwards. Each resets the
+/// follower to `init`.
+pub fn sync_events(leader: [PhasePoly; 8], n: u64, init: f64, rising_only: bool) -> Sync {
+    let out = no_sync()
+    for q in 0..n {
+        let g = leader[q]
+        let c = Cuts { u: [0.0; 64], n: 0 }
+        level_crossings(g, g.a, g.end(), mut c)
+        c.sort()
+        for i in 0..c.n {
+            let u = c.u[i]
+            if u > 0.0 && u < 1.0 && (!rising_only || g.rate(u) > 0.0) && out.n < 16 {
+                out.u[out.n] = u
+                out.phi[out.n] = init
+                out.n = out.n + 1
+            }
+        }
+    }
+    out
+}
