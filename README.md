@@ -71,7 +71,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 **Works, and is tested in CI**
 
 - CLAP: stereo out, stereo in (to DOCK's external input), notes, MIDI, note expression, pitch
-  bend, pressure, controllers, host tempo, 194 automatable controls, sample-accurate events.
+  bend, pressure, controllers, host tempo, 194 automatable controls, sample-accurate events,
+  latency reporting (32 samples, from the output decimator).
 - State: every control, every cable, thirty preset slots, CADENCE's sequences and RELAY's
   controller numbers.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
@@ -79,8 +80,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
   spec closely; the others are simpler than the spec in places (below).
 - HELIX's principal oscillator is a Blood port of the sine and shaped-sine path of
-  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): through-zero FM and deep folding are
-  projected onto the band and do not alias.
+  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): through-zero FM is projected onto the
+  band and does not alias. The modulation oscillators of HELIX and PRISM use its saw path, with
+  wraps placed at their exact times, for their saw, square and pulse.
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
 - The editor's drawing: the rendered panel, 64-frame knob strips, switches, lit buttons,
@@ -98,14 +100,14 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The engine the spec describes. Signals are plain samples at twice the host rate and a cable
   carries the previous sample; the polynomial-and-events signal model and delay-free feedback
   between modules are not started.
-- The rest of CB-SPMP (saw, triangle, pulse, sync, exact events) and of EXCO (exact edges,
-  step-size control, the error check, high-pass poles, response mixes). PRISM and HELIX's
-  modulation oscillator are naive.
+- The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
+  EXCO (exact edges, step-size control, the error check, high-pass poles, response mixes).
+  PRISM's wavetables are read naively, and the softened square edge the spec measured is not
+  modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
   its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
   strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
-- Latency reporting. The output decimator delays audio by 31.5 samples and the host is not told.
 - A real-time GPU renderer. The software compositor is the fallback the spec allows.
 - An editor window on Linux and Windows. Windows is not built at all.
 - RELAY's MIDI channel filter and mono/poly bus pools, per-module preset recall, and the full

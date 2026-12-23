@@ -4,7 +4,7 @@ namespace spacelab.engine
 fn fresh(mut e: Engine) { e.init(48000.0) }
 
 fn blank() -> Engine {
-    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), pr_pm: 0.0, pr_p: 0.0, rng: 1,
+    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_saw(), pr_mod: spacelab.cbspmp.blank_saw(), pr_pm: 0.0, pr_p: 0.0, rng: 1,
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 32], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],

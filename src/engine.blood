@@ -33,6 +33,8 @@ pub struct Voice {
     hx_pm: f64
     hx_p: f64
     hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
+    hx_mod: spacelab.cbspmp.Saw    // HELIX's modulation oscillator
+    pr_mod: spacelab.cbspmp.Saw    // PRISM's modulation oscillator
     pr_pm: f64
     pr_p: f64
     rng: u64
@@ -309,6 +311,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.hx_pm = 0.0
     v.hx_p = 0.0
     v.hx_osc = spacelab.cbspmp.blank_osc()
+    v.hx_mod = spacelab.cbspmp.blank_saw()
+    v.pr_mod = spacelab.cbspmp.blank_saw()
     v.pr_pm = 0.0
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
@@ -782,18 +786,23 @@ fn helix(mut v: Voice, s: Shared) {
     let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f_main * spacelab.dsp.exp2(bip(pm) * 2.0) }
     let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0)
         + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
-    v.hx_pm = wrap(v.hx_pm + f_mod / s.sr2)
     // SYNC: restart the modulation oscillator when the main one wraps (MAIN) or at note-on (NOTE).
     // HARD always restarts; SOFT only in the second half of the cycle, so it locks without the edge.
     let sync = s.params[S_HELIX_SYNC].to_u64()
     if sync != 0 {
         let event = if s.params[S_HELIX_SYNC_TO] > 0.5 { v.held == 1 } else { v.hx_p < v.hx_prev }
-        if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_pm = 0.0 }
+        if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
     }
     v.hx_prev = v.hx_p
-    let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
     let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
-    let m_wave = shape_wave(m_sine, shape)
+    // The modulation oscillator's square and pulse come from CB-SPMP's saw path, so they do not
+    // alias at audio rates. In the slow range the plain shapes are used: a band-limited edge
+    // rings, which a control voltage should not.
+    let duty = if shape <= 0.5 { 0.5 } else { 0.5 - 0.48 * (shape - 0.5) * 2.0 }
+    let edges = v.hx_mod.tick(s.cb, f_mod / s.sr2, duty)
+    v.hx_pm = v.hx_mod.phi_end
+    let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
+    let m_wave = if range == 0 { shape_wave(m_sine, shape) } else if shape <= 0.5 { m_sine + (edges.pulse - m_sine) * 2.0 * shape } else { edges.pulse }
     let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
     let fm_in = v.inp[I_HELIX_MAIN_FM] / 5.0 * s.params[K_HELIX_MAIN_FM_AMT] * f_main
     let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
@@ -843,16 +852,20 @@ fn prism(mut v: Voice, s: Shared) {
     let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * spacelab.dsp.exp2(bip(pm) * 2.0) }
     let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
         + v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod
-    v.pr_pm = wrap(v.pr_pm + f_mod / s.sr2)
     let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
     let soft = s.params[B_PRISM_SOFT_SYNC] > 0.5
     if hard || soft {
         let event = if s.params[B_PRISM_NOTE_SYNC] > 0.5 { v.held == 1 } else { v.pr_p < v.pr_prev }
-        if event && (hard || v.pr_pm > 0.5) { v.pr_pm = 0.0 }
+        if event && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
     }
     v.pr_prev = v.pr_p
     let shape = s.params[S_PRISM_SHAPE].to_u64()
-    let m = if shape == 0 { 2.0 * v.pr_pm - 1.0 } else if shape == 1 { if v.pr_pm < 0.5 { 1.0 } else { -1.0 } } else { 1.0 - 4.0 * std.f64.abs(v.pr_pm - 0.5) }
+    // Saw and square from CB-SPMP's saw path at audio rates; plain shapes in the slow range.
+    let edges = v.pr_mod.tick(s.cb, f_mod / s.sr2, 0.5)
+    v.pr_pm = v.pr_mod.phi_end
+    let m = if shape == 2 { 1.0 - 4.0 * std.f64.abs(v.pr_pm - 0.5) }
+        else if range == 0 { if shape == 0 { 2.0 * v.pr_pm - 1.0 } else if v.pr_pm < 0.5 { 1.0 } else { -1.0 } }
+        else if shape == 0 { edges.saw } else { edges.pulse }
     let depth = clamp01(s.params[K_PRISM_MOD_DEPTH] + v.inp[I_PRISM_DEPTH_IN] / 10.0 * bip(s.params[K_PRISM_DEPTH_CV]))
     let fm = v.inp[I_PRISM_FM_IN] / 5.0 * bip(s.params[K_PRISM_FM]) * f + (if s.params[B_PRISM_TO_PITCH] > 0.5 { depth * 4.0 * f_mod * m } else { 0.0 })
     v.pr_p = wrap(v.pr_p + (f + fm) / s.sr2)

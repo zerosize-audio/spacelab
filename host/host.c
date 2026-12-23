@@ -180,6 +180,8 @@ int main(int argc, char **argv) {
     }
     clock_gettime(CLOCK_MONOTONIC, &t1); el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
     printf("four voices, all modules, %u cables: %.1fx real time, peak %.3f, finite: %s\n", px->count(p), 2.0 / el, pk, finite ? "yes" : "NO");
+    { typedef struct { uint32_t (*get)(const clap_plugin_t *); } lat_ext; const lat_ext *lt = p->get_extension(p, "clap.latency");
+      printf("latency: %s\n", lt && lt->get(p) == 32 ? "32 samples reported" : "FAIL"); if (!lt || lt->get(p) != 32) return 1; }
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
 
     FILE *f = fopen(wav, "wb"); uint32_t n = block * blocks, bytes = n * 2 * 4, u; uint16_t s;

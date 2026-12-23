@@ -19,7 +19,7 @@ pub struct Factory {
     fns: [u64; 3]
     desc: u64
     tmpl: PluginHead
-    ext: [u64; 7]
+    ext: [u64; 8]
     path: [u8; 1024]
 }
 
@@ -31,7 +31,7 @@ pub struct State {
     queue: u64          // address of the cable-edit queue (QUEUE_WORDS words); must stay at offset 96
     q_head: u64         // next slot the audio thread reads
     host: u64
-    ext: [u64; 7]
+    ext: [u64; 8]
     active: bool
     path: [u8; 1024]    // where the host loaded the plugin from
     self_addr: u64      // this record's own address, for views that call back
@@ -328,6 +328,7 @@ pub fn plugin_extension(st: State, id: std.ffi.CStr) -> u64 {
     else if name == "spacelab.patch/1" { st.ext[4] }
     else if name == "clap.gui" { if spacelab.gui.available() { st.ext[5] } else { 0 } }
     else if name == "spacelab.editor/1" { st.ext[6] }
+    else if name == "clap.latency" { st.ext[7] }
     else { 0 }
 }
 
@@ -616,6 +617,11 @@ pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
         }
     } }
 }
+
+/// clap.latency: the output decimator's centre tap is 63 oversampled ticks back, which is 31.5
+/// samples at the host's rate; the host is told 32.
+@export("spl_latency_get")
+pub fn latency_get(st: State) -> u32 { 32 }
 
 // ---- State --------------------------------------------------------------------------------
 

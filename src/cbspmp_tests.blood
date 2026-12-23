@@ -72,3 +72,73 @@ test "a tick does not allocate" {
     let w = one_tick(mut o, t)
     assert w == w
 }
+
+/// Level of the worst component of `x` below 0.2 cycles a tick (20 kHz at a 96 kHz tick rate, the band the kernel keeps clean) that is not a multiple of bin
+/// `f0`, against the strongest harmonic: plain Fourier sums over a window of whole cycles.
+fn worst_stray(x: [f64], f0: u64) -> f64 {
+    let n = x.len()
+    let top: f64 = 0.0
+    let stray: f64 = 0.0
+    for b in 1..205 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for k in 0..n {
+            let a = 6.283185307179586 * (b * k % n).to_f64() / n.to_f64()
+            re += x[k] * std.f64.cos(a)
+            im += x[k] * std.f64.sin(a)
+        }
+        let m = std.f64.hypot(re, im)
+        if b % f0 == 0 { top = std.f64.max(top, m) } else { stray = std.f64.max(stray, m) }
+    }
+    stray / top
+}
+
+test "the saw and the square alias far less than naive ones" {
+    let t = built()
+    let o = blank_saw()
+    // 37 cycles in a 1024-tick window: harmonics sit on multiples of bin 37, and harmonics past
+    // the band fold onto other bins, where a naive saw puts them about 30 dB down.
+    let w = 37.0 / 1024.0
+    o.seed(0.0, w)
+    let saw: [f64; 1024] = [0.0; 1024]
+    let sq: [f64; 1024] = [0.0; 1024]
+    let naive: [f64; 1024] = [0.0; 1024]
+    for n in 0..1200 {
+        let e = o.tick(t, w, 0.5)
+        if n >= 176 {
+            saw[n - 176] = e.saw
+            sq[n - 176] = e.pulse
+            let ph = w * n.to_f64()
+            naive[n - 176] = 2.0 * (ph - std.f64.floor(ph)) - 1.0
+        }
+    }
+    assert worst_stray(naive, 37) > 1.0e-2
+    assert worst_stray(saw, 37) < 1.0e-5
+    assert worst_stray(sq, 37) < 1.0e-5
+    let peak: f64 = 0.0
+    for k in 0..1024 { peak = std.f64.max(peak, std.f64.abs(sq[k])) }
+    assert peak > 0.9 && peak < 1.3
+}
+
+test "a saw above the band folds to nothing audible and reverses cleanly" {
+    let t = built()
+    let o = blank_saw()
+    o.seed(0.2, 0.02)
+    for n in 0..3000 {
+        let w = 0.03 * std.f64.sin(6.283185307179586 * n.to_f64() / 700.0)
+        let e = o.tick(t, w, 0.3)
+        assert e.saw == e.saw && e.pulse == e.pulse
+        assert std.f64.abs(e.saw) < 1.3 && std.f64.abs(e.pulse) < 1.4
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn one_saw_tick(mut o: Saw, t: Tables) -> f64 { o.tick(t, 0.37, 0.25).pulse }
+
+test "a saw tick does not allocate" {
+    let t = built()
+    let o = blank_saw()
+    o.seed(0.0, 0.37)
+    let p = one_saw_tick(mut o, t)
+    assert p == p
+}

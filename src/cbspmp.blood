@@ -5,9 +5,12 @@
 /// projection tables (L = 16, D = 7, fc = 0.415, beta = 12.2), the twelve-point Gauss-Legendre
 /// moment projection with its subdivided path for fast phase, the sixteen-slot output ring,
 /// `fast_sin_cycles` and the five-cell folder.
-/// What is not: the saw, triangle and pulse paths, sync events, self and cross TZFM, the exact
-/// event engine in exact.rs, the SIMD lanes, and the 127-tap decimator (the engine decimates
-/// its whole mix once).
+/// Also ported: the saw path with its exact wrap times (the Bonnet antiderivative tables,
+/// `solve_citardauq`, `integrate_saw_interval`). `Saw` makes a pulse as the difference of two
+/// such saws, which is exact for a duty that holds still across a tick.
+/// What is not: the triangle and PWM/PAM paths, sync events inside a tick, self and cross TZFM,
+/// the exact event engine in exact.rs and the SIMD lanes. The 127-tap decimator lives in the
+/// engine, which decimates its whole mix once.
 namespace spacelab.cbspmp
 
 const PI: f64 = 3.141592653589793
@@ -44,6 +47,9 @@ pub struct Tables {
     a_t: [f64; 128]
     gl_v: [f64; 12]
     gl_proj: [f64; 96]
+    bon0: [f64; 72]     // antiderivatives of P_d times 1, u, u^2 as polynomials in x = 2u - 1:
+    bon1: [f64; 80]     // bonR[m * 8 + d] is the coefficient of x^m for moment d
+    bon2: [f64; 88]
 }
 
 /// One oscillator: the phase stencil and two output rings (the plain sine and the shaped wave).
@@ -65,7 +71,7 @@ pub struct Pair {
     wave: f64
 }
 
-pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96] } }
+pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
 pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
 
 pub fn legendre_p8(x: f64) -> [f64; 8] {
@@ -164,6 +170,210 @@ pub fn Tables.build(mut t: Tables) {
             t.gl_proj[q * 8 + d] = 0.5 * GL12_WT[q] * p[d]
         }
     }
+    // Legendre polynomials as monomials in x, then the antiderivative of P_d(x) u^r with
+    // u = (x + 1) / 2, fixed to vanish at u = 0.
+    let mono: [f64; 88] = [0.0; 88]         // mono[d * 11 + k]
+    mono[0] = 1.0
+    mono[11 + 1] = 1.0
+    for d in 2..8 {
+        let df = d.to_f64()
+        for k in 0..d {
+            mono[d * 11 + k + 1] += (2 * d - 1).to_f64() / df * mono[(d - 1) * 11 + k]
+            mono[d * 11 + k] -= (d - 1).to_f64() / df * mono[(d - 2) * 11 + k]
+        }
+    }
+    for r in 0..3 {
+        let wt: [f64; 3] = if r == 0 { [0.5, 0.0, 0.0] } else if r == 1 { [0.25, 0.25, 0.0] } else { [0.125, 0.25, 0.125] }
+        let n = 9 + r
+        for d in 0..8 {
+            let prod: [f64; 11] = [0.0; 11]
+            for k in 0..(d + 1) {
+                for j in 0..(r + 1) { prod[k + j] += mono[d * 11 + k] * wt[j] }
+            }
+            let c0: f64 = 0.0
+            for m in 0..(n - 1) {
+                let coeff = prod[m] / (m + 1).to_f64()
+                if r == 0 { t.bon0[(m + 1) * 8 + d] = coeff } else if r == 1 { t.bon1[(m + 1) * 8 + d] = coeff } else { t.bon2[(m + 1) * 8 + d] = coeff }
+                c0 -= if (m + 1) % 2 == 0 { coeff } else { -coeff }
+            }
+            if r == 0 { t.bon0[d] = c0 } else if r == 1 { t.bon1[d] = c0 } else { t.bon2[d] = c0 }
+        }
+    }
+}
+
+/// The three antiderivative vectors at u, by Horner's rule in x = 2u - 1.
+@inline fn bonnet0(t: Tables, u: f64) -> [f64; 8] {
+    let x = 2.0 * u - 1.0
+    let acc: [f64; 8] = [0.0; 8]
+    for d in 0..8 {
+        let a: f64 = t.bon0[64 + d]
+        for kk in 0..8 { a = a * x + t.bon0[(7 - kk) * 8 + d] }
+        acc[d] = a
+    }
+    acc
+}
+
+@inline fn bonnet1(t: Tables, u: f64) -> [f64; 8] {
+    let x = 2.0 * u - 1.0
+    let acc: [f64; 8] = [0.0; 8]
+    for d in 0..8 {
+        let a: f64 = t.bon1[72 + d]
+        for kk in 0..9 { a = a * x + t.bon1[(8 - kk) * 8 + d] }
+        acc[d] = a
+    }
+    acc
+}
+
+@inline fn bonnet2(t: Tables, u: f64) -> [f64; 8] {
+    let x = 2.0 * u - 1.0
+    let acc: [f64; 8] = [0.0; 8]
+    for d in 0..8 {
+        let a: f64 = t.bon2[80 + d]
+        for kk in 0..10 { a = a * x + t.bon2[(9 - kk) * 8 + d] }
+        acc[d] = a
+    }
+    acc
+}
+
+/// When the quadratic phase phi0 + w0 u + alpha u^2 / 2 reaches `target`, between u_min and u_max.
+fn solve_citardauq(phi0: f64, w0: f64, alpha: f64, target: f64, u_min: f64, u_max: f64, inc: bool) -> f64 {
+    let delta = target - phi0
+    let disc = std.f64.sqrt(std.f64.max(w0 * w0 + 2.0 * alpha * delta, 0.0))
+    let sign = if inc { 1.0 } else { -1.0 }
+    let u = if w0 * sign >= 0.0 {
+        let denom = w0 + sign * disc
+        if std.f64.abs(denom) > 1.0e-18 { 2.0 * delta / denom } else { 0.5 * (u_min + u_max) }
+    } else if std.f64.abs(alpha) > 1.0e-18 {
+        (-w0 + sign * disc) / alpha
+    } else {
+        0.5 * (u_min + u_max)
+    }
+    std.f64.clamp(u, u_min, u_max)
+}
+
+/// Moments of the saw 2 frac(phi) - 1 over ua..ub where the phase moves one way, cut exactly at
+/// every wrap.
+fn saw_arc(t: Tables, mut mu: [f64; 8], phi0: f64, w0: f64, alpha: f64, ua: f64, ub: f64) {
+    let phi_a = phi0 + ua * (w0 + 0.5 * alpha * ua)
+    let phi_b = phi0 + ub * (w0 + 0.5 * alpha * ub)
+    let inc = phi_b >= phi_a
+    let k_start = if inc { std.f64.floor(phi_a) } else { std.f64.ceil(phi_a) - 1.0 }
+    let k_end = if inc { std.f64.floor(phi_b) } else { std.f64.ceil(phi_b) - 1.0 }
+    let step = if inc { 1.0 } else { -1.0 }
+    loop (k: f64 = k_start, uc: f64 = ua, guard: u64 = 0) {
+        let last = k == k_end || guard >= 64
+        let un = if last { ub } else { solve_citardauq(phi0, w0, alpha, if inc { k + 1.0 } else { k }, uc, ub, inc) }
+        let b0c = bonnet0(t, uc)
+        let b1c = bonnet1(t, uc)
+        let b2c = bonnet2(t, uc)
+        let b0n = bonnet0(t, un)
+        let b1n = bonnet1(t, un)
+        let b2n = bonnet2(t, un)
+        let c0 = 2.0 * (phi0 - k) - 1.0
+        let c1 = 2.0 * w0
+        for d in 0..8 {
+            mu[d] += c0 * (b0n[d] - b0c[d]) + c1 * (b1n[d] - b1c[d]) + alpha * (b2n[d] - b2c[d])
+        }
+        if last { break }
+        continue(k + step, un, guard + 1)
+    }
+}
+
+/// The same over any ua..ub: split where the phase turns round.
+fn saw_interval(t: Tables, mut mu: [f64; 8], phi0: f64, w0: f64, alpha: f64, ua: f64, ub: f64) {
+    if ub - ua <= 1.0e-15 { return }
+    if std.f64.abs(alpha) > 1.0e-14 {
+        let us = -w0 / alpha
+        if us > ua + 1.0e-13 && us < ub - 1.0e-13 {
+            saw_arc(t, mut mu, phi0, w0, alpha, ua, us)
+            saw_arc(t, mut mu, phi0, w0, alpha, us, ub)
+            return
+        }
+    }
+    saw_arc(t, mut mu, phi0, w0, alpha, ua, ub)
+}
+
+/// A saw and a pulse from one phase: for modulation oscillators.
+@repr(C)
+@derive(Copy)
+pub struct Saw {
+    phi_end: f64
+    w_m2: f64
+    w_m1: f64
+    w_0: f64
+    ring_saw: [f64; 16]
+    ring_pulse: [f64; 16]
+}
+
+@derive(Copy)
+pub struct Edges {
+    saw: f64
+    pulse: f64
+}
+
+pub fn blank_saw() -> Saw { Saw { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, ring_saw: [0.0; 16], ring_pulse: [0.0; 16] } }
+
+pub fn Saw.seed(mut o: Saw, phase: f64, freq_per_2x: f64) {
+    o.phi_end = phase - std.f64.floor(phase)
+    o.w_m2 = freq_per_2x
+    o.w_m1 = freq_per_2x
+    o.w_0 = freq_per_2x
+}
+
+/// Moments of a saw across one tick whose phase stencil is given, shifted by `shift` cycles.
+fn saw_moments(t: Tables, phi_start: f64, phi_mid: f64, phi_end: f64, w_mid: f64, a1: f64, a2: f64, a3: f64, shift: f64) -> [f64; 8] {
+    let ps = phi_start + shift
+    let pm = phi_mid + shift
+    let pe = phi_end + shift
+    let q_w0 = -3.0 * ps + 4.0 * pm - pe
+    let q_alpha = 4.0 * ps - 8.0 * pm + 4.0 * pe
+    let apex_u = if std.f64.abs(q_alpha) > 1.0e-14 { std.f64.clamp(-q_w0 / q_alpha, 0.0, 1.0) } else { 0.0 }
+    let phi_apex = ps + apex_u * (q_w0 + 0.5 * q_alpha * apex_u)
+    let ks = std.f64.floor(ps)
+    let mu: [f64; 8] = [0.0; 8]
+    if ks == std.f64.floor(pe) && ks == std.f64.floor(phi_apex) {
+        // No wrap in this tick: the saw is the phase itself, a quartic, in closed form.
+        let b0 = 2.0 * (pm - ks) - 1.0
+        let b2 = 0.25 * a1
+        let b3 = a2 / 24.0
+        let b4 = a3 / 192.0
+        mu[0] = b0 + b2 / 3.0 + 0.2 * b4
+        mu[1] = w_mid / 3.0 + 0.2 * b3
+        mu[2] = 2.0 / 15.0 * b2 + 4.0 / 35.0 * b4
+        mu[3] = 2.0 / 35.0 * b3
+        mu[4] = 8.0 / 315.0 * b4
+        return mu
+    }
+    saw_interval(t, mut mu, ps, q_w0, q_alpha, 0.0, 1.0)
+    mu
+}
+
+/// One 2x tick at signed frequency `w`. The pulse is +1 for the first `duty` of each cycle.
+/// Both outputs are band-limited and eight ticks late.
+pub fn Saw.tick(mut o: Saw, t: Tables, w: f64, duty: f64) -> Edges {
+    let wm2 = o.w_m2
+    let wm1 = o.w_m1
+    let w0 = o.w_0
+    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
+    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
+    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
+    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
+    let dphi = w_mid + a2 / 24.0
+    let phi_start = o.phi_end
+    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
+    let phi_end = phi_start + dphi
+    o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.w_m2 = wm1
+    o.w_m1 = w0
+    o.w_0 = w
+    let d = std.f64.clamp(duty, 0.01, 0.99)
+    let mu = saw_moments(t, phi_start, phi_mid, phi_end, w_mid, a1, a2, a3, 0.0)
+    let mb = saw_moments(t, phi_start, phi_mid, phi_end, w_mid, a1, a2, a3, 1.0 - d)
+    // pulse = saw(phi - d) - saw(phi) + (2 d - 1)
+    let mp: [f64; 8] = [0.0; 8]
+    for k in 0..8 { mp[k] = mb[k] - mu[k] }
+    mp[0] += 2.0 * d - 1.0
+    Edges { saw: push(mut o.ring_saw, t, mu), pulse: push(mut o.ring_pulse, t, mp) }
 }
 
 /// Add one tick's moments to the ring and take the sample that is now complete.
