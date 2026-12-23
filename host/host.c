@@ -67,7 +67,11 @@ int main(int argc, char **argv) {
     void *lib = dlopen(path, RTLD_NOW);
     if (!lib) { printf("FAIL dlopen: %s\n", dlerror()); return 1; }
     const clap_plugin_entry_t *entry = dlsym(lib, "clap_entry");
-    if (!entry || !entry->init(path)) { printf("FAIL entry\n"); return 1; }
+    /* A host passes the plugin's path as the user sees it: on macOS that is the bundle, not the
+       binary inside it that dlopen needs. */
+    char shown[1024]; snprintf(shown, sizeof shown, "%s", path);
+    { char *in = strstr(shown, ".clap/Contents/MacOS/"); if (in) in[5] = 0; }
+    if (!entry || !entry->init(shown)) { printf("FAIL entry\n"); return 1; }
     const clap_plugin_factory_t *fac = entry->get_factory(CLAP_PLUGIN_FACTORY_ID);
     if (!fac || fac->get_plugin_count(fac) != 1) { printf("FAIL factory\n"); return 1; }
     const clap_plugin_descriptor_t *d = fac->get_plugin_descriptor(fac, 0);
