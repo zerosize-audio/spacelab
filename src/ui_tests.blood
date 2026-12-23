@@ -6,7 +6,7 @@ extern service Mem {
 }
 
 fn editor() -> Editor {
-    Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
+    Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
         nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16] }
 }
 
@@ -121,6 +121,9 @@ test "compose a frame from the real assets and write it out" {
             s.dst[c] = pairs[2 * c + 1].to_u8()
         }
         s.ncab = 6
+        s.patched[spacelab.engine.I_HELIX_TIMBRE_CV] = 1
+        s.patched[spacelab.engine.I_HELIX_INDEX_CV] = 1
+        s.patched[spacelab.engine.I_APERTURE_CV_A] = 1
         s.params[spacelab.engine.K_HELIX_TIMBRE] = 0.0
         s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
         s.params[spacelab.engine.S_HELIX_RANGE] = 2.0
@@ -130,10 +133,13 @@ test "compose a frame from the real assets and write it out" {
         let pf = Mem.calloc(std.ffi.CSize.from_u64(FONT_BYTES), std.ffi.CSize.from_u64(1))
         for i in 0..FONT_BYTES { pf.write_at(i, font[i]) }
         ed.font = pf.raw()
-        let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0,
+        let pm = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1))
+        ed.mask = pm.raw()
+        let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
             stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, voices: 4 }
         ed.compose(s, live)
         Mem.free(pf)
+        Mem.free(pm)
         // The frame is opaque, and a knob set to its minimum differs from the plate under it.
         assert fb.read_at(3) == 255
         let k = spacelab.engine.K_HELIX_TIMBRE
@@ -163,5 +169,16 @@ test "the buffer sizes match the frame and strip dimensions" {
     assert BIG_BYTES == BIG_CELL * 8 * BIG_CELL * 8 * 3
     assert SMALL_BYTES == SMALL_CELL * 8 * SMALL_CELL * 8 * 3
     assert FONT_BYTES == 95 * spacelab.engine.FONT_CW * spacelab.engine.FONT_CH
+    assert MASK_BYTES == FB_W * FB_H
     assert FB_W == spacelab.engine.PANEL_W && FB_H == spacelab.engine.PANEL_H
+}
+
+test "the pointer over a socket is remembered, and forgotten over bare panel" {
+    let ed = editor()
+    ed.mouse_move(spacelab.engine.OUT_X[3], spacelab.engine.OUT_Y[3], false)
+    assert ed.hover == 3 && ed.hover_id == 3
+    ed.mouse_move(spacelab.engine.IN_X[7] + 2.0, spacelab.engine.IN_Y[7], false)
+    assert ed.hover == 2 && ed.hover_id == 7
+    ed.mouse_move(4.0, 4.0, false)
+    assert ed.hover == 0
 }

@@ -15,6 +15,7 @@ pub const BIG_CELL: u64 = 92                // knob strips: 8 x 8 cells
 pub const SMALL_CELL: u64 = 68
 pub const BIG_BYTES: u64 = 1625088
 pub const SMALL_BYTES: u64 = 887808
+pub const MASK_BYTES: u64 = 3374784          // FB_W x FB_H
 pub const FONT_BYTES: u64 = 23940            // 95 glyphs x 14 x 18, one coverage byte each
 
 pub const ACT_PARAM: u64 = 1        // a = control, v = value
@@ -30,6 +31,9 @@ pub struct Editor {
     big: u64            // RGB strip of the large knob
     small: u64          // RGB strip of the small knob
     font: u64           // glyph coverage, FONT_BYTES
+    mask: u64           // one coverage byte per pixel, scratch for drawing a cable
+    hover: u64          // 0 nothing, 2 an input, 3 an output under the pointer
+    hover_id: u64
     drag: u64           // 0 none, 1 knob, 2 cable held by its output end, 3 cable held by its input end
     drag_id: u64
     drag_y: f64
@@ -53,6 +57,7 @@ pub struct Live {
     pulse: [f64; 4]         // CADENCE pulses, 0 or 1
     hold: [f64; 2]          // FLUX held voltages, 0..10
     arp_gate: f64
+    eff: [f64; 12]          // the value each modulated knob has right now, MOD_KNOB order
     stage: [u64; 4]         // CADENCE stage per sequencer
     stage_volts: f64        // voltage of the stage STAGE selects, sequencer A
     slot: u64
@@ -156,6 +161,12 @@ pub fn Editor.mouse_move(mut ed: Editor, x: f64, y: f64, fine: bool) {
     }
     ed.mx = x
     ed.my = y
+    // With nothing held, remember which socket the pointer is over: its cables are shown in full.
+    if ed.drag == 0 {
+        let h = hit_test(x, y)
+        ed.hover = if h.kind == 2 || h.kind == 3 { h.kind } else { 0 }
+        ed.hover_id = h.id
+    }
 }
 
 pub fn Editor.mouse_up(mut ed: Editor, x: f64, y: f64) {
@@ -221,10 +232,27 @@ fn stroke(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64, 
 }
 
 /// A hanging cable between two points, with a plug at each end.
-fn cable(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, colour: u64) needs { std.Unsafe } {
-    let pal: [f64; 12] = [196.0, 62.0, 46.0, 44.0, 108.0, 196.0, 214.0, 164.0, 40.0, 36.0, 38.0, 42.0]
-    let c = (colour % 4) * 3
-    let sag = 30.0 + 0.18 * std.f64.hypot(bx - ax, by - ay)
+/// The knobs a control voltage can move, with the input that moves each and the control that
+/// scales it (999 for none): the editor draws an arc from where the knob stands to where the
+/// value is.
+pub const MOD_KNOB: [u64; 12] = [spacelab.engine.K_HELIX_TIMBRE, spacelab.engine.K_HELIX_INDEX, spacelab.engine.K_HELIX_SHAPE, spacelab.engine.K_HELIX_SYMMETRY,
+    spacelab.engine.K_HELIX_HIGH_ORDER, spacelab.engine.K_PRISM_MORPH, spacelab.engine.K_PRISM_WARP, spacelab.engine.K_PRISM_MOD_DEPTH,
+    spacelab.engine.K_APERTURE_LEVEL_A, spacelab.engine.K_APERTURE_LEVEL_B, spacelab.engine.K_APERTURE_LEVEL_C, spacelab.engine.K_APERTURE_LEVEL_D]
+pub const MOD_INPUT: [u64; 12] = [spacelab.engine.I_HELIX_TIMBRE_CV, spacelab.engine.I_HELIX_INDEX_CV, spacelab.engine.I_HELIX_SHAPE_CV, spacelab.engine.I_HELIX_SYM_CV,
+    spacelab.engine.I_HELIX_ORDER_CV, spacelab.engine.I_PRISM_MORPH_IN, spacelab.engine.I_PRISM_WARP_IN, spacelab.engine.I_PRISM_DEPTH_IN,
+    spacelab.engine.I_APERTURE_CV_A, spacelab.engine.I_APERTURE_CV_B, spacelab.engine.I_APERTURE_CV_C, spacelab.engine.I_APERTURE_CV_D]
+pub const MOD_AMOUNT: [u64; 12] = [spacelab.engine.K_HELIX_TIMBRE_AMT, spacelab.engine.K_HELIX_INDEX_AMT, spacelab.engine.K_HELIX_SHAPE_AMT, 999,
+    999, spacelab.engine.K_PRISM_MORPH_CV, spacelab.engine.K_PRISM_WARP_CV, spacelab.engine.K_PRISM_DEPTH_CV, 999, 999, 999, 999]
+
+/// A cable from an output to an input, coloured by what the output carries: graphite for audio,
+/// teal for control voltages, amber for pulses and gates. It is stamped into the coverage mask
+/// first and laid over the frame once, so a see-through cable has the same density everywhere.
+/// `alpha` is how solid it is.
+fn cable(fb: std.ffi.MutPtr<u8>, mask_at: u64, ax: f64, ay: f64, bx: f64, by: f64, kind: u64, alpha: f64) needs { std.Unsafe } {
+    let pal: [f64; 9] = [70.0, 73.0, 80.0, 38.0, 142.0, 150.0, 222.0, 146.0, 44.0]
+    let c = (kind % 3) * 3
+    // Enough slack that a cable hangs below the controls between its ends.
+    let sag = 70.0 + 0.30 * std.f64.hypot(bx - ax, by - ay)
     let mx = 0.5 * (ax + bx)
     let my = 0.5 * (ay + by) + sag
     // Soft shadow first, offset down and right.
@@ -234,27 +262,69 @@ fn cable(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, colour: u64
         let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
         let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
         let lift = 10.0 * std.f64.sin(std.f64.PI * t)
-        stroke_flat(fb, px + 4.0 + lift * 0.5, py + 6.0 + lift, qx + 4.0 + lift * 0.5, qy + 6.0 + lift, 5.0, 0.10)
+        stroke_flat(fb, px + 4.0 + lift * 0.5, py + 6.0 + lift, qx + 4.0 + lift * 0.5, qy + 6.0 + lift, 5.0, 0.10 * alpha)
         continue(i + 1, qx, qy)
     }
-    // The jacket in two uniform passes, a dark edge and a lighter core, so segments do not show.
+    if mask_at == 0 { return }
+    let mask = std.ffi.MutPtr<u8>.from_raw(mask_at)
+    // The cable's box, with room for its width.
+    let lo_x = std.f64.max(std.f64.min(std.f64.min(ax, bx), mx) - 14.0, 0.0).to_u64()
+    let lo_y = std.f64.max(std.f64.min(std.f64.min(ay, by), my) - 14.0, 0.0).to_u64()
+    let hi_x = std.num.min((std.f64.max(std.f64.max(ax, bx), mx) + 14.0).to_u64(), FB_W - 1)
+    let hi_y = std.num.min((std.f64.max(std.f64.max(ay, by), my) + 14.0).to_u64(), FB_H - 1)
     for pass in 0..2 {
+        // pass 0: the dark jacket and the plugs; pass 1: the lighter core, a pixel up and left
+        for y in lo_y..(hi_y + 1) {
+            for x in lo_x..(hi_x + 1) { mask.write_at(y * FB_W + x, 0) }
+        }
         let rad = if pass == 0 { 5.0 } else { 2.6 }
-        let k = if pass == 0 { 0.62 } else { 1.0 }
+        let off = if pass == 0 { 0.0 } else { -1.0 }
         loop (i: u64 = 0, px: f64 = ax, py: f64 = ay) {
             if i >= 48 { break }
             let t = (i + 1).to_f64() / 48.0
             let qx = (1.0 - t) * (1.0 - t) * ax + 2.0 * t * (1.0 - t) * mx + t * t * bx
             let qy = (1.0 - t) * (1.0 - t) * ay + 2.0 * t * (1.0 - t) * my + t * t * by
-            let off = if pass == 0 { 0.0 } else { -1.0 }
-            stroke_plain(fb, px + off, py + off, qx + off, qy + off, rad, pal[c] * k, pal[c + 1] * k, pal[c + 2] * k)
+            stamp(mask, px + off, py + off, qx + off, qy + off, rad)
             continue(i + 1, qx, qy)
         }
+        if pass == 0 {
+            stamp(mask, ax, ay, ax, ay, 12.0)
+            stamp(mask, bx, by, bx, by, 12.0)
+        } else {
+            stamp(mask, ax, ay, ax, ay, 8.0)
+            stamp(mask, bx, by, bx, by, 8.0)
+        }
+        let k = if pass == 0 { 0.62 } else { 1.0 }
+        for y in lo_y..(hi_y + 1) {
+            for x in lo_x..(hi_x + 1) {
+                let m = mask.read_at(y * FB_W + x)
+                if m > 0 { blend(fb, x, y, pal[c] * k, pal[c + 1] * k, pal[c + 2] * k, alpha * m.to_f64() / 255.0) }
+            }
+        }
     }
-    disc(fb, ax, ay, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
-    disc(fb, ax, ay, 8.0, pal[c], pal[c + 1], pal[c + 2])
-    disc(fb, bx, by, 12.0, pal[c] * 0.8, pal[c + 1] * 0.8, pal[c + 2] * 0.8)
-    disc(fb, bx, by, 8.0, pal[c], pal[c + 1], pal[c + 2])
+}
+
+/// Stamp a round-ended stroke into the coverage mask, keeping the larger value where strokes meet.
+fn stamp(mask: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64) needs { std.Unsafe } {
+    let x0 = std.f64.max(0.0, std.f64.min(ax, bx) - rad - 1.0).to_u64()
+    let y0 = std.f64.max(0.0, std.f64.min(ay, by) - rad - 1.0).to_u64()
+    let x1 = std.num.min((std.f64.max(ax, bx) + rad + 1.0).to_u64(), FB_W - 1)
+    let y1 = std.num.min((std.f64.max(ay, by) + rad + 1.0).to_u64(), FB_H - 1)
+    let dx = bx - ax
+    let dy = by - ay
+    let len2 = std.f64.max(dx * dx + dy * dy, 1.0e-9)
+    for y in y0..(y1 + 1) {
+        for x in x0..(x1 + 1) {
+            let px = x.to_f64() + 0.5
+            let py = y.to_f64() + 0.5
+            let t = std.f64.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0.0, 1.0)
+            let d = std.f64.hypot(px - (ax + t * dx), py - (ay + t * dy))
+            if d < rad + 0.5 {
+                let cov = (255.0 * std.f64.clamp(rad + 0.5 - d, 0.0, 1.0)).to_u8()
+                if cov > mask.read_at(y * FB_W + x) { mask.write_at(y * FB_W + x, cov) }
+            }
+        }
+    }
 }
 
 /// A round-ended stroke in one flat colour.
@@ -430,13 +500,40 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         }
     }
     ed.dress(fb, s, live)
+    // Modulation arcs: where a control voltage is moving a knob, a thin teal arc runs round it
+    // from where the knob stands to where the value is now.
+    for q in 0..12 {
+        let i = MOD_KNOB[q]
+        let from = s.params[i]
+        let to = live.eff[q]
+        if s.patched[MOD_INPUT[q]] > 0 && std.f64.abs(to - from) > 0.004 {
+            let rad = if spacelab.engine.PARAM_KIND[i] == 0 { 43.0 } else { 31.0 }
+            let lo = std.f64.min(from, to)
+            let hi = std.f64.max(from, to)
+            let steps = 2 + ((hi - lo) * 90.0).to_u64()
+            for k in 0..(steps + 1) {
+                // The knob turns 300 degrees, from seven o'clock to five o'clock.
+                let v = lo + (hi - lo) * k.to_f64() / steps.to_f64()
+                let a = (v * 300.0 - 150.0) * 0.017453292519943295
+                let px = spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a)
+                let py = spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a)
+                disc(fb, px, py, 1.8, 69.0, 224.0, 216.0)
+            }
+            let a = (to * 300.0 - 150.0) * 0.017453292519943295
+            disc(fb, spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a), spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a), 3.2, 180.0, 250.0, 244.0)
+        }
+    }
     for c in 0..s.ncab {
         let o = s.src[c].to_u64()
         let i = s.dst[c].to_u64()
-        cable(fb, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], o + i)
+        // Cables are a little see-through so the panel reads under them. With the pointer on a
+        // socket, the cables at that socket are solid and the others fade back.
+        let mine = (ed.hover == 3 && ed.hover_id == o) || (ed.hover == 2 && ed.hover_id == i)
+        let alpha = if ed.hover == 0 { 0.8 } else if mine { 1.0 } else { 0.3 }
+        cable(fb, ed.mask, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], spacelab.engine.OUT_KIND[o].to_u64(), alpha)
     }
-    if ed.drag == 2 { cable(fb, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, ed.drag_id) }
-    if ed.drag == 3 { cable(fb, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], ed.drag_id) }
+    if ed.drag == 2 { cable(fb, ed.mask, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0) }
+    if ed.drag == 3 { cable(fb, ed.mask, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0) }
 }
 
 /// Everything that is neither plate nor knob nor cable: switch legends, displays, lamps, meters.

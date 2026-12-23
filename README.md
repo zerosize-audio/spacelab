@@ -86,8 +86,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   wraps placed at their exact times, for their saw, square and pulse.
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
-- The editor's drawing: the rendered panel, 64-frame knob strips, switches, lit buttons,
-  displays, lamps, a level meter and cables, composed in software.
+- The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
+  switches, lit buttons, displays, lamps and a level meter. Cables are coloured by what they
+  carry (graphite for audio, teal for control voltages, amber for pulses), slightly see-through,
+  and the ones at the socket under the pointer stand out. A teal arc round a knob shows where
+  a control voltage has moved its value.
 
 **New and lightly tested**
 

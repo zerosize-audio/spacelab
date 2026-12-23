@@ -845,6 +845,8 @@ pub fn teardown(mut st: State) {
 
 fn release_editor(mut st: State) needs { std.Unsafe, Files } {
     if st.editor.fb != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.fb)) }
+    if st.editor.mask != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.mask)) }
+    st.editor.mask = 0
     if st.editor.plate != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.plate)) }
     if st.editor.big != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big)) }
     if st.editor.small != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small)) }
@@ -896,7 +898,9 @@ fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
     st.editor.font = load_file(dir, "font.a8", spacelab.ui.FONT_BYTES)
     let fb = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), std.ffi.CSize.from_u64(1))
     st.editor.fb = fb.raw()
-    if st.editor.plate == 0 || st.editor.big == 0 || st.editor.small == 0 || st.editor.font == 0 || st.editor.fb == 0 {
+    let mask = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.MASK_BYTES), std.ffi.CSize.from_u64(1))
+    st.editor.mask = mask.raw()
+    if st.editor.plate == 0 || st.editor.big == 0 || st.editor.small == 0 || st.editor.font == 0 || st.editor.fb == 0 || st.editor.mask == 0 {
         release_editor(mut st)
         return false
     }
@@ -969,6 +973,11 @@ pub fn editor_frame(mut st: State) -> u64 {
     let v = st.engine.voices[0]
     let stage = (std.f64.clamp(st.engine.param(spacelab.engine.K_CADENCE_STAGE), 0.0, 1.0) * 15.0 + 0.5).to_u64()
     let slot = (std.f64.clamp(st.engine.param(spacelab.engine.K_RELAY_PRESET), 0.0, 1.0) * 29.0 + 0.5).to_u64()
+    let eff: [f64; 12] = [0.0; 12]
+    for q in 0..12 {
+        let amount = if spacelab.ui.MOD_AMOUNT[q] == 999 { 1.0 } else { 2.0 * st.engine.param(spacelab.ui.MOD_AMOUNT[q]) - 1.0 }
+        eff[q] = std.f64.clamp(st.engine.param(spacelab.ui.MOD_KNOB[q]) + v.inp[spacelab.ui.MOD_INPUT[q]] / 10.0 * amount, 0.0, 1.0)
+    }
     let live = spacelab.ui.Live {
         meter: st.engine.meter,
         arc: v.arc_env,
@@ -976,6 +985,7 @@ pub fn editor_frame(mut st: State) -> u64 {
         pulse: [st.engine.shared.cad_out[0] / 10.0, st.engine.shared.cad_out[2] / 10.0, st.engine.shared.cad_out[4] / 10.0, st.engine.shared.cad_out[6] / 10.0],
         hold: v.fx_hold,
         arp_gate: st.engine.shared.arp_out[2] / 10.0,
+        eff: eff,
         stage: st.engine.cad_stage,
         stage_volts: st.engine.cad_table[stage],
         slot: slot,

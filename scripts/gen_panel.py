@@ -91,6 +91,10 @@ b += arr('IN_MODULE', 'u8', [MODS.index(m) for (m, name, aud) in ins], str) + ar
 _first = [next((i for i, (m, name, aud) in enumerate(ins) if MODS.index(m) >= k), len(ins)) for k in range(len(MODS) + 1)]
 assert all(MODS.index(ins[i][0]) <= MODS.index(ins[i + 1][0]) for i in range(len(ins) - 1)), 'inputs are not grouped by module'
 b += arr('MOD_IN_FIRST', 'u64', _first, str)
+# What an output carries, for cable colours: 0 audio, 1 control voltage, 2 pulse or gate.
+_pulse = re.compile(r'GATE|PULSE|^END_|^OR_')
+b += ['/// What each output carries: 0 audio, 1 control voltage, 2 pulse or gate.']
+b += arr('OUT_KIND', 'u8', [0 if aud else 2 if _pulse.search(name) else 1 for (m, name, aud) in outs], str)
 b += arr('IN_X', 'f64', ix, f1) + arr('IN_Y', 'f64', iy, f1) + arr('IN_AUDIO', 'bool', ia, lambda v: 'true' if v else 'false')
 b += arr('OUT_X', 'f64', ox, f1) + arr('OUT_Y', 'f64', oy, f1) + arr('OUT_AUDIO', 'bool', oa, lambda v: 'true' if v else 'false')
 # Displays, meters, lamps, switch legends and the font, for the editor.
