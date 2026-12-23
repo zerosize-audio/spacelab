@@ -166,8 +166,8 @@ test "compose a frame from the real assets and write it out" {
 test "the buffer sizes match the frame and strip dimensions" {
     assert FB_BYTES == FB_W * FB_H * 4
     assert PLATE_BYTES == FB_W * FB_H * 3
-    assert BIG_BYTES == BIG_CELL * 8 * BIG_CELL * 8 * 3
-    assert SMALL_BYTES == SMALL_CELL * 8 * SMALL_CELL * 8 * 3
+    assert BIG_ONE == BIG_CELL * 8 * BIG_CELL * 8 * 3 && BIG_BYTES == 3 * BIG_ONE
+    assert SMALL_ONE == SMALL_CELL * 8 * SMALL_CELL * 8 * 3 && SMALL_BYTES == 4 * SMALL_ONE
     assert FONT_BYTES == 95 * spacelab.engine.FONT_CW * spacelab.engine.FONT_CH
     assert MASK_BYTES == FB_W * FB_H
     assert FB_W == spacelab.engine.PANEL_W && FB_H == spacelab.engine.PANEL_H

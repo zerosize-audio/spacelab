@@ -453,18 +453,19 @@ def ban_plug_mesh(i):
         side_relief(bm, 7.4, 38, 18.4, 0)
     return mesh('ban_plug%d' % i, build, [M['cab%d' % i], M['nickel'], M['black']])
 # colour code by function: SpaceLab's own palette and mapping
-CODE = [('pitch', 'PITCH', '#C9982F'), ('timbre', 'TIMBRE', '#963C1B'), ('time', 'TIME', '#1C7355'), ('level', 'LEVEL', '#30343B'), ('amount', 'AMOUNT', '#27528C')]
+# Knob caps say what a knob is for: slate blue for pitch and rate, ochre for timbre and shape,
+# graphite for the small amount knobs beside a control input, and plain metal for levels and the rest.
+CODE = [('rate', 'PITCH / RATE', '#2F5F8F'), ('timbre', 'TIMBRE', '#BF8A2C'), ('amount', 'AMOUNT', '#2B2E34')]
 for cid, _n, _hx in CODE:
     M['cap_' + cid] = mat('cap_' + cid, _hx, 0.30, 1.0, aniso=0.85); brushed(M['cap_' + cid], 0.3, 40.0, 0.12, radial=True)
 import re as _re
 def code_of(mid, lb):
-    return None   # back to black: one knob finish everywhere
     lb = lb.upper()
     if mid in ('relay',) or lb in ('VIEW VOICE', 'VOICES', 'STAGE', 'LOOP END', 'START COUNT', 'OCTAVES', 'PRESET', 'BEND RANGE', 'INTERVAL', 'VOLTAGE', 'CENTS'): return None
     if _re.search(r'(AMT| CV| FM|^FM$|^CV$)$', lb) or lb in ('MOD FM', 'MOD CV', 'DEPTH CV'): return 'amount'
-    if _re.search(r'PITCH|FINE|TRIM|FREQ|SHIFT|CARRIER', lb): return 'pitch'
-    if _re.search(r'ATTACK|DECAY|RATE|TEMPO|DELAY|SMOOTH|SWING|^GATE$', lb): return 'time'
-    if _re.search(r'LEVEL|PAN|MONITOR|GAIN|MIX|BLEND', lb): return 'level'
+    if _re.search(r'PITCH|FINE|TRIM|FREQ|SHIFT|CARRIER', lb): return 'rate'
+    if _re.search(r'ATTACK|DECAY|RATE|TEMPO|DELAY|SMOOTH|SWING|^GATE$', lb): return 'rate'
+    if _re.search(r'LEVEL|PAN|MONITOR|GAIN|MIX|BLEND', lb): return None
     if _re.search(r'TIMBRE|SYMMETRY|ORDER|SHAPE|INDEX|MORPH|WARP|WIDTH|DEPTH|RANDOM|SPREAD|SKEW|Q', lb): return 'timbre'
     return None
 KNOB = {76: knob_mesh(38, 30), 52: knob_mesh(26, 23)}
@@ -472,10 +473,10 @@ KNOBC = {(sz, cid): knob_mesh(sz // 2, 30 if sz == 76 else 23, 'cap_' + cid) for
 CODED = []
 JACK = {t: jack_mesh(t) for t in 'acg'}
 PLUG = {i: ban_plug_mesh(i) for i in range(len(CAB))}
-APLUG = aud_plug_mesh(); MINI = mini_mesh(); M['ban_time'] = mat('ban_time', '#1C7355', 0.42, 0.0, coat=0.3)
+APLUG = aud_plug_mesh(); MINI = mini_mesh(); M['ban_time'] = mat('ban_time', '#C98524', 0.42, 0.0, coat=0.3)
 BAN = {0: banana_mesh(0), 1: banana_mesh(1), 't': banana_mesh('t')}
 import re as _re2
-def is_timing(lb): return False and bool(_re2.match(r'(TRIG|GATE|START|STOP|PULSE|END) [A-H]$|CLOCK IN$|RESET$|NEXT IN$|PREV IN$|PICK TRIG$|SAMPLE [AB]$|ARP GATE$', lb.upper()))
+def is_timing(lb): return bool(_re2.match(r'(TRIG|GATE|START|STOP|PULSE|END) [A-H]$|CLOCK IN$|RESET$|NEXT IN$|PREV IN$|PICK TRIG$|SAMPLE [AB]$|ARP GATE$', lb.upper()))
 TOG = [toggle_mesh(i) for i in range(3)]
 TICK = simple('tick', lambda bm: box(bm, 0, 0, 0.12, 1.3, 4.0, 0.24, 0), [M['ivory']])
 TICKL = simple('tickl', lambda bm: box(bm, 0, 0, 0.12, 1.7, 6.0, 0.24, 0), [M['ivory']])
@@ -514,7 +515,7 @@ ring.scale = (1, 0.42, 1)
 text('SPACELAB', 68, 23, 22, M['ivory'], 'LEFT', FB, z=-1.0, spacing=1.55)
 text('zerosize audio', 262, 24, 11, M['mute'], 'LEFT', FS, z=-1.0)
 _kx = 560
-for cid, _n, _col in []:
+for cid, _n, _col in CODE:
     add('key', simple('key' + cid, lambda bm: lathe(bm, [(6.5, 0), (6.5, 1.2), (5.5, 2.0), (0, 2.2)], 0, 28), [M['cap_' + cid]]), _kx, 23, -1.2)
     text(_n, _kx + 14, 23.5, 11.5, M['ivory'], 'LEFT', FB, z=-1.0, spacing=1.12); _kx += 42 + len(_n) * 10.5
 slab(W - 330, 7, W - 30, 39, -1.2, -0.6, M['glass'], 0.25, 'presetglass')
@@ -757,8 +758,9 @@ if CROP:
     r.border_min_x, r.border_max_x = CROP[0] / W, CROP[2] / W
     r.border_min_y, r.border_max_y = 1 - CROP[3] / H, 1 - CROP[1] / H
 if os.environ.get('STRIP'):
-    kind = os.environ['STRIP']
-    key = ('helix', 'MOD PITCH') if kind == 'big' else ('helix', 'MOD FINE')
+    kind, want = os.environ['STRIP'].split(':')
+    key = next((m_, l_) for (m_, l_, c_) in CODED if (c_ or 'plain') == want and (kpos[(m_, l_)][2] >= 70) == (kind == 'big'))
+    print('strip of', key)
     ko = KOBJ[key]; cx, cy, sz = kpos[key]; half = 46 if kind == 'big' else 34
     r.use_border = True; r.use_crop_to_border = True
     r.border_min_x, r.border_max_x = (cx - half) / W, (cx + half) / W
@@ -768,6 +770,9 @@ if os.environ.get('STRIP'):
         r.filepath = '%s_%02d.png' % (OUT[:-4], f)
         bpy.ops.render.render(write_still=True)
     print('DONE strip', kind); sys.exit(0)
+if os.environ.get('ROLES'):
+    import json as _j2
+    _j2.dump([[m_, l_, c_ or 'plain', kpos[(m_, l_)][2] >= 70] for (m_, l_, c_) in CODED], open(os.environ['ROLES'], 'w'))
 bpy.ops.render.render(write_still=True)
 print('DONE', OUT)
 import collections

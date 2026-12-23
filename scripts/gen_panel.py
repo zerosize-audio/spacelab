@@ -85,6 +85,15 @@ b += ['pub const PANEL_W: u64 = %d' % g['w'], 'pub const PANEL_H: u64 = %d' % g[
       '/// Control kinds: 0 large knob, 1 small knob, 2 switch, 3 button.']
 b += ['/// Which module each control belongs to, in panel order.'] + arr('PARAM_MODULE', 'u8', [MODS.index(p[0]) for p in params], str)
 b += ['pub const HEADER_FIRST: u64 = %d     // the ten header RECALL buttons start here' % NBODY, '']
+# What each knob is for, which picks the colour of its cap: 0 plain, 1 pitch or rate, 2 timbre, 3 amount.
+_roles = json.load(open(os.path.join(root, 'panel_roles.json')))
+_rcur = {}; pr = []
+for (m, kind, name, label, dflt, mx, st) in params:
+    if kind != 'K': pr.append(0); continue
+    mine = [r for r in _roles if r[0] == m]; i = _rcur.get(m, 0); _rcur[m] = i + 1
+    assert ident(mine[i][1]) == name.rsplit('_', 1)[0] or ident(mine[i][1]) == name, (mine[i], name)
+    pr.append({'plain': 0, 'rate': 1, 'timbre': 2, 'amount': 3}[mine[i][2]])
+b += ['/// What each knob is for, which picks its cap: 0 plain, 1 pitch or rate, 2 timbre, 3 amount.'] + arr('PARAM_ROLE', 'u8', pr, str)
 b += arr('PARAM_KIND', 'u8', pk, str) + arr('PARAM_X', 'f64', px, f1) + arr('PARAM_Y', 'f64', py, f1)
 b += ['/// Which module each socket belongs to, in panel order, and where each module\'s inputs start.']
 b += arr('IN_MODULE', 'u8', [MODS.index(m) for (m, name, aud) in ins], str) + arr('OUT_MODULE', 'u8', [MODS.index(m) for (m, name, aud) in outs], str)

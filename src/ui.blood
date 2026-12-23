@@ -13,8 +13,10 @@ pub const PLATE_BYTES: u64 = 10124352       // FB_W * FB_H * 3
 pub const FB_BYTES: u64 = 13499136          // FB_W * FB_H * 4
 pub const BIG_CELL: u64 = 92                // knob strips: 8 x 8 cells
 pub const SMALL_CELL: u64 = 68
-pub const BIG_BYTES: u64 = 1625088
-pub const SMALL_BYTES: u64 = 887808
+pub const BIG_ONE: u64 = 1625088             // one strip of the large knob
+pub const SMALL_ONE: u64 = 887808
+pub const BIG_BYTES: u64 = 4875264            // three strips: plain, rate, timbre
+pub const SMALL_BYTES: u64 = 3551232          // four strips: plain, rate, timbre, amount
 pub const MASK_BYTES: u64 = 3374784          // FB_W x FB_H
 pub const FONT_BYTES: u64 = 23940            // 95 glyphs x 14 x 18, one coverage byte each
 
@@ -469,8 +471,10 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         let x = spacelab.engine.PARAM_X[i]
         let y = spacelab.engine.PARAM_Y[i]
         let v = s.params[i]
-        if k == 0 && ed.big != 0 { knob(fb, ed.big, BIG_CELL, 41.0, x, y, v) }
-        else if k == 1 && ed.small != 0 { knob(fb, ed.small, SMALL_CELL, 29.0, x, y, v) }
+        // The cap's colour says what the knob is for; each colour has its own strip.
+        let role = spacelab.engine.PARAM_ROLE[i].to_u64()
+        if k == 0 && ed.big != 0 { knob(fb, ed.big + std.num.min(role, 2) * BIG_ONE, BIG_CELL, 41.0, x, y, v) }
+        else if k == 1 && ed.small != 0 { knob(fb, ed.small + role * SMALL_ONE, SMALL_CELL, 29.0, x, y, v) }
         else if k == 2 {
             // Lever: cover the plate's lever, then draw ours at its position.
             let n = spacelab.engine.PARAM_MAX[i]
@@ -512,14 +516,14 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             let hi = std.f64.max(from, to)
             let steps = 2 + ((hi - lo) * 90.0).to_u64()
             for k in 0..(steps + 1) {
-                // The knob turns 300 degrees, from seven o'clock to five o'clock.
+                // The knob turns 270 degrees.
                 let v = lo + (hi - lo) * k.to_f64() / steps.to_f64()
-                let a = (v * 300.0 - 150.0) * 0.017453292519943295
+                let a = (v * 270.0 - 135.0) * 0.017453292519943295
                 let px = spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a)
                 let py = spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a)
                 disc(fb, px, py, 1.8, 69.0, 224.0, 216.0)
             }
-            let a = (to * 300.0 - 150.0) * 0.017453292519943295
+            let a = (to * 270.0 - 135.0) * 0.017453292519943295
             disc(fb, spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a), spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a), 3.2, 180.0, 250.0, 244.0)
         }
     }

@@ -87,7 +87,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
 - The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
-  switches, lit buttons, displays, lamps and a level meter. Cables are coloured by what they
+  switches, lit buttons, displays, lamps and a level meter. Knob caps are coloured by function
+  (blue for pitch and rate, ochre for timbre, graphite for amounts, plain metal for levels) and
+  pulse sockets have amber collars. Cables are coloured by what they
   carry (graphite for audio, teal for control voltages, amber for pulses), slightly see-through,
   and the ones at the socket under the pointer stand out. A teal arc round a knob shows where
   a control voltage has moved its value.
@@ -133,7 +135,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension and the macOS view |
 | `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
-| `panel.json`, `panel_geometry.json` | The panel definition and the position of every part, exported from the design |
+| `panel.json`, `panel_geometry.json`, `panel_roles.json` | The panel definition, the position of every part and each knob's function, exported from the design |
 | `assets/` | The rendered panel, knob film strips and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
