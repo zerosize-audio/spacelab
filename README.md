@@ -108,7 +108,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - Latency reporting. The output decimator delays audio by 31.5 samples and the host is not told.
 - A real-time GPU renderer. The software compositor is the fallback the spec allows.
 - An editor window on Linux and Windows. Windows is not built at all.
-- RELAY's note-bus settings, per-module preset recall, and the full display pages.
+- RELAY's MIDI channel filter and mono/poly bus pools, per-module preset recall, and the full
+  display pages.
 - CADENCE does not follow loops when it runs in reverse.
 - Speed: four voices with every module patched run at about 1.3 times real time on a two-core
   cloud machine. That is too slow, and has not been measured on a Mac.

@@ -453,9 +453,18 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
             let n = put(mut buf, 0, "BUS ")
             buf[n] = 'E' + (s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u8()
             draw_text(fb, ed.font, x, y, buf[0..(n + 1)], false, 69.0, 224.0, 216.0)
-            let m_at = put(mut buf, 0, "SETTING ")
-            let m = put_2(mut buf, m_at, 1 + (s.params[spacelab.engine.K_RELAY_SETTING] * 6.0 + 0.5).to_u64())
-            draw_text(fb, ed.font, xr, y, buf[0..m], true, 243.0, 237.0, 220.0)
+            let set = (s.params[spacelab.engine.K_RELAY_SETTING] * 3.0 + 0.5).to_u64()
+            let val = s.bus_set[(s.params[spacelab.engine.K_RELAY_NOTE_BUS] * 3.0 + 0.5).to_u64() * 4 + set]
+            let m0 = put(mut buf, 0, if set == 0 { "TRANSPOSE " } else if set == 1 { "FINE " } else if set == 2 { "VELOCITY " } else { "BEND " })
+            let m1 = if set == 2 {
+                put(mut buf, m0, if val < 0.5 { "SOFT" } else if val > 1.5 { "HARD" } else { "LINEAR" })
+            } else if set == 3 {
+                put(mut buf, m0, if val > 0.5 { "ON" } else { "OFF" })
+            } else {
+                let sign = put(mut buf, m0, if val < 0.0 { "-" } else { "+" })
+                put_2(mut buf, sign, (std.f64.abs(val) + 0.5).to_u64())
+            }
+            draw_text(fb, ed.font, xr, y, buf[0..m1], true, 243.0, 237.0, 220.0)
         } else if d == 2 {
             let n_at = put(mut buf, 0, "SLOT ")
             let n = put_2(mut buf, n_at, live.slot + 1)

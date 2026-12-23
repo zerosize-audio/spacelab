@@ -189,7 +189,7 @@ const EVENT_NOTE_CHOKE: u16 = 2
 const EVENT_NOTE_EXPRESSION: u16 = 4
 const EVENT_PARAM_VALUE: u16 = 5
 const EVENT_MIDI: u16 = 10
-const STATE_MAGIC: u64 = 0x53504C4142303034   // "SPLAB004"
+const STATE_MAGIC: u64 = 0x53504C4142303035   // "SPLAB005"
 const CHUNK: u64 = 256
 // Cable-edit queue, its own allocation so the main thread never borrows the instance record:
 // 64 slots, then the writer's index, then the cable count the audio thread last published.
@@ -622,7 +622,8 @@ pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
 /// Saved state, always STATE_BYTES long: magic, control count, every control value, cable count,
 /// 256 cable (output, input) byte pairs, then thirty preset slots (used flags, then per slot its
 /// control values, cable count and cable pairs), then CADENCE's stage tables and RELAY's twelve controller numbers.
-const STATE_BYTES: u64 = 65770    // 2088 + 30 + 30 * (8 * 194 + 8 + 512) + 1152 + 12 + 328
+const STATE_BYTES: u64 = 65898    // 2088 + 30 + 30 * (8 * 194 + 8 + 512) + 1152 + 12 + 328 + 128
+const BUS_AT: u64 = 65770         // RELAY: sixteen note-bus settings
 const CAD2_AT: u64 = 65442        // CADENCE: five 64-byte stage tables, four end stages, four cycle flags
 const CAD_AT: u64 = 64278         // CADENCE: 64 voltages, 64 fine tunings, 64 lengths, 64 pulse types
 const BASE_BYTES: u64 = 2088      // 8 * (2 + 194 + 1) + 2 * 256
@@ -642,7 +643,7 @@ fn word_at(data: [u8], off: u64) -> u64 {
 @export("spl_state_save")
 pub fn state_save(st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 65770] = [0; 65770]
+    let data: [u8; 65898] = [0; 65898]
     let np = spacelab.engine.NP
     put_word_at(mut data, 0, STATE_MAGIC)
     put_word_at(mut data, 8, np)
@@ -679,6 +680,7 @@ pub fn state_save(st: State, stream: u64) -> bool {
         data[CAD2_AT + 192 + i] = st.engine.cad_loop[i]
         data[CAD2_AT + 256 + i] = st.engine.cad_count[i]
     }
+    for i in 0..16 { put_word_at(mut data, BUS_AT + 8 * i, st.engine.shared.bus_set[i].to_bits()) }
     for q in 0..4 {
         data[CAD2_AT + 320 + q] = st.engine.cad_end[q]
         data[CAD2_AT + 324 + q] = st.engine.cad_cycle[q]
@@ -697,7 +699,7 @@ pub fn state_save(st: State, stream: u64) -> bool {
 @export("spl_state_load")
 pub fn state_load(mut st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 65770] = [0; 65770]
+    let data: [u8; 65898] = [0; 65898]
     let ok = provide { std.Unsafe } { provide { HostCall } {
         let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
         loop (off: u64 = 0) {
@@ -726,6 +728,11 @@ pub fn state_load(mut st: State, stream: u64) -> bool {
         if data[CAD2_AT + i] > 2 || data[CAD2_AT + 64 + i] > 1 || data[CAD2_AT + 128 + i] > 1 || data[CAD2_AT + 192 + i] > 10 { return false }
         if data[CAD2_AT + 256 + i] < 1 || data[CAD2_AT + 256 + i] > 10 { return false }
     }
+    for i in 0..16 {
+        let x = std.f64.from_bits(word_at(data, BUS_AT + 8 * i))
+        if !(x >= -50.0 && x <= 50.0) { return false }
+    }
+    for i in 0..16 { st.engine.shared.bus_set[i] = std.f64.from_bits(word_at(data, BUS_AT + 8 * i)) }
     for q in 0..4 {
         if data[CAD2_AT + 320 + q] > 15 || data[CAD2_AT + 324 + q] > 1 { return false }
     }
