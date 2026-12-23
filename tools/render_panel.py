@@ -519,7 +519,7 @@ ring.scale = (1, 0.42, 1)
 text('SPACELAB', 68, 23, 22, M['ivory'], 'LEFT', FB, z=-1.0, spacing=1.55)
 text('zerosize audio', 262, 24, 11, M['mute'], 'LEFT', FS, z=-1.0)
 _kx = 560
-for cid, _n, _col in CODE:
+for cid, _n, _col in (CODE if os.environ.get('KEY') else []):
     add('key', simple('key' + cid, lambda bm: lathe(bm, [(6.5, 0), (6.5, 1.2), (5.5, 2.0), (0, 2.2)], 0, 28), [M['cap_' + cid]]), _kx, 23, -1.2)
     text(_n, _kx + 14, 23.5, 11.5, M['ivory'], 'LEFT', FB, z=-1.0, spacing=1.12); _kx += 42 + len(_n) * 10.5
 slab(W - 330, 7, W - 30, 39, -1.2, -0.6, M['glass'], 0.25, 'presetglass')

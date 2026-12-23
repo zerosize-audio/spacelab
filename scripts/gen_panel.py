@@ -92,7 +92,9 @@ for (m, kind, name, label, dflt, mx, st) in params:
     if kind != 'K': pr.append(0); continue
     mine = [r for r in _roles if r[0] == m]; i = _rcur.get(m, 0); _rcur[m] = i + 1
     assert ident(mine[i][1]) == name.rsplit('_', 1)[0] or ident(mine[i][1]) == name, (mine[i], name)
-    pr.append({'plain': 0, 'rate': 1, 'timbre': 2, 'amount': 3}[mine[i][2]])
+    # Two cap finishes for now: black on the amount knobs, plain metal on everything else. The
+    # blue and ochre strips stay in the assets for when a colour scheme is chosen.
+    pr.append({'plain': 0, 'rate': 0, 'timbre': 0, 'amount': 3}[mine[i][2]])
 b += ['/// What each knob is for, which picks its cap: 0 plain, 1 pitch or rate, 2 timbre, 3 amount.'] + arr('PARAM_ROLE', 'u8', pr, str)
 b += arr('PARAM_KIND', 'u8', pk, str) + arr('PARAM_X', 'f64', px, f1) + arr('PARAM_Y', 'f64', py, f1)
 b += ['/// Which module each socket belongs to, in panel order, and where each module\'s inputs start.']

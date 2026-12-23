@@ -1,23 +1,65 @@
-/// Factory presets: ten slots filled when the engine starts. Five are played from the keys and
-/// five play by themselves. A preset is a set of controls, a set of cables and CADENCE's
-/// sequences, built here the way a player would build it and then stored.
+/// Factory presets: fifty slots filled when the engine starts. Slots 1 to 25 are played from the
+/// keys; slots 26 to 50 play by themselves. A preset is a set of controls, a set of cables and
+/// CADENCE's sequences, built here the way a player would build it and then stored.
 namespace spacelab.engine
 
-pub const FACTORY_SLOTS: u64 = 10
+pub const FACTORY_SLOTS: u64 = 50
+/// The first slot that plays by itself.
+pub const SELF_FIRST: u64 = 25
 
 /// Name of factory slot `i`.
 pub fn slot_name(i: u64) -> str {
     match i {
         0 => "FIRST LIGHT"
         1 => "FOLD BASS"
-        2 => "GLASS BELL"
-        3 => "TABLE PAD"
-        4 => "SIDE STEP"
-        5 => "CLOCKWORK"
-        6 => "RANDOM WALK"
-        7 => "TWO HANDS"
-        8 => "DRIFT"
-        9 => "PULSE GARDEN"
+        2 => "BRASS FOLD"
+        3 => "SOFT REED"
+        4 => "BRIGHT PLUCK"
+        5 => "GROWL"
+        6 => "HOLLOW LEAD"
+        7 => "GLASS BELL"
+        8 => "TIN GONG"
+        9 => "ELECTRIC KEYS"
+        10 => "CLANG"
+        11 => "WOOD BLOCK"
+        12 => "TABLE PAD"
+        13 => "SLOW TIDE"
+        14 => "ORGAN PIPE"
+        15 => "WARP STRING"
+        16 => "CHOIR TABLE"
+        17 => "SIDE STEP"
+        18 => "DOWN SHIFT"
+        19 => "RING VOICE"
+        20 => "BELL SHIFT"
+        21 => "FIFTH LAYER"
+        22 => "OCTAVE LAYER"
+        23 => "WIND PIPE"
+        24 => "SNAP NOISE"
+        25 => "CLOCKWORK"
+        26 => "MINOR STEPS"
+        27 => "BROKEN CHORD"
+        28 => "LOW PULSE"
+        29 => "QUICK FIFTHS"
+        30 => "SLOW HYMN"
+        31 => "TWO HANDS"
+        32 => "THREE AGAINST 5"
+        33 => "CALL ANSWER"
+        34 => "CANON"
+        35 => "RANDOM WALK"
+        36 => "HIGH SPARKS"
+        37 => "LOW WANDER"
+        38 => "GLASS RAIN"
+        39 => "DRIFT"
+        40 => "DEEP DRONE"
+        41 => "BEATING FIFTH"
+        42 => "SHIMMER"
+        43 => "NIGHT AIR"
+        44 => "PULSE GARDEN"
+        45 => "TWIN ORBITS"
+        46 => "SLOW BLOOM"
+        47 => "LOOP MACHINE"
+        48 => "CHAIN REACTION"
+        49 => "STUMBLE"
         _ => ""
     }
 }
@@ -49,122 +91,176 @@ fn Engine.blank_slate(mut e: Engine) {
     }
 }
 
-/// Write one stage of sequencer `q`: volts, length in clock steps and pulse type.
-fn Engine.stage(mut e: Engine, q: u64, st: u64, volts: f64, len: u8, gate: u8) {
-    e.cad_table[q * 16 + st] = volts
-    e.cad_len[q * 16 + st] = len
-    e.cad_gate[q * 16 + st] = gate
-}
-
 fn Engine.keep(mut e: Engine, slot: u64) {
     e.store_slot(slot)
     e.slot_factory[slot] = 1
 }
 
-/// Fill the factory slots and leave the instrument on the first one.
-pub fn Engine.factory(mut e: Engine) {
-    // 0 FIRST LIGHT: the starting patch. One folded oscillator through a gate.
-    e.blank_slate()
-    e.keep(0)
+/// Write a sequence for sequencer `q`: `n` stages of semitone steps above the lowest note,
+/// their lengths in clock steps and their pulse types (0 rest, 1 trigger, 2 to 5 longer gates).
+fn Engine.tune(mut e: Engine, q: u64, n: u64, semis: [u8; 16], lens: [u8; 16], gates: [u8; 16]) {
+    for st in 0..n {
+        e.cad_table[q * 16 + st] = 0.1 * semis[st].to_f64()
+        e.cad_len[q * 16 + st] = lens[st]
+        e.cad_gate[q * 16 + st] = gates[st]
+    }
+    e.cad_end[q] = (n - 1).to_u8()
+}
 
-    // 1 FOLD BASS: the envelope opens the folder as well as the gate, an octave down.
+// ---- Played from the keys --------------------------------------------------------------------
+
+/// The folded oscillator through a gate, with the envelope also opening the folder.
+fn Engine.p_fold(mut e: Engine, slot: u64, pitch: f64, timbre: f64, amount: f64, attack: f64, decay: f64, mode: f64, sym: f64, order: f64, sustain: bool) {
     e.blank_slate()
     let _ = e.connect(O_ARC_OUT_A, I_HELIX_TIMBRE_CV)
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.375
-    e.shared.params[K_HELIX_TIMBRE] = 0.08
-    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.85
-    e.shared.params[K_ARC_ATTACK_A] = 0.0
-    e.shared.params[K_ARC_DECAY_A] = 0.45
-    e.shared.params[S_APERTURE_MODE_A] = 1.0
-    e.keep(1)
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_HELIX_TIMBRE_AMT] = amount
+    e.shared.params[K_HELIX_SYMMETRY] = sym
+    e.shared.params[K_HELIX_HIGH_ORDER] = order
+    e.shared.params[K_ARC_ATTACK_A] = attack
+    e.shared.params[K_ARC_DECAY_A] = decay
+    e.shared.params[S_APERTURE_MODE_A] = mode
+    if sustain {
+        e.shared.params[B_ARC_TRANS_A] = 0.0
+        e.shared.params[B_ARC_SUST_A] = 1.0
+    }
+    e.keep(slot)
+}
 
-    // 2 GLASS BELL: the modulation oscillator tracks the note at an uneven ratio and bends the pitch.
+/// Frequency modulation: the modulation oscillator tracks the note at a ratio and bends the pitch.
+fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, timbre: f64, to_amp: bool, env_index: bool) {
     e.blank_slate()
     e.shared.params[S_HELIX_RANGE] = 2.0
-    e.shared.params[K_HELIX_MOD_PITCH] = 0.69
-    e.shared.params[K_HELIX_INDEX] = 0.3
+    e.shared.params[K_HELIX_MOD_PITCH] = ratio
+    e.shared.params[K_HELIX_INDEX] = index
     e.shared.params[B_HELIX_TO_PITCH] = 1.0
     e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
-    e.shared.params[K_HELIX_TIMBRE] = 0.0
+    e.shared.params[B_HELIX_TO_AMP] = if to_amp { 1.0 } else { 0.0 }
+    e.shared.params[K_HELIX_TIMBRE] = timbre
     e.shared.params[K_ARC_ATTACK_A] = 0.0
-    e.shared.params[K_ARC_DECAY_A] = 0.78
-    e.keep(2)
+    e.shared.params[K_ARC_DECAY_A] = decay
+    if env_index {
+        // The envelope also sets how deep the modulation goes, so the tone darkens as it fades.
+        let _ = e.connect(O_ARC_OUT_A, I_HELIX_INDEX_CV)
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.8
+        e.shared.params[K_HELIX_INDEX] = 0.05
+    }
+    e.keep(slot)
+}
 
-    // 3 TABLE PAD: the wavetable oscillator, a slow swell, and a slow sweep through the table.
+/// The wavetable oscillator, with a slow sweep through the table.
+fn Engine.p_table(mut e: Engine, slot: u64, morph: f64, warp: f64, attack: f64, decay: f64, sweep: f64, depth: f64, sustain: bool, table_b: bool) {
     e.blank_slate()
     e.clear_cables()
-    let _ = e.connect(O_PRISM_OUT_1, I_APERTURE_IN_A)
+    let _ = e.connect(if table_b { O_PRISM_OUT_2 } else { O_PRISM_OUT_1 }, I_APERTURE_IN_A)
     let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
     let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
     let _ = e.connect(O_HELIX_MOD_CV_OUT, I_PRISM_MORPH_IN)
     e.shared.params[B_PRISM_NOTES] = 1.0
     e.shared.params[S_HELIX_RANGE] = 0.0
-    e.shared.params[K_HELIX_MOD_PITCH] = 0.2
+    e.shared.params[K_HELIX_MOD_PITCH] = sweep
     e.shared.params[K_HELIX_SHAPE] = 0.0
-    e.shared.params[K_PRISM_MORPH] = 0.1
-    e.shared.params[K_PRISM_MORPH_CV] = 0.85
-    e.shared.params[K_PRISM_WARP] = 0.45
-    e.shared.params[K_ARC_ATTACK_A] = 0.55
-    e.shared.params[K_ARC_DECAY_A] = 0.7
-    e.shared.params[B_ARC_TRANS_A] = 0.0
-    e.shared.params[B_ARC_SUST_A] = 1.0
-    e.keep(3)
+    e.shared.params[K_PRISM_MORPH] = morph
+    e.shared.params[K_PRISM_MORPH_CV] = depth
+    e.shared.params[K_PRISM_WARP] = warp
+    e.shared.params[K_ARC_ATTACK_A] = attack
+    e.shared.params[K_ARC_DECAY_A] = decay
+    if sustain {
+        e.shared.params[B_ARC_TRANS_A] = 0.0
+        e.shared.params[B_ARC_SUST_A] = 1.0
+    }
+    e.keep(slot)
+}
 
-    // 4 SIDE STEP: the oscillator through the frequency shifter, so its partials go out of tune.
+/// The oscillator through SIDEBAND: `out` picks shifted up (0), shifted down (1) or ring (2).
+fn Engine.p_shift(mut e: Engine, slot: u64, out: u64, shift: f64, timbre: f64, decay: f64) {
     e.blank_slate()
     e.clear_cables()
     let _ = e.connect(O_HELIX_MAIN_WAVE, I_SIDEBAND_SIG_IN)
-    let _ = e.connect(O_SIDEBAND_UP_1, I_APERTURE_IN_A)
+    let _ = e.connect(if out == 0 { O_SIDEBAND_UP_1 } else if out == 1 { O_SIDEBAND_DOWN_1 } else { O_SIDEBAND_RING_1 }, I_APERTURE_IN_A)
     let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
     let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
-    e.shared.params[K_HELIX_TIMBRE] = 0.3
-    e.shared.params[K_SIDEBAND_SHIFT] = 0.56
-    e.shared.params[K_ARC_DECAY_A] = 0.6
-    e.keep(4)
+    if out == 2 { let _ = e.connect(O_HELIX_MOD_SINE, I_SIDEBAND_MOD_IN) }
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_SIDEBAND_SHIFT] = shift
+    e.shared.params[S_HELIX_RANGE] = 2.0
+    e.shared.params[K_HELIX_MOD_PITCH] = 0.62
+    e.shared.params[K_ARC_DECAY_A] = decay
+    e.keep(slot)
+}
 
-    // 5 CLOCKWORK (plays itself): sequencer A plays the oscillator and fires the envelope.
+/// Both oscillators at once, the wavetable one set `interval` above or below.
+fn Engine.p_layer(mut e: Engine, slot: u64, prism_pitch: f64, timbre: f64, morph: f64, decay: f64) {
     e.blank_slate()
+    let _ = e.connect(O_PRISM_OUT_1, I_APERTURE_IN_B)
+    let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_B)
+    let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
+    e.shared.params[B_PRISM_NOTES] = 1.0
+    e.shared.params[K_PRISM_PITCH] = prism_pitch
+    e.shared.params[K_PRISM_MORPH] = morph
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_APERTURE_LEVEL_B] = 0.0
+    e.shared.params[K_DOCK_LEVEL_1] = 0.6
+    e.shared.params[K_DOCK_LEVEL_2] = 0.55
+    e.shared.params[K_DOCK_PAN_2] = 0.65
+    e.shared.params[K_ARC_DECAY_A] = decay
+    e.keep(slot)
+}
+
+/// Filtered noise through the gate: wind and percussion.
+fn Engine.p_noise(mut e: Engine, slot: u64, freq: f64, width: f64, attack: f64, decay: f64, track: bool) {
+    e.blank_slate()
+    e.clear_cables()
+    let _ = e.connect(O_FLUX_OUT_A, I_APERTURE_IN_A)
+    let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
+    let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    // The note's pitch moves the filter, so the noise can be played.
+    if track { let _ = e.connect(O_RELAY_PITCH_E, I_FLUX_FRQ_CV_A) }
+    e.shared.params[K_FLUX_FREQ_A] = freq
+    e.shared.params[K_FLUX_WIDTH_A] = width
+    e.shared.params[K_ARC_ATTACK_A] = attack
+    e.shared.params[K_ARC_DECAY_A] = decay
+    e.shared.params[S_APERTURE_MODE_A] = 0.0
+    e.shared.params[K_DOCK_LEVEL_1] = 1.0
+    e.keep(slot)
+}
+
+// ---- Playing by themselves -------------------------------------------------------------------
+
+/// Common to every self-playing patch: nobody is on the keys, so the gates open fully and the
+/// oscillators ignore the keyboard.
+fn Engine.unattended(mut e: Engine) {
+    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[B_PRISM_NOTES] = 0.0
+}
+
+/// Sequencer A plays the folded oscillator and fires its envelope.
+fn Engine.p_seq(mut e: Engine, slot: u64, tempo: f64, rate: f64, pitch: f64, timbre: f64, amount: f64, decay: f64, n: u64, semis: [u8; 16], lens: [u8; 16], gates: [u8; 16]) {
+    e.blank_slate()
+    e.unattended()
     let _ = e.connect(O_CADENCE_CV_A, I_HELIX_MAIN_CV)
     let _ = e.connect(O_CADENCE_PULSE_A, I_ARC_TRIG_A)
     let _ = e.connect(O_ARC_OUT_A, I_HELIX_TIMBRE_CV)
-    e.shared.params[B_HELIX_NOTES] = 0.0
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.375
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch
     e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.75
-    e.shared.params[K_HELIX_TIMBRE] = 0.15
-    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.7
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_HELIX_TIMBRE_AMT] = amount
     e.shared.params[K_ARC_ATTACK_A] = 0.0
-    e.shared.params[K_ARC_DECAY_A] = 0.4
+    e.shared.params[K_ARC_DECAY_A] = decay
     e.shared.params[B_ARC_TRANS_A] = 1.0
-    e.shared.params[K_CADENCE_TEMPO] = 0.6
-    e.shared.params[K_CADENCE_CLOCK_RATE] = 0.5
-    e.stage(0, 3, 0.7, 2, 3)
-    e.stage(0, 7, 1.2, 2, 3)
-    e.stage(0, 11, 0.0, 1, 0)
+    e.shared.params[K_CADENCE_TEMPO] = tempo
+    e.shared.params[K_CADENCE_CLOCK_RATE] = rate
+    e.tune(0, n, semis, lens, gates)
     e.shared.params[B_CADENCE_RUN_A] = 1.0
-    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0      // nobody is playing: the gates open fully
-    e.keep(5)
+    e.keep(slot)
+}
 
-    // 6 RANDOM WALK (plays itself): a cycling envelope; each time it ends, a new random pitch.
+/// Two sequencers of different lengths, one on each oscillator.
+fn Engine.p_pair(mut e: Engine, slot: u64, tempo: f64, pitch_a: f64, pitch_b: f64, na: u64, sa: [u8; 16], la: [u8; 16], nb: u64, sb: [u8; 16], lb: [u8; 16], chain: bool) {
     e.blank_slate()
-    let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_MAIN_CV)
-    let _ = e.connect(O_ARC_END_A, I_FLUX_SAMPLE_A)
-    let _ = e.connect(O_FLUX_MIX_B, I_HELIX_TIMBRE_CV)
-    e.shared.params[B_HELIX_NOTES] = 0.0
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.3
-    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.75
-    e.shared.params[K_HELIX_TIMBRE] = 0.2
-    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
-    e.shared.params[K_FLUX_RANDOM_A] = 0.3
-    e.shared.params[K_FLUX_RATE_B] = 0.3
-    e.shared.params[K_FLUX_RANDOM_B] = 0.8
-    e.shared.params[B_ARC_CYCLE_A] = 1.0
-    e.shared.params[K_ARC_ATTACK_A] = 0.05
-    e.shared.params[K_ARC_DECAY_A] = 0.45
-    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0      // nobody is playing: the gates open fully
-    e.keep(6)
-
-    // 7 TWO HANDS (plays itself): two sequencers of sixteen and five stages, two oscillators.
-    e.blank_slate()
+    e.unattended()
     let _ = e.connect(O_CADENCE_CV_A, I_HELIX_MAIN_CV)
     let _ = e.connect(O_CADENCE_PULSE_A, I_ARC_TRIG_A)
     let _ = e.connect(O_CADENCE_CV_B, I_PRISM_CV_IN)
@@ -172,12 +268,10 @@ pub fn Engine.factory(mut e: Engine) {
     let _ = e.connect(O_PRISM_OUT_1, I_APERTURE_IN_B)
     let _ = e.connect(O_ARC_OUT_C, I_APERTURE_CV_B)
     let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
-    e.shared.params[B_HELIX_NOTES] = 0.0
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.5
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch_a
     e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.75
     e.shared.params[K_HELIX_TIMBRE] = 0.2
-    e.shared.params[B_PRISM_NOTES] = 0.0
-    e.shared.params[K_PRISM_PITCH] = 0.25
+    e.shared.params[K_PRISM_PITCH] = pitch_b
     e.shared.params[K_PRISM_CV] = 0.75
     e.shared.params[K_PRISM_MORPH] = 0.6
     e.shared.params[K_APERTURE_LEVEL_B] = 0.0
@@ -190,40 +284,66 @@ pub fn Engine.factory(mut e: Engine) {
     e.shared.params[K_ARC_ATTACK_C] = 0.05
     e.shared.params[K_ARC_DECAY_C] = 0.55
     e.shared.params[B_ARC_TRANS_C] = 1.0
-    e.shared.params[K_CADENCE_TEMPO] = 0.55
+    e.shared.params[K_CADENCE_TEMPO] = tempo
     e.shared.params[K_CADENCE_CLOCK_RATE] = 0.5
-    e.stage(1, 0, 0.0, 2, 4)
-    e.stage(1, 1, 0.7, 1, 1)
-    e.stage(1, 2, 0.3, 2, 4)
-    e.stage(1, 3, 1.0, 1, 1)
-    e.stage(1, 4, 0.5, 2, 4)
-    e.cad_end[1] = 4
+    let ones: [u8; 16] = [1; 16]
+    e.tune(0, na, sa, la, ones)
+    e.tune(1, nb, sb, lb, ones)
+    // Chained: each time the first sequence comes round, the second starts again.
+    if chain { e.cad_sync[0] = 1 }
     e.shared.params[B_CADENCE_RUN_A] = 1.0
     e.shared.params[B_CADENCE_RUN_B] = 1.0
-    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0      // nobody is playing: the gates open fully
-    e.keep(7)
+    e.keep(slot)
+}
 
-    // 8 DRIFT (plays itself): two open gates, no envelope: a slow drone that never repeats.
+/// A cycling envelope; each time it ends, FLUX picks a new random pitch.
+fn Engine.p_walk(mut e: Engine, slot: u64, pitch: f64, range: f64, attack: f64, decay: f64, timbre: f64, wander: f64, bell: bool) {
     e.blank_slate()
+    e.unattended()
+    let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_MAIN_CV)
+    let _ = e.connect(O_ARC_END_A, I_FLUX_SAMPLE_A)
+    let _ = e.connect(O_FLUX_MIX_B, I_HELIX_TIMBRE_CV)
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch
+    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.75
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+    e.shared.params[K_FLUX_RANDOM_A] = range
+    e.shared.params[K_FLUX_RATE_B] = 0.3
+    e.shared.params[K_FLUX_RANDOM_B] = wander
+    e.shared.params[B_ARC_CYCLE_A] = 1.0
+    e.shared.params[K_ARC_ATTACK_A] = attack
+    e.shared.params[K_ARC_DECAY_A] = decay
+    if bell {
+        e.shared.params[S_HELIX_RANGE] = 2.0
+        e.shared.params[K_HELIX_MOD_PITCH] = 0.71
+        e.shared.params[K_HELIX_INDEX] = 0.25
+        e.shared.params[B_HELIX_TO_PITCH] = 1.0
+        e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
+    }
+    e.keep(slot)
+}
+
+/// Two open gates and no envelope: a drone that slowly changes and never repeats.
+fn Engine.p_drone(mut e: Engine, slot: u64, pitch: f64, prism_pitch: f64, prism_fine: f64, lfo: f64, index: f64, timbre: f64, rate_a: f64, rate_b: f64, noise: f64) {
+    e.blank_slate()
+    e.unattended()
     let _ = e.connect(O_PRISM_OUT_2, I_APERTURE_IN_B)
     let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
     let _ = e.connect(O_FLUX_MIX_A, I_PRISM_MORPH_IN)
     let _ = e.connect(O_FLUX_MIX_B, I_HELIX_SYM_CV)
-    e.shared.params[B_HELIX_NOTES] = 0.0
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.25
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch
     e.shared.params[S_HELIX_RANGE] = 0.0
-    e.shared.params[K_HELIX_MOD_PITCH] = 0.15
+    e.shared.params[K_HELIX_MOD_PITCH] = lfo
     e.shared.params[K_HELIX_SHAPE] = 0.0
-    e.shared.params[K_HELIX_INDEX] = 0.45
+    e.shared.params[K_HELIX_INDEX] = index
     e.shared.params[B_HELIX_TO_TIMBRE] = 1.0
-    e.shared.params[K_HELIX_TIMBRE] = 0.3
-    e.shared.params[B_PRISM_NOTES] = 0.0
-    e.shared.params[K_PRISM_PITCH] = 0.25
-    e.shared.params[K_PRISM_FINE] = 0.52
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_PRISM_PITCH] = prism_pitch
+    e.shared.params[K_PRISM_FINE] = prism_fine
     e.shared.params[K_PRISM_MORPH_CV] = 0.9
-    e.shared.params[K_FLUX_RATE_A] = 0.15
+    e.shared.params[K_FLUX_RATE_A] = rate_a
     e.shared.params[K_FLUX_RANDOM_A] = 1.0
-    e.shared.params[K_FLUX_RATE_B] = 0.1
+    e.shared.params[K_FLUX_RATE_B] = rate_b
     e.shared.params[K_FLUX_RANDOM_B] = 0.6
     e.shared.params[S_APERTURE_MODE_A] = 0.0
     e.shared.params[S_APERTURE_MODE_B] = 0.0
@@ -233,12 +353,21 @@ pub fn Engine.factory(mut e: Engine) {
     e.shared.params[K_DOCK_LEVEL_1] = 0.5
     e.shared.params[K_DOCK_LEVEL_2] = 0.5
     e.shared.params[K_DOCK_PAN_2] = 0.7
-    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0      // nobody is playing: the gates open fully
-    e.keep(8)
+    if noise > 0.0 {
+        // A band of noise under the drone, like air.
+        let _ = e.connect(O_FLUX_OUT_B, I_DOCK_IN_3)
+        e.shared.params[K_FLUX_FREQ_B] = 0.55
+        e.shared.params[K_FLUX_WIDTH_B] = 0.3
+        e.shared.params[K_DOCK_LEVEL_3] = noise
+        e.shared.params[K_DOCK_PAN_3] = 0.4
+    }
+    e.keep(slot)
+}
 
-    // 9 PULSE GARDEN (plays itself): two envelopes cycling at their own speeds, each picking a
-    // new random timbre for its oscillator every time it ends.
+/// Two envelopes cycling at their own speeds, each picking a new random timbre when it ends.
+fn Engine.p_garden(mut e: Engine, slot: u64, pitch_a: f64, pitch_b: f64, att_a: f64, dec_a: f64, att_c: f64, dec_c: f64, quad: bool) {
     e.blank_slate()
+    e.unattended()
     let _ = e.connect(O_PRISM_OUT_1, I_APERTURE_IN_B)
     let _ = e.connect(O_ARC_OUT_C, I_APERTURE_CV_B)
     let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
@@ -246,27 +375,132 @@ pub fn Engine.factory(mut e: Engine) {
     let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_TIMBRE_CV)
     let _ = e.connect(O_ARC_END_C, I_FLUX_SAMPLE_B)
     let _ = e.connect(O_FLUX_HOLD_B, I_PRISM_WARP_IN)
-    e.shared.params[B_HELIX_NOTES] = 0.0
-    e.shared.params[K_HELIX_MAIN_PITCH] = 0.375
+    e.shared.params[K_HELIX_MAIN_PITCH] = pitch_a
     e.shared.params[K_HELIX_TIMBRE] = 0.05
     e.shared.params[K_HELIX_TIMBRE_AMT] = 0.9
-    e.shared.params[B_PRISM_NOTES] = 0.0
-    e.shared.params[K_PRISM_PITCH] = 0.4479
+    e.shared.params[K_PRISM_PITCH] = pitch_b
     e.shared.params[K_PRISM_WARP_CV] = 0.9
     e.shared.params[K_FLUX_RANDOM_A] = 0.8
     e.shared.params[K_FLUX_RANDOM_B] = 1.0
     e.shared.params[K_APERTURE_LEVEL_B] = 0.0
     e.shared.params[B_ARC_CYCLE_A] = 1.0
-    e.shared.params[K_ARC_ATTACK_A] = 0.02
-    e.shared.params[K_ARC_DECAY_A] = 0.38
+    e.shared.params[K_ARC_ATTACK_A] = att_a
+    e.shared.params[K_ARC_DECAY_A] = dec_a
     e.shared.params[B_ARC_CYCLE_C] = 1.0
-    e.shared.params[K_ARC_ATTACK_C] = 0.2
-    e.shared.params[K_ARC_DECAY_C] = 0.52
+    e.shared.params[K_ARC_ATTACK_C] = att_c
+    e.shared.params[K_ARC_DECAY_C] = dec_c
     e.shared.params[K_DOCK_LEVEL_1] = 0.6
     e.shared.params[K_DOCK_LEVEL_2] = 0.6
     e.shared.params[K_DOCK_PAN_2] = 0.25
-    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0      // nobody is playing: the gates open fully
-    e.keep(9)
+    if quad {
+        // The second pair runs in quadrature and pans the first oscillator from side to side.
+        let _ = e.connect(O_ARC_OUT_B, I_DOCK_PAN_1)
+        e.shared.params[B_ARC_CYCLE_B] = 1.0
+        e.shared.params[K_ARC_ATTACK_B] = 0.6
+        e.shared.params[K_ARC_DECAY_B] = 0.6
+    }
+    e.keep(slot)
+}
+
+/// Fill the factory slots and leave the instrument on the first one.
+pub fn Engine.factory(mut e: Engine) {
+    // 1 FIRST LIGHT: the starting patch. One folded oscillator through a gate.
+    e.blank_slate()
+    e.keep(0)
+    //            slot pitch  timbre amount attack decay mode sym   order sustain
+    e.p_fold(1, 0.375, 0.08, 0.85, 0.0, 0.45, 1.0, 0.0, 0.0, false)      // FOLD BASS
+    e.p_fold(2, 0.5, 0.2, 0.75, 0.3, 0.55, 1.0, 0.0, 0.0, true)          // BRASS FOLD
+    e.p_fold(3, 0.5, 0.1, 0.62, 0.35, 0.5, 1.0, 0.3, 0.0, true)          // SOFT REED
+    e.p_fold(4, 0.5, 0.3, 0.9, 0.0, 0.3, 0.0, 0.0, 0.4, false)           // BRIGHT PLUCK
+    e.p_fold(5, 0.375, 0.5, 0.8, 0.05, 0.6, 0.0, 0.6, 0.7, true)         // GROWL
+    e.p_fold(6, 0.5, 0.35, 0.55, 0.1, 0.6, 1.0, 1.0, 0.0, true)          // HOLLOW LEAD
+    //         slot ratio index decay timbre to_amp env_index
+    e.p_fm(7, 0.69, 0.3, 0.78, 0.0, false, false)                        // GLASS BELL
+    e.p_fm(8, 0.57, 0.55, 0.85, 0.1, true, false)                        // TIN GONG
+    e.p_fm(9, 0.75, 0.2, 0.6, 0.0, false, true)                          // ELECTRIC KEYS
+    e.p_fm(10, 0.83, 0.7, 0.5, 0.2, true, true)                          // CLANG
+    e.p_fm(11, 0.9, 0.45, 0.22, 0.0, false, true)                        // WOOD BLOCK
+    //            slot morph warp attack decay sweep depth sustain table_b
+    e.p_table(12, 0.1, 0.45, 0.55, 0.7, 0.2, 0.85, true, false)          // TABLE PAD
+    e.p_table(13, 0.5, 0.8, 0.7, 0.8, 0.1, 0.95, true, false)            // SLOW TIDE
+    e.p_table(14, 0.0, 0.3, 0.05, 0.3, 0.2, 0.5, true, true)             // ORGAN PIPE
+    e.p_table(15, 0.3, 1.0, 0.3, 0.65, 0.3, 0.7, true, false)            // WARP STRING
+    e.p_table(16, 0.7, 0.6, 0.6, 0.75, 0.25, 0.65, true, true)           // CHOIR TABLE
+    //            slot out shift timbre decay
+    e.p_shift(17, 0, 0.56, 0.3, 0.6)                                     // SIDE STEP
+    e.p_shift(18, 1, 0.6, 0.15, 0.65)                                    // DOWN SHIFT
+    e.p_shift(19, 2, 0.5, 0.25, 0.6)                                     // RING VOICE
+    e.p_shift(20, 0, 0.7, 0.0, 0.8)                                      // BELL SHIFT
+    //            slot prism_pitch timbre morph decay
+    e.p_layer(21, 0.5729, 0.2, 0.3, 0.6)                                 // FIFTH LAYER (seven semitones up)
+    e.p_layer(22, 0.375, 0.3, 0.6, 0.65)                                 // OCTAVE LAYER (an octave down)
+    //            slot freq width attack decay track
+    e.p_noise(23, 0.45, 0.75, 0.4, 0.6, true)                            // WIND PIPE
+    e.p_noise(24, 0.7, 0.2, 0.0, 0.2, false)                             // SNAP NOISE
+
+    let ones: [u8; 16] = [1; 16]
+    // 26 CLOCKWORK: a rising minor scale with two held notes and a rest.
+    e.p_seq(25, 0.6, 0.5, 0.375, 0.15, 0.7, 0.4, 16,
+        [0, 2, 3, 7, 7, 8, 10, 12, 12, 14, 15, 0, 19, 20, 22, 24], [1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 3, 1, 1, 1, 3, 1, 1, 1, 0, 1, 1, 1, 1])
+    // 27 MINOR STEPS: eight even notes, up and back.
+    e.p_seq(26, 0.5, 0.5, 0.5, 0.1, 0.6, 0.45, 8, [0, 3, 7, 10, 12, 10, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    // 28 BROKEN CHORD: a chord spread over two octaves, long gates.
+    e.p_seq(27, 0.45, 0.5, 0.375, 0.2, 0.5, 0.6, 6, [0, 7, 12, 16, 19, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [4, 2, 2, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    // 29 LOW PULSE: a bass figure with rests.
+    e.p_seq(28, 0.55, 0.75, 0.25, 0.3, 0.8, 0.3, 8, [0, 0, 12, 0, 0, 7, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0], ones, [1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    // 30 QUICK FIFTHS: fast, bright and short.
+    e.p_seq(29, 0.7, 0.75, 0.5, 0.25, 0.9, 0.2, 4, [0, 7, 12, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    // 31 SLOW HYMN: long notes, each held nearly to the next.
+    e.p_seq(30, 0.3, 0.25, 0.375, 0.1, 0.4, 0.75, 8, [0, 5, 7, 3, 0, 8, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0], [4, 4, 4, 4, 4, 4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1], [5, 5, 5, 5, 5, 5, 5, 5, 1, 1, 1, 1, 1, 1, 1, 1])
+
+    // 32 TWO HANDS: sixteen stages against five.
+    e.p_pair(31, 0.55, 0.5, 0.25, 16, [0, 2, 3, 5, 7, 8, 10, 12, 12, 14, 15, 17, 19, 20, 22, 24], ones,
+        5, [0, 7, 3, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    // 33 THREE AGAINST 5: three stages against five.
+    e.p_pair(32, 0.6, 0.5, 0.375, 3, [0, 7, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones,
+        5, [0, 3, 5, 7, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, false)
+    // 34 CALL ANSWER: the same figure in both, the second half a bar late and lower.
+    e.p_pair(33, 0.5, 0.5, 0.25, 8, [0, 3, 7, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        8, [0, 0, 0, 0, 12, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0], [4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    // 35 CANON: seven stages against eight, and the first restarts the second each time round.
+    e.p_pair(34, 0.5, 0.5, 0.375, 7, [0, 2, 3, 7, 8, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones,
+        8, [0, 2, 3, 7, 8, 7, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0], ones, true)
+
+    //           slot pitch range attack decay timbre wander bell
+    e.p_walk(35, 0.3, 0.3, 0.05, 0.45, 0.2, 0.8, false)                  // RANDOM WALK
+    e.p_walk(36, 0.55, 0.25, 0.0, 0.25, 0.1, 0.4, true)                  // HIGH SPARKS
+    e.p_walk(37, 0.2, 0.15, 0.3, 0.6, 0.35, 1.0, false)                  // LOW WANDER
+    e.p_walk(38, 0.6, 0.2, 0.0, 0.55, 0.0, 0.2, true)                    // GLASS RAIN
+
+    //            slot pitch prism_pitch fine  lfo   index timbre rate_a rate_b noise
+    e.p_drone(39, 0.25, 0.25, 0.52, 0.15, 0.45, 0.3, 0.15, 0.1, 0.0)     // DRIFT
+    e.p_drone(40, 0.125, 0.125, 0.51, 0.08, 0.6, 0.45, 0.1, 0.05, 0.0)   // DEEP DRONE
+    e.p_drone(41, 0.25, 0.3229, 0.505, 0.2, 0.3, 0.2, 0.2, 0.15, 0.0)    // BEATING FIFTH (seven semitones)
+    e.p_drone(42, 0.5, 0.625, 0.53, 0.3, 0.25, 0.15, 0.3, 0.25, 0.0)     // SHIMMER (an octave apart)
+    e.p_drone(43, 0.25, 0.375, 0.5, 0.1, 0.35, 0.25, 0.12, 0.2, 0.35)    // NIGHT AIR
+
+    //             slot pitch_a pitch_b att_a dec_a att_c dec_c quad
+    e.p_garden(44, 0.375, 0.4479, 0.02, 0.38, 0.2, 0.52, false)          // PULSE GARDEN
+    e.p_garden(45, 0.5, 0.375, 0.1, 0.45, 0.12, 0.47, true)              // TWIN ORBITS
+    e.p_garden(46, 0.25, 0.3229, 0.5, 0.7, 0.6, 0.75, false)             // SLOW BLOOM
+
+    // 48 LOOP MACHINE: a four-note cell that repeats three times before the phrase moves on.
+    e.p_seq(47, 0.6, 0.75, 0.375, 0.2, 0.8, 0.3, 8, [0, 7, 3, 10, 12, 15, 14, 7, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    e.cad_lstart[0] = 1
+    e.cad_loop[3] = 3
+    e.cad_loops_left[3] = 3
+    e.keep(47)
+    // 49 CHAIN REACTION: a three-stage sequence that restarts a seven-stage one on its last stage.
+    e.p_pair(48, 0.6, 0.375, 0.5, 3, [0, 5, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        7, [12, 15, 19, 22, 24, 19, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, false)
+    e.cad_sync[2] = 1
+    e.keep(48)
+    // 50 STUMBLE: dotted and triplet stages, so the figure never sits on the beat.
+    e.p_seq(49, 0.5, 0.5, 0.375, 0.2, 0.7, 0.4, 6, [0, 3, 7, 10, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    e.cad_mult[1] = 1
+    e.cad_mult[3] = 2
+    e.cad_mult[4] = 2
+    e.keep(49)
 
     // Back to the first preset, with the selector on it.
     e.blank_slate()

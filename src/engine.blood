@@ -17,6 +17,7 @@ namespace spacelab.engine
 pub const VOICES: u64 = 4
 pub const MAXC: u64 = 256
 pub const HB_TAPS: u64 = 127
+pub const SLOTS: u64 = 64       // preset slots
 const TAU: f64 = 6.283185307179586
 
 @repr(C)
@@ -140,15 +141,15 @@ pub struct Engine {
     arp_gate: u64           // ticks until the sounding note is released; 0 = tied
     arp_clock: f64
     arp_rng: u64
-    // RELAY presets: 30 slots of controls and cables
-    slot_used: [u8; 30]
-    slot_params: [f64; 6120]
-    slot_src: [u8; 7680]
-    slot_dst: [u8; 7680]
-    slot_ncab: [u64; 30]
-    slot_cad_f: [f64; 3840]     // per slot: CADENCE's 64 voltages and 64 fine tunings
-    slot_cad_b: [u8; 13680]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
-    slot_factory: [u8; 30]      // 1 while a slot still holds its factory preset
+    // RELAY presets: SLOTS slots of controls, cables and sequences
+    slot_used: [u8; 64]
+    slot_params: [f64; 13056]
+    slot_src: [u8; 16384]
+    slot_dst: [u8; 16384]
+    slot_ncab: [u64; 64]
+    slot_cad_f: [f64; 8192]     // per slot: CADENCE's 64 voltages and 64 fine tunings
+    slot_cad_b: [u8; 29184]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
+    slot_factory: [u8; 64]      // 1 while a slot still holds its factory preset
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -253,7 +254,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.arp_gate = 0
     e.arp_clock = 0.0
     e.arp_rng = 0x1234567887654321
-    for i in 0..30 {
+    for i in 0..SLOTS {
         e.slot_used[i] = 0
         e.slot_ncab[i] = 0
     }
@@ -616,10 +617,10 @@ pub fn Engine.set_tempo(mut e: Engine, bpm: f64) {
 
 // ---- RELAY presets -------------------------------------------------------------------------
 
-fn Engine.slot_index(e: Engine) -> u64 { (clamp01(e.shared.params[K_RELAY_PRESET]) * 29.0 + 0.5).to_u64() }
+pub fn Engine.slot_index(e: Engine) -> u64 { (clamp01(e.shared.params[K_RELAY_PRESET]) * (SLOTS - 1).to_f64() + 0.5).to_u64() }
 
 pub fn Engine.store_slot(mut e: Engine, slot: u64) {
-    if slot >= 30 { return }
+    if slot >= SLOTS { return }
     for i in 0..NP { e.slot_params[slot * NP + i] = e.shared.params[i] }
     for c in 0..e.shared.ncab {
         e.slot_src[slot * 256 + c] = e.shared.src[c]
@@ -649,7 +650,7 @@ pub fn Engine.store_slot(mut e: Engine, slot: u64) {
 
 /// Recall a slot. False when the slot is empty. The momentary RELAY buttons stay released.
 pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
-    if slot >= 30 || e.slot_used[slot] == 0 { return false }
+    if slot >= SLOTS || e.slot_used[slot] == 0 { return false }
     let preset = e.shared.params[K_RELAY_PRESET]
     // Only modules whose header RECALL button is lit take the slot's values, and the header
     // buttons themselves are never changed by a recall.
@@ -679,6 +680,11 @@ pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
             e.cad_cycle[q] = std.num.min(e.slot_cad_b[slot * 456 + 452 + q], 1)
             e.cad_stage[q] = 0
             e.cad_time[q] = e.stage_steps(q * 16)
+        }
+        // A sequencer the preset leaves running starts on its first stage, with that stage's pulse.
+        let runs: [u64; 4] = [B_CADENCE_RUN_A, B_CADENCE_RUN_B, B_CADENCE_RUN_C, B_CADENCE_RUN_D]
+        for q in 0..4 {
+            if e.shared.params[runs[q]] > 0.5 { e.enter(q, 0, false) }
         }
         e.show_stage()
     }
@@ -710,8 +716,8 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
             for k in 0..NP { e.shared.params[k] = PARAM_DEFAULT[k] }
             e.init_patch()
         } else {
-            let next = if i == B_RELAY_NEXT { (slot + 1) % 30 } else { (slot + 29) % 30 }
-            e.shared.params[K_RELAY_PRESET] = next.to_f64() / 29.0
+            let next = if i == B_RELAY_NEXT { (slot + 1) % SLOTS } else { (slot + SLOTS - 1) % SLOTS }
+            e.shared.params[K_RELAY_PRESET] = next.to_f64() / (SLOTS - 1).to_f64()
             let _ = e.recall_slot(next)
         }
         e.release_relay_buttons()

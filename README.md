@@ -28,7 +28,7 @@ own.
 | APERTURE | Four low-pass gates with a mix output |
 | ARC | Four envelope generators, with quadrature pairs |
 | CADENCE | Four sixteen-stage sequencers with loops, modes and a shared clock |
-| RELAY | Note buses, MIDI controller buses, thirty presets |
+| RELAY | Note buses, MIDI controller buses, sixty-four preset slots |
 | VECTOR | Per-note expression, arpeggiator, voice count and assignment |
 | DOCK | Mixer, outputs, external input with preamp and envelope follower |
 
@@ -73,13 +73,14 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - CLAP: stereo out, stereo in (to DOCK's external input), notes, MIDI, note expression, pitch
   bend, pressure, controllers, host tempo, 204 automatable controls, sample-accurate events,
   latency reporting (32 samples, from the output decimator).
-- State: every control, every cable, thirty preset slots (each module's header RECALL button
+- State: every control, every cable, sixty-four preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
-- Ten factory presets in the first ten slots. Five are played from the keys (FIRST LIGHT,
-  FOLD BASS, GLASS BELL, TABLE PAD, SIDE STEP) and five play by themselves (CLOCKWORK, RANDOM
-  WALK, TWO HANDS, DRIFT, PULSE GARDEN). A preset holds the controls, the cables and CADENCE's
-  sequences. Tests listen to every one.
+- Fifty factory presets in sixty-four slots. Slots 1 to 25 are played from the keys (folded
+  basses and leads, FM bells, wavetable pads, shifted and ring-modulated voices, layers, noise)
+  and slots 26 to 50 play by themselves (sequences, two-sequencer patterns, random walks, drones,
+  cycling envelopes). A preset holds the controls, the cables and CADENCE's sequences. Tests
+  listen to every one.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
   while audio runs.
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
@@ -91,8 +92,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
 - The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
-  switches, lit buttons, displays, lamps and a level meter. Knob caps are coloured by function
-  (blue for pitch and rate, ochre for timbre, graphite for amounts, plain metal for levels) and
+  switches, lit buttons, displays, lamps and a level meter. Knob caps come in two finishes, black
+  on the small amount knobs and plain metal on the rest, and
   pulse sockets have amber collars. Cables are coloured by what they
   carry (graphite for audio, teal for control voltages, amber for pulses), slightly see-through,
   and the ones at the socket under the pointer stand out. A teal arc round a knob shows where
@@ -133,7 +134,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 |---|---|
 | `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
-| `src/presets.blood` | The ten factory presets |
+| `src/presets.blood` | The fifty factory presets |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
 | `src/dsp.blood` | Small maths helpers |

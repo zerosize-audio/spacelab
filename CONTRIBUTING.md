@@ -13,3 +13,5 @@ SpaceLab is pre-alpha. Issues and pull requests are welcome.
 - **Sources.** Module behaviour must come from published documentation. Add the source to
   `docs/module-specs.md`. Do not copy another maker's panel artwork, layouts or legends.
 - **Licence.** Contributions are accepted under MIT OR Apache-2.0, the project's licence.
+- **Releases.** On the Actions page, run the `build` workflow by hand and give it a tag such as
+  `v0.1.0`, or push a `v*` tag. CI builds, then publishes a pre-release with what was built.
