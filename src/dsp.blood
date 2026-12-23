@@ -13,9 +13,11 @@ fn cell_clip(u: f64) -> f64 {
 
 @inline
 fn cell(x: f64, threshold: f64, slope: f64, weight: f64) -> f64 {
-    let pos = std.f64.max(x - threshold, 0.0) * slope
-    let neg = std.f64.min(x + threshold, 0.0) * slope
-    weight * (cell_clip(pos) + cell_clip(neg))
+    // Inside the threshold a cell adds nothing, and outside only one side is active, so at most
+    // one division is spent.
+    if x > threshold { weight * cell_clip((x - threshold) * slope) }
+    else if x < -threshold { weight * cell_clip((x + threshold) * slope) }
+    else { 0.0 }
 }
 
 /// Five-cell wave folder, ported from CB-SPMP's fold function (same cell table).
@@ -37,18 +39,18 @@ pub fn arc_time(x: f64) -> f64 {
     if v <= 0.375 {
         0.001 + 0.029 * (v / 0.375)
     } else {
-        0.03 * std.f64.pow(10.0 / 0.03, (v - 0.375) / 0.625)
+        0.03 * exp2(8.380821783940931 * (v - 0.375) / 0.625)     // (10 / 0.03) to that power
     }
 }
 
 /// One-pole smoothing coefficient for a time constant in seconds at sample rate `sr`.
 pub fn tc_coef(tc: f64, sr: f64) -> f64 {
-    1.0 - std.f64.exp(-1.0 / (tc * sr))
+    1.0 - exp(-1.0 / (tc * sr))
 }
 
 /// Frequency of a pitch given as MIDI note number (69 = 440 Hz).
 pub fn note_hz(note: f64) -> f64 {
-    440.0 * std.f64.exp2((note - 69.0) / 12.0)
+    440.0 * exp2((note - 69.0) / 12.0)
 }
 
 /// 2 to the power x, within 1e-13 relative, several times quicker than the library's power

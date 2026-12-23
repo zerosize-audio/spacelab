@@ -65,44 +65,9 @@ pub fn blank() -> Ladder { Ladder { v: [0.0; 4], x_prev: 0.0, w_prev: 0.0 } }
     x * top / bottom
 }
 
-/// Solve the 4 x 4 system m d = r by elimination with row pivoting.
-fn solve(m: [f64; 16], r: [f64; 4]) -> [f64; 4] {
-    let a: [f64; 16] = m
-    let b: [f64; 4] = r
-    for col in 0..4 {
-        let best: u64 = col
-        for q in (col + 1)..4 {
-            if std.f64.abs(a[q * 4 + col]) > std.f64.abs(a[best * 4 + col]) { best = q }
-        }
-        if best != col {
-            for k in col..4 {
-                let t = a[col * 4 + k]
-                a[col * 4 + k] = a[best * 4 + k]
-                a[best * 4 + k] = t
-            }
-            let u = b[col]
-            b[col] = b[best]
-            b[best] = u
-        }
-        let p = 1.0 / a[col * 4 + col]
-        for q in (col + 1)..4 {
-            let f = a[q * 4 + col] * p
-            if f != 0.0 {
-                for k in (col + 1)..4 { a[q * 4 + k] -= f * a[col * 4 + k] }
-                b[q] -= f * b[col]
-            }
-        }
-    }
-    let d: [f64; 4] = [0.0; 4]
-    d[3] = b[3] / a[15]
-    d[2] = (b[2] - a[11] * d[3]) / a[10]
-    d[1] = (b[1] - a[6] * d[2] - a[7] * d[3]) / a[5]
-    d[0] = (b[0] - a[1] * d[1] - a[2] * d[2] - a[3] * d[3]) / a[0]
-    d
-}
-
 /// One tick with no resonance. Without a loop the poles do not act back on each other, so each is
-/// solved to the end before the next one starts: four unknowns at a time.
+/// solved to the end before the next one starts: four unknowns at a time. The matrix of the first
+/// pass is factored once and reused in later passes, which only correct for the bend of `tanh`.
 pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f64 {
     // At rest with no input there is nothing to solve, and nothing decays into denormals.
     if x == 0.0 && l.x_prev == 0.0 && std.f64.abs(l.v[0]) + std.f64.abs(l.v[1]) + std.f64.abs(l.v[2]) + std.f64.abs(l.v[3]) < 1.0e-12 {
@@ -123,7 +88,9 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
     for p in 0..n {
         let v0 = l.v[p]
         let vv: [f64; 4] = [v0, v0, v0, v0]
-        for pass in 0..10 {
+        let lu: [f64; 16] = [0.0; 16]       // unit-lower and upper factors of I + A S, in place
+        for pass in 0..12 {
+            let r: [f64; 4] = [0.0; 4]
             let f: [f64; 4] = [0.0; 4]
             let s: [f64; 4] = [0.0; 4]
             for j in 0..4 {
@@ -131,25 +98,38 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
                 f[j] = wn[j] * h * th
                 s[j] = wn[j] * (1.0 - th * th)
             }
-            let m: [f64; 16] = [0.0; 16]
-            let r: [f64; 4] = [0.0; 4]
             for i in 0..4 {
-                let acc: f64 = v0 - vv[i]
-                for j in 0..4 {
-                    acc += A[i * 4 + j] * f[j]
-                    m[i * 4 + j] = A[i * 4 + j] * s[j] + (if i == j { 1.0 } else { 0.0 })
+                r[i] = v0 - vv[i] + A[i * 4] * f[0] + A[i * 4 + 1] * f[1] + A[i * 4 + 2] * f[2] + A[i * 4 + 3] * f[3]
+            }
+            if pass == 0 {
+                // I + A S is close to the identity with a dominant diagonal for every angle a tick
+                // can hold, so it is factored without pivoting.
+                for i in 0..4 {
+                    for j in 0..4 { lu[i * 4 + j] = A[i * 4 + j] * s[j] + (if i == j { 1.0 } else { 0.0 }) }
                 }
-                r[i] = acc
+                for col in 0..3 {
+                    let piv = 1.0 / lu[col * 4 + col]
+                    for q in (col + 1)..4 {
+                        let m = lu[q * 4 + col] * piv
+                        lu[q * 4 + col] = m
+                        for k in (col + 1)..4 { lu[q * 4 + k] -= m * lu[col * 4 + k] }
+                    }
+                }
             }
-            let d = solve(m, r)
-            let biggest: f64 = 0.0
-            for i in 0..4 {
-                vv[i] += d[i]
-                biggest = std.f64.max(biggest, std.f64.abs(d[i]))
-            }
-            // Newton's method squares its error: after an update this small the next one would be
-            // below 1e-11, so it is not made.
-            if biggest < 3.0e-6 { break }
+            // forward and back substitution
+            let y1 = r[1] - lu[4] * r[0]
+            let y2 = r[2] - lu[8] * r[0] - lu[9] * y1
+            let y3 = r[3] - lu[12] * r[0] - lu[13] * y1 - lu[14] * y2
+            let d3 = y3 / lu[15]
+            let d2 = (y2 - lu[11] * d3) / lu[10]
+            let d1 = (y1 - lu[6] * d2 - lu[7] * d3) / lu[5]
+            let d0 = (r[0] - lu[1] * d1 - lu[2] * d2 - lu[3] * d3) / lu[0]
+            vv[0] += d0
+            vv[1] += d1
+            vv[2] += d2
+            vv[3] += d3
+            let biggest = std.f64.max(std.f64.max(std.f64.abs(d0), std.f64.abs(d1)), std.f64.max(std.f64.abs(d2), std.f64.abs(d3)))
+            if biggest < 1.0e-11 { break }
         }
         l.v[p] = v0 + END[0] * vv[0] + END[1] * vv[1] + END[2] * vv[2] + END[3] * vv[3]
         u = vv
