@@ -15,12 +15,12 @@ pub struct PluginHead {
 
 /// The extended factory record of shim/clap_tables.c.
 @repr(C)
-@derive(Copy)
 pub struct Factory {
     fns: [u64; 3]
     desc: u64
     tmpl: PluginHead
-    ext: [u64; 5]
+    ext: [u64; 7]
+    path: [u8; 1024]
 }
 
 /// One plugin instance. `head` comes first, so the `clap_plugin_t *` the host holds is also
@@ -31,8 +31,14 @@ pub struct State {
     queue: u64          // address of the cable-edit queue (QUEUE_WORDS words); must stay at offset 96
     q_head: u64         // next slot the audio thread reads
     host: u64
-    ext: [u64; 5]
+    ext: [u64; 7]
     active: bool
+    path: [u8; 1024]    // where the host loaded the plugin from
+    self_addr: u64      // this record's own address, for views that call back
+    view: u64           // the platform view while the editor is open, else 0
+    timer: u64          // the platform redraw timer
+    scale: f64
+    editor: spacelab.ui.Editor
     engine: spacelab.engine.Engine
 }
 
@@ -165,6 +171,13 @@ pub struct ParamInfo {
 
 @repr(C)
 @derive(Copy)
+pub struct GestureEvent {
+    header: EventHeader
+    param_id: u32
+}
+
+@repr(C)
+@derive(Copy)
 pub struct Stream {
     ctx: u64
     io_fn: u64
@@ -195,7 +208,8 @@ extern service Raw {
     fn free(p: std.ffi.MutPtr<State>) = "free"
     fn calloc_words(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u64> = "calloc"
     fn free_words(p: std.ffi.MutPtr<u64>) = "free"
-    fn setup_raw(p: std.ffi.MutPtr<State>, fac: Factory, host: u64, queue: u64) = "spl_setup"
+    fn teardown_raw(p: std.ffi.MutPtr<State>) = "spl_teardown"
+    fn setup_raw(p: std.ffi.MutPtr<State>, fac: Factory, host: u64, queue: u64, self_addr: u64) = "spl_setup"
 }
 
 /// Calls through function pointers the host hands us.
@@ -204,6 +218,8 @@ extern service HostCall {
     @indirect fn list_get(fp: u64, list: u64, index: u32) -> u64;
     @indirect fn stream_write(fp: u64, stream: u64, data: [u8]) -> i64;
     @indirect fn stream_read(fp: u64, stream: u64, mut data: [u8]) -> i64;
+    @indirect fn push_value(fp: u64, list: u64, ev: ParamValueEvent) -> bool;
+    @indirect fn push_gesture(fp: u64, list: u64, ev: GestureEvent) -> bool;
 }
 
 // ---- Helpers ------------------------------------------------------------------------------
@@ -228,15 +244,21 @@ pub fn factory_desc(fac: Factory, index: u32) -> u64 {
 
 /// Fill a freshly zeroed instance. Called through C so the raw allocation becomes a `mut State`.
 @export("spl_setup")
-pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64) {
+pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64) {
+    st.self_addr = self_addr
     st.head = fac.tmpl
     st.queue = queue
     st.q_head = 0
     st.host = host
     st.ext = fac.ext
+    st.path = fac.path
+    st.view = 0
+    st.timer = 0
+    st.scale = 1.0
+    st.editor.reset()
     st.active = false
     st.engine.init(48000.0)
-    provide { std.Unsafe } { drain_edits(mut st) }
+    provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
 
 @export("spl_create_plugin")
@@ -251,7 +273,7 @@ pub fn create_plugin(fac: Factory, host: u64, id: std.ffi.CStr) -> std.ffi.MutPt
             Raw.free(p)
             return std.ffi.MutPtr.null()
         }
-        Raw.setup_raw(p, fac, host, q.raw())
+        Raw.setup_raw(p, fac, host, q.raw(), p.raw())
         p
     }
 }
@@ -265,6 +287,7 @@ pub fn plugin_init(mut st: State) -> bool { true }
 pub fn plugin_destroy(p: std.ffi.MutPtr<State>) {
     if p.is_null() { return }
     provide { std.Unsafe } { provide { Raw } {
+        Raw.teardown_raw(p)
         let q = std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read()
         if q != 0 { Raw.free_words(std.ffi.MutPtr<u64>.from_raw(q)) }
         Raw.free(p)
@@ -303,6 +326,8 @@ pub fn plugin_extension(st: State, id: std.ffi.CStr) -> u64 {
     else if name == "clap.params" { st.ext[2] }
     else if name == "clap.state" { st.ext[3] }
     else if name == "spacelab.patch/1" { st.ext[4] }
+    else if name == "clap.gui" { if spacelab.gui.available() { st.ext[5] } else { 0 } }
+    else if name == "spacelab.editor/1" { st.ext[6] }
     else { 0 }
 }
 
@@ -381,20 +406,43 @@ fn render_span(mut e: spacelab.engine.Engine, out: AudioBuffer, inp: AudioBuffer
     }
 }
 
-/// Audio thread: apply the cable edits the main thread queued, then publish the cable count.
-fn drain_edits(mut st: State) needs { std.Unsafe } {
+// Edit words: kind in bits 48 and up, `a` in bits 32..47, `b` in the low 32 bits.
+const EDIT_CONNECT: u64 = 1         // a = output, b = input
+const EDIT_DISCONNECT: u64 = 2
+const EDIT_CLEAR: u64 = 3
+const EDIT_PARAM: u64 = 4           // a = control, b = the value as f32 bits
+const EDIT_BEGIN: u64 = 5           // a = control: the user took hold of it
+const EDIT_END: u64 = 6
+
+/// Audio thread: apply the edits the main thread queued, tell the host about control changes
+/// through `out_events` (0 for none), then publish the cable count.
+fn drain_edits(mut st: State, out_events: u64) needs { std.Unsafe, HostCall } {
     if st.queue == 0 { return }
     let q = std.ffi.MutPtr<u64>.from_raw(st.queue)
+    let push_fn = if out_events != 0 { std.ffi.Ptr<Stream>.from_raw(out_events).read().io_fn } else { 0 }
     loop (taken: u64 = 0) {
         if taken >= QUEUE_SLOTS { break }
         let op = q.read_at(st.q_head)
         if op == 0 { break }
-        let kind = op >> 32
-        let o = (op >> 16) & 0xFFFF
-        let i = op & 0xFFFF
-        if kind == 1 { let _ = st.engine.connect(o, i) }
-        else if kind == 2 { let _ = st.engine.disconnect(o, i) }
-        else if kind == 3 { st.engine.clear_cables() }
+        let kind = op >> 48
+        let a = (op >> 32) & 0xFFFF
+        let b = op & 0xFFFFFFFF
+        if kind == EDIT_CONNECT { let _ = st.engine.connect(a, b) }
+        else if kind == EDIT_DISCONNECT { let _ = st.engine.disconnect(a, b) }
+        else if kind == EDIT_CLEAR { st.engine.clear_cables() }
+        else if kind == EDIT_PARAM {
+            st.engine.set_param(a, std.f32.from_bits(b.to_u32()).to_f64())
+            if push_fn != 0 {
+                let ev = ParamValueEvent { header: EventHeader { size: 56, time: 0, space_id: 0, kind: EVENT_PARAM_VALUE, flags: 0 },
+                    param_id: a.to_u32(), cookie: 0, note_id: -1, port_index: -1, channel: -1, key: -1, value: st.engine.param(a) }
+                let _ = HostCall.push_value(push_fn, out_events, ev)
+            }
+        } else if kind == EDIT_BEGIN || kind == EDIT_END {
+            if push_fn != 0 {
+                let ev = GestureEvent { header: EventHeader { size: 20, time: 0, space_id: 0, kind: if kind == EDIT_BEGIN { 7 } else { 8 }, flags: 0 }, param_id: a.to_u32() }
+                let _ = HostCall.push_gesture(push_fn, out_events, ev)
+            }
+        }
         q.write_at(st.q_head, 0)
         st.q_head = (st.q_head + 1) % QUEUE_SLOTS
         continue(taken + 1)
@@ -402,23 +450,27 @@ fn drain_edits(mut st: State) needs { std.Unsafe } {
     q.write_at(QUEUE_COUNT, st.engine.shared.ncab)
 }
 
-/// Main thread: queue one cable edit. False when the queue is full. Touches only the queue.
-fn queue_edit(p: std.ffi.MutPtr<State>, kind: u64, o: u64, i: u64) -> bool needs { std.Unsafe } {
-    if p.is_null() { return false }
-    let addr = std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read()
+/// Main thread: queue one edit at the queue whose address is `addr`. False when it is full.
+fn queue_word(addr: u64, kind: u64, a: u64, b: u64) -> bool needs { std.Unsafe } {
     if addr == 0 { return false }
     let q = std.ffi.MutPtr<u64>.from_raw(addr)
     let w = q.read_at(QUEUE_WRITER) % QUEUE_SLOTS
     if q.read_at(w) != 0 { return false }
-    q.write_at(w, (kind << 32) | (o << 16) | i)
+    q.write_at(w, (kind << 48) | ((a & 0xFFFF) << 32) | (b & 0xFFFFFFFF))
     q.write_at(QUEUE_WRITER, (w + 1) % QUEUE_SLOTS)
     true
+}
+
+/// Main thread: queue one edit for the instance at `p`. Touches only the queue.
+fn queue_edit(p: std.ffi.MutPtr<State>, kind: u64, a: u64, b: u64) -> bool needs { std.Unsafe } {
+    if p.is_null() { return false }
+    queue_word(std.ffi.Ptr<u64>.from_raw(p.raw() + QUEUE_OFFSET).read(), kind, a, b)
 }
 
 @export("spl_plugin_process")
 pub fn plugin_process(mut st: State, p: Process) -> i32 {
     provide { std.Unsafe } { provide { HostCall } {
-        drain_edits(mut st)
+        drain_edits(mut st, p.out_events)
         if p.transport != 0 {
             let t = std.ffi.Ptr<Transport>.from_raw(p.transport).read()
             if t.flags & 1 == 1 { st.engine.set_tempo(t.tempo) }
@@ -553,6 +605,7 @@ pub fn params_from_text(st: State, id: u32, text: std.ffi.CStr, out: std.ffi.Mut
 
 @export("spl_params_flush")
 pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
+    provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, out_events) } }
     if in_events == 0 { return }
     provide { std.Unsafe } { provide { HostCall } {
         let events = std.ffi.Ptr<EventList>.from_raw(in_events).read()
@@ -661,7 +714,7 @@ pub fn state_load(mut st: State, stream: u64) -> bool {
     for c in 0..ncab {
         let _ = st.engine.connect(data[base + 2 * c].to_u64(), data[base + 2 * c + 1].to_u64())
     }
-    provide { std.Unsafe } { drain_edits(mut st) }     // also publishes the new cable count
+    provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }     // also publishes the new cable count
     true
 }
 
@@ -672,18 +725,18 @@ pub fn state_load(mut st: State, stream: u64) -> bool {
 @export("spl_patch_connect")
 pub fn patch_connect(p: std.ffi.MutPtr<State>, output: u32, input: u32) -> bool {
     if output.to_u64() >= spacelab.engine.NOUT || input.to_u64() >= spacelab.engine.NIN { return false }
-    provide { std.Unsafe } { queue_edit(p, 1, output.to_u64(), input.to_u64()) }
+    provide { std.Unsafe } { queue_edit(p, EDIT_CONNECT, output.to_u64(), input.to_u64()) }
 }
 
 @export("spl_patch_disconnect")
 pub fn patch_disconnect(p: std.ffi.MutPtr<State>, output: u32, input: u32) -> bool {
     if output.to_u64() >= spacelab.engine.NOUT || input.to_u64() >= spacelab.engine.NIN { return false }
-    provide { std.Unsafe } { queue_edit(p, 2, output.to_u64(), input.to_u64()) }
+    provide { std.Unsafe } { queue_edit(p, EDIT_DISCONNECT, output.to_u64(), input.to_u64()) }
 }
 
 @export("spl_patch_clear")
 pub fn patch_clear(p: std.ffi.MutPtr<State>) -> bool {
-    provide { std.Unsafe } { queue_edit(p, 3, 0, 0) }
+    provide { std.Unsafe } { queue_edit(p, EDIT_CLEAR, 0, 0) }
 }
 
 /// Cables in the patch as the audio thread last published it; queued edits are not counted yet.
@@ -699,5 +752,148 @@ pub fn patch_count(p: std.ffi.MutPtr<State>) -> u32 {
 /// Apply queued edits now. Only for when audio is not running (tests, offline hosts).
 @export("spl_patch_flush")
 pub fn patch_flush(mut st: State) {
-    provide { std.Unsafe } { drain_edits(mut st) }
+    provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
+}
+
+// ---- Editor (SpaceLab's own extension, "spacelab.editor/1") -------------------------------
+// What a window layer needs: the frame size, the asset files, mouse events in, pixels out.
+// Main thread only.
+
+pub extern service Files {
+    fn fopen(@ptr path: [u8], mode: std.ffi.CStr) -> u64 = "fopen"
+    fn fread(buf: std.ffi.MutPtr<u8>, size: std.ffi.CSize, n: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
+    fn fclose(file: u64) -> i32 = "fclose"
+    fn alloc_bytes(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "calloc"
+    fn free_bytes(p: std.ffi.MutPtr<u8>) = "free"
+}
+
+/// Free everything an instance owns besides itself and its queue. Called through C from destroy.
+@export("spl_teardown")
+pub fn teardown(mut st: State) {
+    provide { std.Unsafe } { provide { spacelab.gui.Mac } { spacelab.gui.close(mut st) } }
+    provide { std.Unsafe } { provide { Files } { release_editor(mut st) } }
+}
+
+fn release_editor(mut st: State) needs { std.Unsafe, Files } {
+    if st.editor.fb != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.fb)) }
+    if st.editor.plate != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.plate)) }
+    if st.editor.big != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big)) }
+    if st.editor.small != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small)) }
+    st.editor.fb = 0
+    st.editor.plate = 0
+    st.editor.big = 0
+    st.editor.small = 0
+}
+
+/// Read exactly `bytes` bytes of `dir`/`name` into a new buffer. 0 when anything goes wrong.
+fn load_file(dir: [u8], name: str, bytes: u64) -> u64 needs { std.Unsafe, Files } {
+    let path: [u8; 1280] = [0; 1280]
+    let nb: [u8] = name
+    if dir.len() + nb.len() + 2 > 1280 { return 0 }
+    for i in 0..dir.len() { path[i] = dir[i] }
+    path[dir.len()] = '/'
+    for i in 0..nb.len() { path[dir.len() + 1 + i] = nb[i] }
+    let f = Files.fopen(path, c"rb")
+    if f == 0 { return 0 }
+    let buf = Files.alloc_bytes(std.ffi.CSize.from_u64(bytes), std.ffi.CSize.from_u64(1))
+    if buf.is_null() {
+        let _ = Files.fclose(f)
+        return 0
+    }
+    let got = Files.fread(buf, std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(bytes), f).to_u64()
+    let _ = Files.fclose(f)
+    if got != bytes {
+        Files.free_bytes(buf)
+        return 0
+    }
+    buf.raw()
+}
+
+fn text_len(bytes: [u8]) -> u64 {
+    loop (i: u64 = 0) {
+        if i >= bytes.len() || bytes[i] == 0 { break i }
+        continue(i + 1)
+    }
+}
+
+/// Load the editor's images from `dir`. True when the editor is ready to draw.
+fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
+    release_editor(mut st)
+    st.editor.plate = load_file(dir, "plate.rgb", spacelab.ui.PLATE_BYTES)
+    st.editor.big = load_file(dir, "knob_big.rgb", spacelab.ui.BIG_BYTES)
+    st.editor.small = load_file(dir, "knob_small.rgb", spacelab.ui.SMALL_BYTES)
+    let fb = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), std.ffi.CSize.from_u64(1))
+    st.editor.fb = fb.raw()
+    if st.editor.plate == 0 || st.editor.big == 0 || st.editor.small == 0 || st.editor.fb == 0 {
+        release_editor(mut st)
+        return false
+    }
+    st.editor.reset()
+    true
+}
+
+/// Load the editor's images from where the plugin was installed: `<bundle>/Contents/Resources`
+/// on macOS, `<plugin file>.assets` elsewhere.
+pub fn attach_default(mut st: State) -> bool needs { std.Unsafe, Files } {
+    let dir: [u8; 1100] = [0; 1100]
+    let n = text_len(st.path)
+    let tail: [u8] = if std.os.target() is .MacOs { "/Contents/Resources" } else { ".assets" }
+    for i in 0..n { dir[i] = st.path[i] }
+    for i in 0..tail.len() { dir[n + i] = tail[i] }
+    attach_dir(mut st, dir[0..(n + tail.len())])
+}
+
+@export("spl_editor_size")
+pub fn editor_size(p: std.ffi.MutPtr<State>, w: std.ffi.MutPtr<u32>, h: std.ffi.MutPtr<u32>) {
+    provide { std.Unsafe } {
+        if !w.is_null() { w.write(spacelab.ui.FB_W.to_u32()) }
+        if !h.is_null() { h.write(spacelab.ui.FB_H.to_u32()) }
+    }
+}
+
+/// `dir` names the folder holding plate.rgb, knob_big.rgb and knob_small.rgb; NULL means the
+/// installed location.
+@export("spl_editor_attach")
+pub fn editor_attach(mut st: State, dir: Option<std.ffi.CStr>) -> bool {
+    if dir is .Some(d) {
+        let text = d.to_str() ?? ""
+        provide { std.Unsafe } { provide { Files } { attach_dir(mut st, text) } }
+    } else {
+        provide { std.Unsafe } { provide { Files } { attach_default(mut st) } }
+    }
+}
+
+/// One mouse event in panel coordinates (0..2232, 0..1512). kind: 0 down, 1 move, 2 up.
+/// What the gesture changes is queued for the audio thread.
+@export("spl_editor_mouse")
+pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
+    if kind == 0 { st.editor.mouse_down(x, y, st.engine.shared) }
+    else if kind == 1 { st.editor.mouse_move(x, y, fine) }
+    else { st.editor.mouse_up(x, y) }
+    provide { std.Unsafe } {
+        for i in 0..st.editor.nact {
+            let k = st.editor.act_kind[i]
+            let a = st.editor.act_a[i]
+            if k == spacelab.ui.ACT_PARAM {
+                let _ = queue_word(st.queue, EDIT_PARAM, a, st.editor.act_v[i].to_f32().to_bits().to_u64())
+            } else if k == spacelab.ui.ACT_CONNECT {
+                let _ = queue_word(st.queue, EDIT_CONNECT, a, st.editor.act_b[i])
+            } else if k == spacelab.ui.ACT_DISCONNECT {
+                let _ = queue_word(st.queue, EDIT_DISCONNECT, a, st.editor.act_b[i])
+            } else if k == spacelab.ui.ACT_BEGIN {
+                let _ = queue_word(st.queue, EDIT_BEGIN, a, 0)
+            } else if k == spacelab.ui.ACT_END {
+                let _ = queue_word(st.queue, EDIT_END, a, 0)
+            }
+        }
+    }
+    st.editor.nact = 0
+}
+
+/// Compose the frame for the patch as it is now and return its RGBA8 pixels (0 when the editor
+/// has no images). The buffer belongs to the instance and is reused by the next call.
+@export("spl_editor_frame")
+pub fn editor_frame(mut st: State) -> u64 {
+    provide { std.Unsafe } { st.editor.compose(st.engine.shared) }
+    st.editor.fb
 }

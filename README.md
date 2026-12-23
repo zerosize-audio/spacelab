@@ -24,7 +24,7 @@ Needs Blood 0.0.19 and Clang 16 or newer.
     python3 scripts/make_assets.py    # once: raw pixel files for the editor tests (needs Pillow)
     blood test                        # 23 unit tests, including a zero-allocation check on rendering
     sh scripts/build.sh
-    clang -O1 -Ithird_party/clap-include host/host.c -o build/host -ldl -lm
+    clang -O1 -Ithird_party/clap-include host/host.c host/panel_points.c -o build/host -ldl -lm
     ./build/host && python3 host/check_render.py
 
 `host/host.c` loads the plugin the way a CLAP host does, plays notes, edits cables, round-trips
@@ -39,6 +39,7 @@ harmonics and aliasing in that file.
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
 | `src/dsp.blood` | Folder, time law and small helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
+| `src/gui.blood` | CLAP's GUI extension and the macOS view (never run) |
 | `assets/` | Pre-rendered panel plate and knob film strips (64 angles each) |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
 | `panel_geometry.json` | Position of every control and socket, exported from the design |
@@ -53,7 +54,8 @@ harmonics and aliasing in that file.
 
 The rule is everything in Blood; these are the exceptions.
 
-1. `shim/clap_tables.c` (about 100 lines, no logic beyond one string compare). CLAP finds a
+1. `shim/clap_tables.c` (about 100 lines, no headers, no logic beyond one string compare and
+   copying the plugin path). CLAP finds a
    plugin through the exported **data** symbol `clap_entry` and constant tables of function
    pointers. Blood 0.0.19 exports functions, not data. Every function in those tables is Blood.
 2. `scripts/build.sh` links the final binary with the system linker, because Blood's own
@@ -77,11 +79,20 @@ Done and tested (Linux):
   steps, button toggles and cable drags produce actions; a frame composes from the rendered
   plate, knob strips and cables.
 
+- The editor is connected to the plugin: the `spacelab.editor/1` extension loads the images,
+  takes mouse events and returns composed frames; knob and cable gestures reach the audio thread
+  through the edit queue and the host is told about control changes (value, begin, end).
+
+Written but never run:
+- **The macOS editor window.** `src/gui.blood` implements CLAP's GUI extension and a layer-backed
+  NSView made through the Objective-C runtime, with a 30 Hz redraw timer and mouse handling. It
+  type-checks and compiles for `macos-arm64` on Linux (up to the final archive step, which needs
+  Apple's `libtool`), but it has not been linked or opened in a host. Expect to debug it.
+
 Not done:
-- **No editor window.** The editor model is not connected to the plugin or to any window, and
-  CLAP's GUI extension is not implemented. The spec's Metal renderer is not started; the
-  software compositor here is the spec's fallback path. Display text, switch legends, lamps and
-  meters are not drawn.
+- Display text, switch legends, lamps and meters are not drawn, and cables look segmented.
+- The spec's Metal renderer is not started; the software compositor is the spec's fallback path.
+- No editor window on Linux.
 - **The engine is not the spec's engine.** Signals are plain samples at twice the host rate and a
   cable carries the previous sample. The polynomial-and-events model, delay-free feedback, and
   the ports of CB-SPMP and EXCO are not started.
@@ -89,6 +100,6 @@ Not done:
   match the reference.
 - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use twelve
   fixed MIDI controller numbers; presets cover the whole instrument (no per-module RECALL).
-- No VST3. No macOS build has been attempted.
+- No VST3. The macOS build has not been attempted on a Mac.
 - CPU: about 2.3x real time for four voices with every module patched on a two-core cloud
   machine. Too heavy; the engine port is where that gets fixed.

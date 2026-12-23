@@ -5,7 +5,7 @@ Package {
     caps: []
     test_caps: [.Fs]
     ffi: Ffi {
-        symbols: ["spl_*", "calloc", "free", "@indirect"]
+        symbols: ["spl_*", "calloc", "free", "fopen", "fread", "fclose", "@indirect", "objc_*", "sel_registerName", "class_*", "ivar_getOffset", "object_getClass", "CG*"]
         common: Link { c_sources: ["shim/clap_tables.c"], include_dirs: ["third_party/clap-include"] }
     }
 }

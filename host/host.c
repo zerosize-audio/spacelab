@@ -21,7 +21,24 @@ _Static_assert(offsetof(spacelab_plugin_ParamInfo, min_value) == offsetof(clap_p
 typedef struct { const clap_event_header_t *ev[64]; uint32_t n; } evlist;
 static uint32_t ev_size(const clap_input_events_t *l) { return ((evlist *)l->ctx)->n; }
 static const clap_event_header_t *ev_get(const clap_input_events_t *l, uint32_t i) { return ((evlist *)l->ctx)->ev[i]; }
-static bool ev_push(const clap_output_events_t *l, const clap_event_header_t *e) { (void)l; (void)e; return true; }
+static int out_values, out_begin, out_end; static double out_last;
+static bool ev_push(const clap_output_events_t *l, const clap_event_header_t *e) {
+    (void)l;
+    if (e->type == CLAP_EVENT_PARAM_VALUE) { out_values++; out_last = ((const clap_event_param_value_t *)e)->value; }
+    if (e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN) out_begin++;
+    if (e->type == CLAP_EVENT_PARAM_GESTURE_END) out_end++;
+    return true;
+}
+/* The record layouts shim/clap_tables.c restates, checked against the real headers. */
+typedef struct { unsigned major, minor, revision; } shim_version;
+typedef struct { shim_version v; const char *s[8]; const char *const *features; } shim_descriptor;
+typedef struct { const void *desc; void *data; void (*f[10])(void); } shim_plugin;
+typedef struct { shim_version v; void *a, *b, *c; } shim_entry;
+_Static_assert(sizeof(shim_descriptor) == sizeof(clap_plugin_descriptor_t), "descriptor");
+_Static_assert(sizeof(shim_plugin) == sizeof(clap_plugin_t), "plugin table");
+_Static_assert(sizeof(shim_entry) == sizeof(clap_plugin_entry_t), "entry");
+_Static_assert(sizeof(clap_plugin_gui_t) == 15 * sizeof(void *), "gui table");
+_Static_assert(sizeof(clap_plugin_params_t) == 6 * sizeof(void *), "params table");
 
 typedef struct { uint8_t data[70000]; uint64_t len, pos; } membuf;
 static int64_t mem_write(const clap_ostream_t *s, const void *b, uint64_t n) { membuf *m = s->ctx; if (n > 777) n = 777; /* short writes on purpose */ memcpy(m->data + m->len, b, n); m->len += n; return (int64_t)n; }
@@ -61,7 +78,9 @@ int main(int argc, char **argv) {
     const clap_plugin_state_t *sp = p->get_extension(p, CLAP_EXT_STATE);
     typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); } patch_ext;
     const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
-    if (!ap || !np || !pp || !sp || !px || p->get_extension(p, "clap.gui")) { printf("FAIL extensions\n"); return 1; }
+    typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); } editor_ext;
+    const editor_ext *ed = p->get_extension(p, "spacelab.editor/1");
+    if (!ap || !np || !pp || !sp || !px || !ed || p->get_extension(p, "clap.gui")) { printf("FAIL extensions\n"); return 1; }
     clap_audio_port_info_t ai; ap->get(p, 0, false, &ai);
     clap_note_port_info_t ni; np->get(p, 0, true, &ni);
     printf("audio ports out %u in %u: '%s' %u ch type %s | note in ports %u: '%s' dialects %u\n",
@@ -120,6 +139,30 @@ int main(int argc, char **argv) {
     printf("state: saved %d (%llu bytes) loaded %d  timbre %.3f -> %.3f -> %.3f, cables %u after clear, %u after load\n", saved, (unsigned long long)mb.len, loaded, before, wiped, after, cleared, px->count(p));
     clap_istream_t bis = {&bad, mem_read};
     printf("state: load of empty stream refused: %s\n", sp->load(p, &bis) ? "NO" : "yes");
+    /* the editor, driven the way a window would drive it */
+    {
+        uint32_t ew = 0, eh = 0; ed->size(p, &ew, &eh);
+        bool noimg = ed->frame(p) == NULL, miss = !ed->attach(p, "no/such/folder"), att = ed->attach(p, "assets");
+        printf("editor: %ux%u, no frame before attach: %s, missing folder refused: %s, attached: %s\n", ew, eh, noimg ? "yes" : "NO", miss ? "yes" : "NO", att ? "yes" : "NO (run scripts/make_assets.py)");
+        if (att) {
+            double v0, v1; pp->get_value(p, K_HELIX_SYMMETRY, &v0);
+            /* positions come from panel_geometry.json through the generator */
+            extern const double spl_test_xy[][2];
+            ed->mouse(p, 0, spl_test_xy[0][0], spl_test_xy[0][1], false);
+            ed->mouse(p, 1, spl_test_xy[0][0], spl_test_xy[0][1] - 120.0, false);
+            ed->mouse(p, 2, spl_test_xy[0][0], spl_test_xy[0][1] - 120.0, false);
+            ed->mouse(p, 0, spl_test_xy[1][0], spl_test_xy[1][1], false);      /* PRISM OUT 1 ... */
+            ed->mouse(p, 2, spl_test_xy[2][0], spl_test_xy[2][1], false);      /* ... to DOCK IN 5 */
+            uint32_t before_c = px->count(p); out_values = out_begin = out_end = 0;
+            { list.n = 0; clap_process_t pr = {0, 16, NULL, NULL, &out, 0, 1, &in, &oe}; p->process(p, &pr); }
+            pp->get_value(p, K_HELIX_SYMMETRY, &v1);
+            printf("editor: knob drag moved SYMMETRY %.2f -> %.2f; host told: %d value, %d begin, %d end (last %.2f); cable drag: %u -> %u cables\n", v0, v1, out_values, out_begin, out_end, out_last, before_c, px->count(p));
+            const uint8_t *fb = ed->frame(p);
+            FILE *pf = fopen("build/host_frame.ppm", "wb"); fprintf(pf, "P6\n%u %u\n255\n", ew, eh);
+            for (uint32_t i = 0; i < ew * eh; i++) fwrite(fb + 4 * i, 1, 3, pf);
+            fclose(pf);
+        }
+    }
     /* four voices, every optional module patched in */
     px->connect(p, O_PRISM_OUT_1, I_SIDEBAND_SIG_IN); px->connect(p, O_SIDEBAND_UP_1, I_DOCK_IN_3);
     px->connect(p, O_CADENCE_CV_A, I_PRISM_WARP_IN); px->connect(p, O_FLUX_HOLD_A, I_FLUX_FRQ_CV_A);

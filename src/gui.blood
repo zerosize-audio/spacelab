@@ -1,0 +1,327 @@
+/// The editor window: CLAP's GUI extension and the platform view behind it.
+///
+/// Only macOS has a view so far, and it has NOT been run: it was written and cross-compiled on
+/// Linux. Treat everything under "macOS" below as untested until it has been opened in a host.
+///
+/// The view is a layer-backed NSView subclass made at run time through the Objective-C runtime's
+/// C functions. A timer composes a frame thirty times a second and hands it to the layer as an
+/// image; the layer scales it, which is what makes the window resizable.
+namespace spacelab.gui
+
+/// Whether this build can show a window at all.
+pub fn available() -> bool { std.os.target() is .MacOs }
+
+/// Close the window if it is open. Safe to call when it is not.
+pub fn close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs { mac_close(mut st) }
+}
+
+const LOGICAL_W: u32 = 1116     // the panel at one screen point per two image pixels
+const LOGICAL_H: u32 = 756
+
+@repr(C)
+pub struct ResizeHints {
+    can_resize_horizontally: bool
+    can_resize_vertically: bool
+    preserve_aspect_ratio: bool
+    aspect_ratio_width: u32
+    aspect_ratio_height: u32
+}
+
+/// `clap_window_t`: the API name and the parent view.
+@repr(C)
+@derive(Copy)
+pub struct Window {
+    api: u64
+    handle: u64
+}
+
+fn is_cocoa(api: Option<std.ffi.CStr>) -> bool {
+    if api is .Some(a) { (a.to_str() ?? "") == "cocoa" } else { false }
+}
+
+@export("spl_gui_is_api_supported")
+pub fn is_api_supported(st: spacelab.plugin.State, api: Option<std.ffi.CStr>, is_floating: bool) -> bool {
+    available() && !is_floating && is_cocoa(api)
+}
+
+@export("spl_gui_get_preferred_api")
+pub fn get_preferred_api(st: spacelab.plugin.State, api: std.ffi.MutPtr<u64>, is_floating: std.ffi.MutPtr<bool>) -> bool {
+    if !available() { return false }
+    provide { std.Unsafe } {
+        if !api.is_null() { api.write(c"cocoa".as_ptr()) }
+        if !is_floating.is_null() { is_floating.write(false) }
+    }
+    true
+}
+
+@export("spl_gui_create")
+pub fn create(mut st: spacelab.plugin.State, api: Option<std.ffi.CStr>, is_floating: bool) -> bool {
+    if !available() || is_floating || !is_cocoa(api) { return false }
+    provide { std.Unsafe } { provide { spacelab.plugin.Files } { spacelab.plugin.attach_default(mut st) } }
+}
+
+@export("spl_gui_destroy")
+pub fn destroy(mut st: spacelab.plugin.State) {
+    provide { std.Unsafe } { provide { Mac } { close(mut st) } }
+}
+
+@export("spl_gui_set_scale")
+pub fn set_scale(mut st: spacelab.plugin.State, scale: f64) -> bool {
+    st.scale = scale
+    true
+}
+
+@export("spl_gui_get_size")
+pub fn get_size(st: spacelab.plugin.State, width: std.ffi.MutPtr<u32>, height: std.ffi.MutPtr<u32>) -> bool {
+    provide { std.Unsafe } {
+        if !width.is_null() { width.write(LOGICAL_W) }
+        if !height.is_null() { height.write(LOGICAL_H) }
+    }
+    true
+}
+
+@export("spl_gui_can_resize")
+pub fn can_resize(st: spacelab.plugin.State) -> bool { true }
+
+@export("spl_gui_get_resize_hints")
+pub fn get_resize_hints(st: spacelab.plugin.State, mut hints: ResizeHints) -> bool {
+    hints.can_resize_horizontally = true
+    hints.can_resize_vertically = true
+    hints.preserve_aspect_ratio = true
+    hints.aspect_ratio_width = LOGICAL_W
+    hints.aspect_ratio_height = LOGICAL_H
+    true
+}
+
+/// Keep the panel's proportions: fit the requested box, never below a third of full size.
+@export("spl_gui_adjust_size")
+pub fn adjust_size(st: spacelab.plugin.State, width: std.ffi.MutPtr<u32>, height: std.ffi.MutPtr<u32>) -> bool {
+    if width.is_null() || height.is_null() { return false }
+    provide { std.Unsafe } {
+        let w = std.num.max(width.read(), LOGICAL_W / 3).to_f64()
+        let h = std.num.max(height.read(), LOGICAL_H / 3).to_f64()
+        let k = std.f64.min(w / LOGICAL_W.to_f64(), h / LOGICAL_H.to_f64())
+        width.write((LOGICAL_W.to_f64() * k + 0.5).to_u32())
+        height.write((LOGICAL_H.to_f64() * k + 0.5).to_u32())
+    }
+    true
+}
+
+@export("spl_gui_set_size")
+pub fn set_size(mut st: spacelab.plugin.State, width: u32, height: u32) -> bool {
+    if std.os.target() is .MacOs {
+        provide { Mac } { mac_resize(mut st, width.to_f64(), height.to_f64()) }
+    }
+    true
+}
+
+@export("spl_gui_set_parent")
+pub fn set_parent(mut st: spacelab.plugin.State, window: Window) -> bool {
+    if std.os.target() is .MacOs {
+        provide { std.Unsafe } { provide { Mac } { mac_open(mut st, window.handle) } }
+    } else { false }
+}
+
+@export("spl_gui_set_transient")
+pub fn set_transient(mut st: spacelab.plugin.State, window: Window) -> bool { false }
+
+@export("spl_gui_suggest_title")
+pub fn suggest_title(mut st: spacelab.plugin.State, title: Option<std.ffi.CStr>) {}
+
+@export("spl_gui_show")
+pub fn show(mut st: spacelab.plugin.State) -> bool { true }
+
+@export("spl_gui_hide")
+pub fn hide(mut st: spacelab.plugin.State) -> bool { true }
+
+// ---- macOS (UNTESTED: never run) ----------------------------------------------------------
+
+@repr(C)
+@derive(Copy)
+pub struct Point { x: f64, y: f64 }
+
+@repr(C)
+@derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+
+/// The Objective-C runtime and CoreGraphics, as plain C. `objc_msgSend` is declared once per
+/// signature it is called with.
+@target(os: "macos")
+pub extern service Mac {
+    fn get_class(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn allocate_class(superclass: u64, name: std.ffi.CStr, extra: std.ffi.CSize) -> u64 = "objc_allocateClassPair"
+    fn register_class(cls: u64) = "objc_registerClassPair"
+    fn add_method(cls: u64, sel: u64, imp: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_ivar(cls: u64, name: std.ffi.CStr, size: std.ffi.CSize, alignment: u8, types: std.ffi.CStr) -> bool = "class_addIvar"
+    fn get_ivar(cls: u64, name: std.ffi.CStr) -> u64 = "class_getInstanceVariable"
+    fn ivar_offset(ivar: u64) -> i64 = "ivar_getOffset"
+    fn object_class(obj: u64) -> u64 = "object_getClass"
+    fn send(obj: u64, sel: u64) -> u64 = "objc_msgSend"
+    fn send_id(obj: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
+    fn send_bool(obj: u64, sel: u64, a: bool) -> u64 = "objc_msgSend"
+    fn send_u64(obj: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
+    fn send_rect(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
+    fn send_size(obj: u64, sel: u64, move s: Point) -> u64 = "objc_msgSend"
+    fn get_rect(obj: u64, sel: u64) -> Rect = "objc_msgSend"
+    fn get_point(obj: u64, sel: u64) -> Point = "objc_msgSend"
+    fn convert_point(obj: u64, sel: u64, move p: Point, from_view: u64) -> Point = "objc_msgSend"
+    fn make_timer(cls: u64, sel: u64, interval: f64, target: u64, action: u64, info: u64, repeats: bool) -> u64 = "objc_msgSend"
+    fn rgb_space() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn space_release(space: u64) = "CGColorSpaceRelease"
+    fn data_provider(info: u64, data: u64, size: std.ffi.CSize, release: u64) -> u64 = "CGDataProviderCreateWithData"
+    fn provider_release(provider: u64) = "CGDataProviderRelease"
+    fn image(width: std.ffi.CSize, height: std.ffi.CSize, bits_per_component: std.ffi.CSize, bits_per_pixel: std.ffi.CSize, bytes_per_row: std.ffi.CSize,
+             space: u64, bitmap_info: u32, provider: u64, decode: u64, interpolate: bool, intent: i32) -> u64 = "CGImageCreate"
+    fn image_release(image: u64) = "CGImageRelease"
+    @c_symbol("spl_view_flipped") fn imp_flipped() -> std.ffi.CFn<fn(u64, u64) -> bool>;
+    @c_symbol("spl_view_first_mouse") fn imp_first_mouse() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>;
+    @c_symbol("spl_view_mouse_down") fn imp_down() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("spl_view_mouse_dragged") fn imp_dragged() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("spl_view_mouse_up") fn imp_up() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("spl_view_tick") fn imp_tick() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+}
+
+/// Calls back into the plugin with the instance address a view carries.
+@target(os: "macos")
+extern service Back {
+    fn mouse(st: u64, kind: u32, x: f64, y: f64, fine: bool) = "spl_editor_mouse"
+    fn frame(st: u64) -> u64 = "spl_editor_frame"
+}
+
+/// The view class, registered on first use. Its one instance variable holds the plugin instance.
+fn view_class() -> u64 needs { Mac } {
+    if std.os.target() is .MacOs {
+        let existing = Mac.get_class(c"SpaceLabView")
+        if existing != 0 { return existing }
+        let cls = Mac.allocate_class(Mac.get_class(c"NSView"), c"SpaceLabView", std.ffi.CSize.from_u64(0))
+        if cls == 0 { return 0 }
+        let _ = Mac.add_ivar(cls, c"spl", std.ffi.CSize.from_u64(8), 3, c"^v")
+        let _ = Mac.add_method(cls, Mac.sel(c"isFlipped"), Mac.imp_flipped().raw(), c"c@:")
+        let _ = Mac.add_method(cls, Mac.sel(c"acceptsFirstMouse:"), Mac.imp_first_mouse().raw(), c"c@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"mouseDown:"), Mac.imp_down().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"mouseDragged:"), Mac.imp_dragged().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"mouseUp:"), Mac.imp_up().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"splTick:"), Mac.imp_tick().raw(), c"v@:@")
+        Mac.register_class(cls)
+        cls
+    } else { 0 }
+}
+
+/// Where a view keeps its plugin instance.
+fn slot(view: u64) -> u64 needs { Mac } {
+    if std.os.target() is .MacOs {
+        let off = Mac.ivar_offset(Mac.get_ivar(Mac.object_class(view), c"spl"))
+        view + off.to_u64()
+    } else { 0 }
+}
+
+fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        if parent == 0 || st.editor.fb == 0 { return false }
+        mac_close(mut st)
+        let addr = st.self_addr
+        {
+            let cls = view_class()
+            if cls == 0 { return false }
+            let bounds = Mac.get_rect(parent, Mac.sel(c"bounds"))
+            let view = Mac.send_rect(Mac.send(cls, Mac.sel(c"alloc")), Mac.sel(c"initWithFrame:"), bounds)
+            if view == 0 { return false }
+            std.ffi.MutPtr<u64>.from_raw(slot(view)).write(addr)
+            let _ = Mac.send_bool(view, Mac.sel(c"setWantsLayer:"), true)
+            let _ = Mac.send_u64(view, Mac.sel(c"setAutoresizingMask:"), 18)       // width and height follow the parent
+            let _ = Mac.send_id(parent, Mac.sel(c"addSubview:"), view)
+            let timer = Mac.make_timer(Mac.get_class(c"NSTimer"), Mac.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
+                1.0 / 30.0, view, Mac.sel(c"splTick:"), 0, true)
+            st.view = view
+            st.timer = timer
+            true
+        }
+    } else { false }
+}
+
+fn mac_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        if st.view == 0 { return }
+        {
+            if st.timer != 0 { let _ = Mac.send(st.timer, Mac.sel(c"invalidate")) }
+            std.ffi.MutPtr<u64>.from_raw(slot(st.view)).write(0)
+            let _ = Mac.send(st.view, Mac.sel(c"removeFromSuperview"))
+            let _ = Mac.send(st.view, Mac.sel(c"release"))
+        }
+        st.view = 0
+        st.timer = 0
+    }
+}
+
+fn mac_resize(mut st: spacelab.plugin.State, w: f64, h: f64) needs { Mac } {
+    if std.os.target() is .MacOs {
+        if st.view == 0 { return }
+        let _ = Mac.send_size(st.view, Mac.sel(c"setFrameSize:"), Point { x: w, y: h })
+    }
+}
+
+@c_fn("spl_view_flipped")
+@target(os: "macos")
+pub fn view_flipped(view: u64, cmd: u64) -> bool { true }
+
+@c_fn("spl_view_first_mouse")
+@target(os: "macos")
+pub fn view_first_mouse(view: u64, cmd: u64, event: u64) -> bool { true }
+
+/// Turn a mouse event into panel coordinates and pass it to the editor.
+fn forward(view: u64, event: u64, kind: u32) needs { std.Unsafe, Mac, Back } {
+    if std.os.target() is .MacOs {
+        {
+            let st = std.ffi.Ptr<u64>.from_raw(slot(view)).read()
+            if st == 0 { return }
+            let in_window = Mac.get_point(event, Mac.sel(c"locationInWindow"))
+            let p = Mac.convert_point(view, Mac.sel(c"convertPoint:fromView:"), in_window, 0)
+            let b = Mac.get_rect(view, Mac.sel(c"bounds"))
+            if b.w <= 0.0 || b.h <= 0.0 { return }
+            let fine = (Mac.send(event, Mac.sel(c"modifierFlags")) & 0x20000) != 0       // shift
+            Back.mouse(st, kind, p.x / b.w * spacelab.ui.FB_W.to_f64(), p.y / b.h * spacelab.ui.FB_H.to_f64(), fine)
+        }
+    }
+}
+
+@c_fn("spl_view_mouse_down")
+@target(os: "macos")
+pub fn view_mouse_down(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 0) } }
+}
+
+@c_fn("spl_view_mouse_dragged")
+@target(os: "macos")
+pub fn view_mouse_dragged(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 1) } }
+}
+
+@c_fn("spl_view_mouse_up")
+@target(os: "macos")
+pub fn view_mouse_up(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 2) } }
+}
+
+/// Thirty times a second: compose a frame and give it to the view's layer.
+@c_fn("spl_view_tick")
+@target(os: "macos")
+pub fn view_tick(view: u64, cmd: u64, timer: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } {
+        let st = std.ffi.Ptr<u64>.from_raw(slot(view)).read()
+        if st == 0 { return }
+        let pixels = Back.frame(st)
+        if pixels == 0 { return }
+        let space = Mac.rgb_space()
+        let provider = Mac.data_provider(0, pixels, std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), 0)
+        // 8 bits per channel, 32 per pixel, alpha byte last and ignored (kCGImageAlphaNoneSkipLast = 5).
+        let img = Mac.image(std.ffi.CSize.from_u64(spacelab.ui.FB_W), std.ffi.CSize.from_u64(spacelab.ui.FB_H), std.ffi.CSize.from_u64(8), std.ffi.CSize.from_u64(32),
+            std.ffi.CSize.from_u64(spacelab.ui.FB_W * 4), space, 5, provider, 0, true, 0)
+        let layer = Mac.send(view, Mac.sel(c"layer"))
+        if layer != 0 && img != 0 { let _ = Mac.send_id(layer, Mac.sel(c"setContents:"), img) }
+        if img != 0 { Mac.image_release(img) }
+        Mac.provider_release(provider)
+        Mac.space_release(space)
+    } }
+}
