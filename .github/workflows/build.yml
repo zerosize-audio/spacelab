@@ -48,7 +48,7 @@ jobs:
 
       - name: Load the plugin in the test host
         run: |
-          if [ "$(uname -s)" = Darwin ]; then BIN=build/SpaceLab.clap/Contents/MacOS/SpaceLab; LIBS="-lm"; else BIN=build/SpaceLab.clap; LIBS="-ldl -lm"; fi
+          if [ "$(uname -s)" = Darwin ]; then BIN=build/SpaceLab.clap/Contents/MacOS/SpaceLab; LIBS="-lm -framework Cocoa"; else BIN=build/SpaceLab.clap; LIBS="-ldl -lm"; fi
           clang -O1 -Wall -Ithird_party/clap-include host/host.c host/panel_points.c -o build/host $LIBS
           ./build/host "$BIN"
           python3 host/check_render.py

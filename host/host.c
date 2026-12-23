@@ -1,5 +1,10 @@
 /* Test host for SpaceLab: loads the plugin as a CLAP host would, plays notes, writes a WAV
  * and prints checks. Test tooling only; not part of the plugin. */
+#ifdef __APPLE__
+#include <objc/runtime.h>
+#include <objc/message.h>
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 #include <clap/clap.h>
 #include <dlfcn.h>
 #include <math.h>
@@ -80,7 +85,12 @@ int main(int argc, char **argv) {
     const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
     typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); } editor_ext;
     const editor_ext *ed = p->get_extension(p, "spacelab.editor/1");
-    if (!ap || !np || !pp || !sp || !px || !ed || p->get_extension(p, "clap.gui")) { printf("FAIL extensions\n"); return 1; }
+#ifdef __APPLE__
+    const bool want_gui = true;      /* the editor window exists on macOS only */
+#else
+    const bool want_gui = false;
+#endif
+    if (!ap || !np || !pp || !sp || !px || !ed || (p->get_extension(p, "clap.gui") != NULL) != want_gui) { printf("FAIL extensions\n"); return 1; }
     clap_audio_port_info_t ai; ap->get(p, 0, false, &ai);
     clap_note_port_info_t ni; np->get(p, 0, true, &ni);
     printf("audio ports out %u in %u: '%s' %u ch type %s | note in ports %u: '%s' dialects %u\n",
@@ -180,6 +190,28 @@ int main(int argc, char **argv) {
     }
     clock_gettime(CLOCK_MONOTONIC, &t1); el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
     printf("four voices, all modules, %u cables: %.1fx real time, peak %.3f, finite: %s\n", px->count(p), 2.0 / el, pk, finite ? "yes" : "NO");
+#ifdef __APPLE__
+    {   /* The macOS window, without a screen: give the plugin a parent view, let the run loop
+           fire its redraw timer, and look for a child view whose layer has been given a frame. */
+        const clap_plugin_gui_t *gui = p->get_extension(p, CLAP_EXT_GUI);
+        if (!gui->is_api_supported(p, CLAP_WINDOW_API_COCOA, false) || !gui->create(p, CLAP_WINDOW_API_COCOA, false)) { printf("FAIL gui create\n"); return 1; }
+        uint32_t gw = 0, gh = 0; gui->get_size(p, &gw, &gh);
+        id (*send)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id parent = send(send((id)objc_getClass("NSView"), sel_registerName("alloc")), sel_registerName("init"));
+        clap_window_t win; win.api = CLAP_WINDOW_API_COCOA; win.cocoa = parent;
+        bool par = gui->set_parent(p, &win);
+        gui->show(p);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+        id subs = send(parent, sel_registerName("subviews"));
+        unsigned long nsub = ((unsigned long (*)(id, SEL))objc_msgSend)(subs, sel_registerName("count"));
+        id child = nsub ? ((id (*)(id, SEL, unsigned long))objc_msgSend)(subs, sel_registerName("objectAtIndex:"), 0) : NULL;
+        id layer = child ? send(child, sel_registerName("layer")) : NULL;
+        id contents = layer ? send(layer, sel_registerName("contents")) : NULL;
+        printf("gui: %ux%u, parent accepted: %s, child views: %lu, frame on its layer: %s\n", gw, gh, par ? "yes" : "NO", nsub, contents ? "yes" : "NO");
+        gui->destroy(p);
+        if (!par || nsub != 1 || !contents) { printf("FAIL gui\n"); return 1; }
+    }
+#endif
     { typedef struct { uint32_t (*get)(const clap_plugin_t *); } lat_ext; const lat_ext *lt = p->get_extension(p, "clap.latency");
       printf("latency: %s\n", lt && lt->get(p) == 32 ? "32 samples reported" : "FAIL"); if (!lt || lt->get(p) != 32) return 1; }
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();

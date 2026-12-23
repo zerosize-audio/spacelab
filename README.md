@@ -64,7 +64,7 @@ Needs Blood 0.0.19, Clang 16 or newer, and Python 3 with Pillow (for the editor'
 knob through the editor, round-trips the state and writes `build/render.wav`.
 `host/check_render.py` measures pitch, onset, release, harmonics and aliasing in that file.
 On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/Contents/MacOS/SpaceLab`
-(and drop `-ldl`).
+(and replace `-ldl` with `-framework Cocoa`).
 
 ## What works and what does not
 
