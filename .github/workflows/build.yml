@@ -64,7 +64,8 @@ jobs:
 
   release:
     name: pre-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes whatever was built, so a platform whose runner is unavailable does not block it.
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -83,10 +84,13 @@ jobs:
             Pre-alpha build of SpaceLab. Expect bugs and sound changes between versions; saved
             states from one pre-release may not load in the next.
 
-            Built and checked by CI on Linux x86-64 and macOS on Apple Silicon: unit tests, a
-            load-and-play run in a command-line CLAP host, and render checks. The editor
-            window exists on macOS only and has not been tried in a DAW by CI. The macOS
-            build is signed ad hoc and not notarised, so macOS will quarantine a downloaded
-            copy: run `xattr -dr com.apple.quarantine SpaceLab.clap` after unpacking.
+            Each archive attached here was built by CI and passed the unit tests, a
+            load-and-play run in a command-line CLAP host, and the render checks on its
+            platform. A platform with no archive was not built for this pre-release.
+
+            Linux has no editor window yet; use the host's parameter view. The macOS editor
+            window has not been tried in a DAW by CI. A macOS build is signed ad hoc and not
+            notarised: run `xattr -dr com.apple.quarantine SpaceLab.clap` after unpacking.
 
             See the README for what works and what does not.
+          fail_on_unmatched_files: true
