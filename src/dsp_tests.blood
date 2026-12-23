@@ -25,3 +25,13 @@ test "note 69 is 440 Hz and an octave doubles" {
     assert std.f64.abs(note_hz(69.0) - 440.0) < 1.0e-9
     assert std.f64.abs(note_hz(81.0) - 880.0) < 1.0e-9
 }
+
+test "the quick power of two matches the library" {
+    for i in 0..2000 {
+        let x = i.to_f64() * 0.0237 - 23.0
+        let want = std.f64.exp2(x)
+        assert std.f64.abs(exp2(x) - want) < 1.0e-12 * want
+    }
+    assert exp2(0.0) == 1.0
+    assert std.f64.abs(exp(-1.0) - 0.36787944117144233) < 1.0e-13
+}

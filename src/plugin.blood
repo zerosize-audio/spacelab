@@ -189,7 +189,7 @@ const EVENT_NOTE_CHOKE: u16 = 2
 const EVENT_NOTE_EXPRESSION: u16 = 4
 const EVENT_PARAM_VALUE: u16 = 5
 const EVENT_MIDI: u16 = 10
-const STATE_MAGIC: u64 = 0x53504C4142303032   // "SPLAB002"
+const STATE_MAGIC: u64 = 0x53504C4142303033   // "SPLAB003"
 const CHUNK: u64 = 256
 // Cable-edit queue, its own allocation so the main thread never borrows the instance record:
 // 64 slots, then the writer's index, then the cable count the audio thread last published.
@@ -621,8 +621,9 @@ pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
 
 /// Saved state, always STATE_BYTES long: magic, control count, every control value, cable count,
 /// 256 cable (output, input) byte pairs, then thirty preset slots (used flags, then per slot its
-/// control values, cable count and cable pairs).
-const STATE_BYTES: u64 = 64278    // 2088 + 30 + 30 * (8 * 194 + 8 + 512)
+/// control values, cable count and cable pairs), then CADENCE's stage tables and RELAY's twelve controller numbers.
+const STATE_BYTES: u64 = 65442    // 2088 + 30 + 30 * (8 * 194 + 8 + 512) + 1152 + 12
+const CAD_AT: u64 = 64278         // CADENCE: 64 voltages, 64 fine tunings, 64 lengths, 64 pulse types
 const BASE_BYTES: u64 = 2088      // 8 * (2 + 194 + 1) + 2 * 256
 const SLOT_BYTES: u64 = 2072
 
@@ -640,7 +641,7 @@ fn word_at(data: [u8], off: u64) -> u64 {
 @export("spl_state_save")
 pub fn state_save(st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 64278] = [0; 64278]
+    let data: [u8; 65442] = [0; 65442]
     let np = spacelab.engine.NP
     put_word_at(mut data, 0, STATE_MAGIC)
     put_word_at(mut data, 8, np)
@@ -663,6 +664,13 @@ pub fn state_save(st: State, stream: u64) -> bool {
             }
         }
     }
+    for i in 0..64 {
+        put_word_at(mut data, CAD_AT + 8 * i, st.engine.cad_table[i].to_bits())
+        put_word_at(mut data, CAD_AT + 512 + 8 * i, st.engine.cad_cents[i].to_bits())
+        data[CAD_AT + 1024 + i] = st.engine.cad_len[i]
+        data[CAD_AT + 1088 + i] = st.engine.cad_gate[i]
+    }
+    for i in 0..12 { data[CAD_AT + 1152 + i] = st.engine.ctrl_cc[i] }
     provide { std.Unsafe } { provide { HostCall } {
         let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
         loop (off: u64 = 0) {
@@ -677,7 +685,7 @@ pub fn state_save(st: State, stream: u64) -> bool {
 @export("spl_state_load")
 pub fn state_load(mut st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 64278] = [0; 64278]
+    let data: [u8; 65442] = [0; 65442]
     let ok = provide { std.Unsafe } { provide { HostCall } {
         let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
         loop (off: u64 = 0) {
@@ -695,6 +703,20 @@ pub fn state_load(mut st: State, stream: u64) -> bool {
         if data[BASE_BYTES + s] > 1 { return false }
         if data[BASE_BYTES + s] == 1 && word_at(data, BASE_BYTES + 30 + s * SLOT_BYTES + 8 * np) > spacelab.engine.MAXC { return false }
     }
+    for i in 0..64 {
+        let volts = std.f64.from_bits(word_at(data, CAD_AT + 8 * i))
+        let cents = std.f64.from_bits(word_at(data, CAD_AT + 512 + 8 * i))
+        // A value that is not a number fails both comparisons and is refused.
+        if !(volts >= 0.0 && volts <= 10.0) || !(cents >= -0.05 && cents <= 0.05) { return false }
+        if data[CAD_AT + 1024 + i] < 1 || data[CAD_AT + 1024 + i] > 8 || data[CAD_AT + 1088 + i] > 5 { return false }
+    }
+    for i in 0..64 {
+        st.engine.cad_table[i] = std.f64.from_bits(word_at(data, CAD_AT + 8 * i))
+        st.engine.cad_cents[i] = std.f64.from_bits(word_at(data, CAD_AT + 512 + 8 * i))
+        st.engine.cad_len[i] = data[CAD_AT + 1024 + i]
+        st.engine.cad_gate[i] = data[CAD_AT + 1088 + i]
+    }
+    for i in 0..12 { st.engine.ctrl_cc[i] = data[CAD_AT + 1152 + i] & 127 }
     // Presets first: restoring the controls below must not trigger a stored button press.
     for s in 0..30 {
         st.engine.slot_used[s] = data[BASE_BYTES + s]

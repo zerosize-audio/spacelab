@@ -112,8 +112,9 @@ Not done:
   the ports of CB-SPMP and EXCO are not started.
 - **HELIX's folder is a placeholder** (CB-SPMP's cell table), which measurements showed does not
   match the reference.
-- Simplified: CADENCE has no dotted or triplet lengths, sequence copy, step, jump or sample modes, and its stage tables are not saved with the state; RELAY's controller buses use twelve
-  fixed MIDI controller numbers; presets cover the whole instrument (no per-module RECALL).
+- Simplified: CADENCE has no dotted or triplet lengths, sequence copy, or step, jump and sample
+  modes; RELAY's note-bus settings are not wired; presets cover the whole instrument (no
+  per-module RECALL).
 - No VST3. The macOS build has not been attempted on a Mac.
 - CPU: about 1.3x real time for four voices with every module patched on a two-core cloud
   machine. Too heavy; the engine port is where that gets fixed.

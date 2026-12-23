@@ -103,6 +103,7 @@ pub struct Engine {
     cad_gate: [u8; 64]      // pulse of each stage: 0 none, 1 trigger, 2 quarter, 3 half, 4 three quarters, 5 full
     cad_cents: [f64; 64]    // fine tuning of each stage, volts
     cad_clip: [f64; 4]      // copied stage: voltage, length, pulse, cents
+    ctrl_cc: [u8; 12]       // MIDI controller number feeding each RELAY controller bus
     cad_left: [u8; 4]       // ticks left in the current stage
     cad_run: [u8; 4]        // started by a START pulse
     cad_trig: [f64; 8]      // START and STOP inputs last tick
@@ -133,14 +134,14 @@ pub struct Engine {
 @inline fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 @inline fn wrap(p: f64) -> f64 { p - std.f64.floor(p) }
 /// 27.5 Hz to 7040 Hz over the knob's travel (eight octaves).
-@inline fn audio_hz(p: f64) -> f64 { 27.5 * std.f64.exp2(8.0 * p) }
+@inline fn audio_hz(p: f64) -> f64 { 27.5 * spacelab.dsp.exp2(8.0 * p) }
 /// 0.25 Hz to 64 Hz over the knob's travel.
-@inline fn slow_hz(p: f64) -> f64 { 0.25 * std.f64.exp2(8.0 * p) }
+@inline fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
 
 fn fold_rms(drive: f64) -> f64 {
     let acc: f64 = 0.0
     for k in 0..256 {
-        let y = spacelab.dsp.fold(drive * std.f64.sin(TAU * k.to_f64() / 256.0))
+        let y = spacelab.dsp.fold(drive * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 256.0))
         acc = acc + y * y
     }
     std.f64.sqrt(acc / 256.0)
@@ -182,6 +183,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     for i in 0..64 { e.cad_gate[i] = 1 }
     for i in 0..64 { e.cad_cents[i] = 0.0 }
     e.cad_clip = [0.0, 1.0, 1.0, 0.0]
+    e.ctrl_cc = [1, 2, 11, 7, 71, 72, 73, 75, 76, 77, 78, 79]
     for i in 0..4 {
         e.cad_left[i] = 1
         e.cad_run[i] = 0
@@ -221,7 +223,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
                 let acc: f64 = 0.0
                 for h in 1..=top {
                     let n = if bank == 0 { h.to_f64() } else { (2 * h - 1).to_f64() }
-                    acc = acc + std.f64.sin(TAU * n * ph) / n
+                    acc = acc + spacelab.cbspmp.fast_sin_cycles(n * ph) / n
                 }
                 e.shared.ptab[(bank * 8 + pos) * 256 + k] = acc
                 norm = std.f64.max(norm, std.f64.abs(acc))
@@ -481,9 +483,8 @@ pub fn Engine.express(mut e: Engine, kind: u64, key: f64, value: f64) {
 
 /// A MIDI controller. Twelve fixed numbers feed RELAY's controller buses 1A to 6B.
 pub fn Engine.controller(mut e: Engine, number: u64, value: f64) {
-    let map: [u64; 12] = [1, 2, 11, 7, 71, 72, 73, 75, 76, 77, 78, 79]
     for i in 0..12 {
-        if map[i] == number { e.shared.ctrl[i] = 10.0 * clamp01(value) }
+        if e.ctrl_cc[i].to_u64() == number { e.shared.ctrl[i] = 10.0 * clamp01(value) }
     }
     if number == 74 { e.express(1, -1.0, clamp01(value)) }
 }
@@ -549,6 +550,16 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
         e.release_relay_buttons()
         return
     }
+    // RELAY: CTRL BUS picks one of the twelve controller buses; its VALUE knob sets the MIDI
+    // controller number that feeds it, and picking a bus shows that bus's number on the knob.
+    if i == K_RELAY_VALUE_2 {
+        let bus = (clamp01(e.shared.params[K_RELAY_CTRL_BUS]) * 11.0 + 0.5).to_u64()
+        e.ctrl_cc[bus] = (v * 127.0 + 0.5).to_u8()
+    }
+    if i == K_RELAY_CTRL_BUS {
+        let bus = (v * 11.0 + 0.5).to_u64()
+        e.shared.params[K_RELAY_VALUE_2] = e.ctrl_cc[bus].to_f64() / 127.0
+    }
     if v > 0.5 && e.cadence_button(i) { return }
     if i == K_CADENCE_STAGE || (i >= B_CADENCE_EDIT_A && i <= B_CADENCE_EDIT_D && (i - B_CADENCE_EDIT_A) % 2 == 0) { e.show_stage() }
     // CENTS tunes the selected stage by up to half a semitone either way.
@@ -596,7 +607,7 @@ pub fn Engine.param(e: Engine, i: u64) -> f64 {
 /// RELAY and VECTOR outputs for this voice: note buses, controller buses, expression, arpeggio.
 @inline
 fn relay(mut v: Voice, s: Shared) {
-    let smooth = 1.0 - std.f64.exp(-1.0 / ((0.0005 + 0.2 * s.params[K_VECTOR_SMOOTH]) * s.sr2))
+    let smooth = 1.0 - spacelab.dsp.exp(-1.0 / ((0.0005 + 0.2 * s.params[K_VECTOR_SMOOTH]) * s.sr2))
     for i in 0..3 { v.expr_s[i] = v.expr_s[i] + (v.expr[i] - v.expr_s[i]) * smooth }
     let pitch = (v.key + v.detune + v.expr_s[2] - 60.0) * 0.1
     let gate = if v.gate < 0.5 { 0.0 } else if v.held.to_f64() < 0.002 * s.sr2 { 10.0 } else { 5.0 }
@@ -723,11 +734,11 @@ fn shape_wave(sine: f64, shape: f64) -> f64 {
 fn helix(mut v: Voice, s: Shared) {
     let notes = s.params[B_HELIX_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
-    let f_main = audio_hz(s.params[K_HELIX_MAIN_PITCH]) * std.f64.exp2(key_oct + bip(s.params[K_HELIX_MAIN_FINE]) / 6.0 + v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0)
+    let f_main = audio_hz(s.params[K_HELIX_MAIN_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_HELIX_MAIN_FINE]) / 6.0 + v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0)
     let range = s.params[S_HELIX_RANGE].to_u64()
     let pm = s.params[K_HELIX_MOD_PITCH]
-    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f_main * std.f64.exp2(bip(pm) * 2.0) }
-    let f_mod = base_mod * std.f64.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0)
+    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f_main * spacelab.dsp.exp2(bip(pm) * 2.0) }
+    let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0)
         + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
     v.hx_pm = wrap(v.hx_pm + f_mod / s.sr2)
     // SYNC: restart the modulation oscillator when the main one wraps (MAIN) or at note-on (NOTE).
@@ -738,7 +749,7 @@ fn helix(mut v: Voice, s: Shared) {
         if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_pm = 0.0 }
     }
     v.hx_prev = v.hx_p
-    let m_sine = std.f64.sin(TAU * v.hx_pm)
+    let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
     let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
     let m_wave = shape_wave(m_sine, shape)
     let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
@@ -783,11 +794,11 @@ fn table_read(s: Shared, bank: u64, pos: f64, ph: f64) -> f64 {
 fn prism(mut v: Voice, s: Shared) {
     let notes = s.params[B_PRISM_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
-    let f = audio_hz(s.params[K_PRISM_PITCH]) * std.f64.exp2(key_oct + bip(s.params[K_PRISM_FINE]) / 6.0 + v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0)
+    let f = audio_hz(s.params[K_PRISM_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_PRISM_FINE]) / 6.0 + v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0)
     let range = s.params[S_PRISM_RANGE].to_u64()
     let pm = s.params[K_PRISM_MOD_PITCH]
-    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * std.f64.exp2(bip(pm) * 2.0) }
-    let f_mod = base_mod * std.f64.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
+    let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * spacelab.dsp.exp2(bip(pm) * 2.0) }
+    let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
         + v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod
     v.pr_pm = wrap(v.pr_pm + f_mod / s.sr2)
     let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
@@ -825,7 +836,7 @@ fn flux(mut v: Voice, s: Shared) {
     v.out[O_FLUX_FLAT] = 5.0 * w
     v.out[O_FLUX_HIGH] = 5.0 * (w - low) * 0.7
     for r in 0..2 {
-        let rate = 0.05 * std.f64.exp2(10.0 * clamp01(s.params[K_FLUX_RATE_A + 2 * r] + v.inp[I_FLUX_RATE_CV_A + 3 * r] / 10.0))
+        let rate = 0.05 * spacelab.dsp.exp2(10.0 * clamp01(s.params[K_FLUX_RATE_A + 2 * r] + v.inp[I_FLUX_RATE_CV_A + 3 * r] / 10.0))
         v.fx_ph[r] = v.fx_ph[r] + rate / s.sr2
         let ext = s.patched[I_FLUX_SAMPLE_A + 3 * r] > 0
         let trig = v.inp[I_FLUX_SAMPLE_A + 3 * r]
@@ -850,8 +861,8 @@ fn flux(mut v: Voice, s: Shared) {
         let fm = if s.params[B_FLUX_FM_A + 3 * q] > 0.5 { 2.0 * md } else { 0.0 }
         let bw = if s.params[B_FLUX_BWM_A + 3 * q] > 0.5 { 2.0 * md } else { 0.0 }
         let am = if s.params[B_FLUX_AM_A + 3 * q] > 0.5 { 1.0 + md } else { 1.0 }
-        let hz = std.f64.min(0.24 * s.sr2, 20.0 * std.f64.exp2(10.0 * s.params[K_FLUX_FREQ_A + 2 * q] + v.inp[I_FLUX_FRQ_CV_A + 5 * q] / 1.2 + fm))
-        let res = 0.5 * std.f64.exp2(6.0 * clamp01(s.params[K_FLUX_WIDTH_A + 2 * q] + v.inp[I_FLUX_WID_CV_A + 5 * q] / 10.0) + bw)
+        let hz = std.f64.min(0.24 * s.sr2, 20.0 * spacelab.dsp.exp2(10.0 * s.params[K_FLUX_FREQ_A + 2 * q] + v.inp[I_FLUX_FRQ_CV_A + 5 * q] / 1.2 + fm))
+        let res = 0.5 * spacelab.dsp.exp2(6.0 * clamp01(s.params[K_FLUX_WIDTH_A + 2 * q] + v.inp[I_FLUX_WID_CV_A + 5 * q] / 10.0) + bw)
         // Zero-delay state-variable filter, band-pass output.
         let g = std.f64.tan(std.f64.PI * hz / s.sr2)
         let k = 1.0 / std.f64.max(res, 0.3)
@@ -890,17 +901,17 @@ fn sideband(mut v: Voice, s: Shared) {
     let ext_ref = s.params[S_SIDEBAND_REF_SOURCE] > 0.5
     v.sb_ph = wrap(v.sb_ph + shift / s.sr2)
     let c = if ext_ref { v.inp[I_SIDEBAND_REF_IN] / 5.0 } else { std.f64.cos(TAU * v.sb_ph) }
-    let sn = if ext_ref { 0.0 } else { std.f64.sin(TAU * v.sb_ph) }
+    let sn = if ext_ref { 0.0 } else { spacelab.cbspmp.fast_sin_cycles(v.sb_ph) }
     let up = 5.0 * (i_part * c - q_part * sn)
     let down = 5.0 * (i_part * c + q_part * sn)
     v.out[O_SIDEBAND_UP_1] = up
     v.out[O_SIDEBAND_UP_2] = up
     v.out[O_SIDEBAND_DOWN_1] = down
     v.out[O_SIDEBAND_DOWN_2] = down
-    let f_car = audio_hz(s.params[K_SIDEBAND_CARRIER]) * std.f64.exp2(v.inp[I_SIDEBAND_CAR_CV] / 1.2 * bip(s.params[K_SIDEBAND_CAR_CV_AMT]) * 2.0)
+    let f_car = audio_hz(s.params[K_SIDEBAND_CARRIER]) * spacelab.dsp.exp2(v.inp[I_SIDEBAND_CAR_CV] / 1.2 * bip(s.params[K_SIDEBAND_CAR_CV_AMT]) * 2.0)
         + v.inp[I_SIDEBAND_CAR_FM] / 5.0 * s.params[K_SIDEBAND_CAR_FM_AMT] * 500.0
     v.sb_car = wrap(v.sb_car + f_car / s.sr2)
-    let car = if s.params[S_SIDEBAND_CAR_SOURCE] > 0.5 { v.inp[I_SIDEBAND_CAR_IN] / 5.0 } else { std.f64.sin(TAU * v.sb_car) }
+    let car = if s.params[S_SIDEBAND_CAR_SOURCE] > 0.5 { v.inp[I_SIDEBAND_CAR_IN] / 5.0 } else { spacelab.cbspmp.fast_sin_cycles(v.sb_car) }
     let mod_in = v.inp[I_SIDEBAND_MOD_IN]
     let ring = mod_in * car
     let blend = clamp01(s.params[K_SIDEBAND_BLEND] + v.inp[I_SIDEBAND_BLEND_CV] / 10.0 * bip(s.params[K_SIDEBAND_BLEND_AMT]))
@@ -914,11 +925,17 @@ fn sideband(mut v: Voice, s: Shared) {
 /// APERTURE: four gates. Fast to open, slow to close (1 ms and 30 ms time constants).
 @inline
 fn aperture(mut v: Voice, s: Shared) {
-    let up = 1.0 - std.f64.exp(-1.0 / (0.001 * s.sr2))
-    let down = 1.0 - std.f64.exp(-1.0 / (0.030 * s.sr2))
+    let up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * s.sr2))
+    let down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * s.sr2))
     let note_vel = s.params[B_APERTURE_NOTE_VEL] > 0.5
     let mix: f64 = 0.0
+    let all = s.used[O_APERTURE_MIX] > 0
     for c in 0..4 {
+        // A gate nobody listens to and nothing feeds is left alone.
+        if !all && s.used[O_APERTURE_OUT_A + c] == 0 && s.patched[I_APERTURE_IN_A + c] == 0 {
+            v.out[O_APERTURE_OUT_A + c] = 0.0
+            continue
+        }
         let vel = if s.patched[I_APERTURE_VEL_A + c] > 0 { clamp01(v.inp[I_APERTURE_VEL_A + c] / 10.0) } else if note_vel { 0.25 + 0.75 * v.vel } else { 1.0 }
         let target = clamp01(s.params[K_APERTURE_LEVEL_A + c] + v.inp[I_APERTURE_CV_A + c] / 10.0) * vel
         let coef = if target > v.ap_g[c] { up } else { down }
@@ -928,7 +945,7 @@ fn aperture(mut v: Voice, s: Shared) {
         let y = if mode == 0 {
             x * v.ap_g[c]
         } else {
-            let hz = std.f64.min(20.0 * std.f64.exp2(v.ap_g[c] * 10.0), 0.45 * s.sr2)
+            let hz = std.f64.min(20.0 * spacelab.dsp.exp2(v.ap_g[c] * 10.0), 0.45 * s.sr2)
             // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
             // so a full-level signal sits well inside the cells' range. Nothing runs while no
             // cable feeds the gate.
@@ -1057,8 +1074,8 @@ fn Engine.cadence_button(mut e: Engine, i: u64) -> bool {
 }
 
 fn Engine.cadence(mut e: Engine) {
-    let bpm = 30.0 * std.f64.pow(10.0, clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
-    let div = std.f64.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
+    let bpm = 30.0 * spacelab.dsp.exp2(3.321928094887362 * clamp01(e.shared.params[K_CADENCE_TEMPO] + e.voices[0].inp[I_CADENCE_CLOCK_CV] / 10.0 * bip(e.shared.params[K_CADENCE_CLOCK_CV_AMT])))
+    let div = spacelab.dsp.exp2(std.f64.floor(e.shared.params[K_CADENCE_CLOCK_RATE] * 3.99))
     e.cad_phase = e.cad_phase + bpm / 60.0 * div / e.shared.sr2
     let step = e.cad_phase >= 1.0
     if step { e.cad_phase = e.cad_phase - 1.0 }
@@ -1108,7 +1125,7 @@ fn Engine.arpeggiate(mut e: Engine) {
     let clock = e.shared.params[S_VECTOR_CLOCK].to_u64()
     let rate = e.shared.params[K_VECTOR_RATE]
     let per_beat: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
-    let hz = if clock == 0 { e.tempo / 60.0 * per_beat[std.num.min((rate * 7.99).to_u64(), 7)] } else { 0.5 * std.f64.pow(80.0, rate) }
+    let hz = if clock == 0 { e.tempo / 60.0 * per_beat[std.num.min((rate * 7.99).to_u64(), 7)] } else { 0.5 * spacelab.dsp.exp2(6.321928094887363 * rate) }
     // Swing: odd steps start late by up to half a step.
     let swing = 0.5 * e.shared.params[K_VECTOR_SWING]
     let stretch = if e.arp_step % 2 == 1 { 1.0 + swing } else { 1.0 - swing }
@@ -1183,9 +1200,9 @@ fn Engine.preamp(mut e: Engine) {
     let x = if e.shared.patched[I_DOCK_EXT_IN] > 0 { e.voices[0].inp[I_DOCK_EXT_IN] } else { e.shared.ext }
     let range: [f64; 3] = [10.0, 25.0, 40.0]
     let db = range[std.num.min(e.shared.params[S_DOCK_RANGE].to_u64(), 2)] * e.shared.params[K_DOCK_GAIN]
-    e.shared.pre = std.f64.clamp(x * std.f64.pow(10.0, db / 20.0), -10.0, 10.0)
+    e.shared.pre = std.f64.clamp(x * spacelab.dsp.exp2(3.321928094887362 * db / 20.0), -10.0, 10.0)
     let level = std.f64.abs(e.shared.pre) * 2.0
-    let c = if level > e.shared.env { 1.0 - std.f64.exp(-1.0 / (0.002 * e.shared.sr2)) } else { 1.0 - std.f64.exp(-1.0 / (0.1 * e.shared.sr2)) }
+    let c = if level > e.shared.env { 1.0 - spacelab.dsp.exp(-1.0 / (0.002 * e.shared.sr2)) } else { 1.0 - spacelab.dsp.exp(-1.0 / (0.1 * e.shared.sr2)) }
     e.shared.env = std.f64.min(10.0, e.shared.env + (level - e.shared.env) * c)
 }
 
