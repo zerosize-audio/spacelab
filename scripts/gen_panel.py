@@ -86,6 +86,11 @@ b += ['pub const PANEL_W: u64 = %d' % g['w'], 'pub const PANEL_H: u64 = %d' % g[
 b += ['/// Which module each control belongs to, in panel order.'] + arr('PARAM_MODULE', 'u8', [MODS.index(p[0]) for p in params], str)
 b += ['pub const HEADER_FIRST: u64 = %d     // the ten header RECALL buttons start here' % NBODY, '']
 b += arr('PARAM_KIND', 'u8', pk, str) + arr('PARAM_X', 'f64', px, f1) + arr('PARAM_Y', 'f64', py, f1)
+b += ['/// Which module each socket belongs to, in panel order, and where each module\'s inputs start.']
+b += arr('IN_MODULE', 'u8', [MODS.index(m) for (m, name, aud) in ins], str) + arr('OUT_MODULE', 'u8', [MODS.index(m) for (m, name, aud) in outs], str)
+_first = [next((i for i, (m, name, aud) in enumerate(ins) if MODS.index(m) >= k), len(ins)) for k in range(len(MODS) + 1)]
+assert all(MODS.index(ins[i][0]) <= MODS.index(ins[i + 1][0]) for i in range(len(ins) - 1)), 'inputs are not grouped by module'
+b += arr('MOD_IN_FIRST', 'u64', _first, str)
 b += arr('IN_X', 'f64', ix, f1) + arr('IN_Y', 'f64', iy, f1) + arr('IN_AUDIO', 'bool', ia, lambda v: 'true' if v else 'false')
 b += arr('OUT_X', 'f64', ox, f1) + arr('OUT_Y', 'f64', oy, f1) + arr('OUT_AUDIO', 'bool', oa, lambda v: 'true' if v else 'false')
 # Displays, meters, lamps, switch legends and the font, for the editor.

@@ -8,7 +8,7 @@ fn blank() -> Engine {
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 32], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
-        shared: Shared { sr2: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
+        shared: Shared { sr2: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
         hb: [0.0; 127], ring_l: [0.0; 128], ring_r: [0.0; 128], ring_pos: 0, meter: [0.0; 2], cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_gate: [1; 64], cad_cents: [0.0; 64], cad_clip: [0.0; 9], ctrl_cc: [0; 12], cad_time: [1.0; 4], cad_mult: [0; 64], cad_sync: [0; 64], cad_lstart: [0; 64], cad_loop: [0; 64], cad_count: [10; 64], cad_end: [15; 4], cad_cycle: [1; 4], cad_loops_left: [0; 64], cad_starts: [0; 64], cad_wait: [0; 4], cad_copy: 0, cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0, chan_in: -1.0,
         held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
         slot_used: [0; 30], slot_params: [0.0; 6120], slot_src: [0; 7680], slot_dst: [0; 7680], slot_ncab: [0; 30] }
@@ -471,4 +471,49 @@ test "a module whose header button is dark keeps its settings through a recall" 
     assert std.f64.abs(e.shared.params[K_HELIX_TIMBRE] - 0.9) < 1.0e-9
     assert std.f64.abs(e.shared.params[K_PRISM_MORPH] - 0.1) < 1.0e-9
     assert e.shared.params[B_PRISM_HEADER_RECALL] == 0.0
+}
+
+test "a chain of modules has no cable delay, and a loop has one tick" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    // HELIX -> APERTURE -> DOCK is a chain; APERTURE -> HELIX closes a loop.
+    let _ = e.connect(O_HELIX_MAIN_SINE, I_APERTURE_IN_A)
+    let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    e.note_on(60.0, 0.8)
+    let l: [f32; 32] = [0.0; 32]
+    let r: [f32; 32] = [0.0; 32]
+    e.render(mut l, mut r, [])
+    // After a tick, APERTURE's input holds what HELIX put out in that same tick.
+    assert e.voices[0].out[O_HELIX_MAIN_SINE] != 0.0
+    assert e.voices[0].inp[I_APERTURE_IN_A] == e.voices[0].out[O_HELIX_MAIN_SINE]
+    assert e.voices[0].inp[I_DOCK_IN_1] == e.voices[0].out[O_APERTURE_OUT_A]
+    let _ = e.connect(O_APERTURE_OUT_A, I_HELIX_MAIN_FM)
+    e.render(mut l, mut r, [])
+    // HELIX still runs first, so the cable back into it is the one that waits a tick.
+    let helix_at: u64 = 99
+    let gate_at: u64 = 99
+    for k in 0..10 {
+        if e.shared.order[k] == 0 { helix_at = k }
+        if e.shared.order[k] == 4 { gate_at = k }
+    }
+    assert helix_at < gate_at
+    assert e.voices[0].inp[I_APERTURE_IN_A] == e.voices[0].out[O_HELIX_MAIN_SINE]
+    for i in 0..32 { assert l[i] == l[i] }
+}
+
+test "the plan puts a source before what it feeds whatever the panel order" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    // DOCK is module 8 and HELIX module 0: a cable from DOCK's output to HELIX runs against
+    // panel order, and the plan must still run DOCK first.
+    let _ = e.connect(O_DOCK_MON_L, I_HELIX_TIMBRE_CV)
+    let dock_at: u64 = 99
+    let helix_at: u64 = 99
+    for k in 0..10 {
+        if e.shared.order[k] == 8 { dock_at = k }
+        if e.shared.order[k] == 0 { helix_at = k }
+    }
+    assert dock_at < helix_at
 }

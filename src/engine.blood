@@ -79,6 +79,9 @@ pub struct Shared {
     circuit: spacelab.exco.Circuit // APERTURE's filter circuit
     cad_out: [f64; 8]       // CADENCE outputs this tick
     used: [u8; 87]          // cables leaving each output
+    order: [u8; 10]         // modules in evaluation order: sources before what they feed
+    cab_at: [u64; 11]       // where each module's incoming cables start in cab_idx
+    cab_idx: [u8; 256]      // cables sorted by the module they arrive at
     need: [u8; 5]           // 1 when a cable leaves PRISM, FLUX, SIDEBAND, CADENCE, DOCK's input section
     ctrl: [f64; 12]         // RELAY controller buses 1A..6B, volts
     arp_out: [f64; 3]       // VECTOR arpeggiator pitch, velocity, gate
@@ -387,8 +390,58 @@ pub fn Engine.init_patch(mut e: Engine) {
     e.shared.params[S_APERTURE_MODE_A] = 1.0
 }
 
+/// Order the modules so that each runs after the modules that feed it (Kahn's algorithm over
+/// the cables). Where cables form a loop there is no such order: the lowest-numbered module
+/// left goes next, and the cables into it from modules still to come carry the last tick.
+/// RELAY also computes VECTOR's outputs, so the two count as one. CADENCE, the arpeggiator and
+/// DOCK's preamp run once for all voices before them and read the last tick's inputs.
+fn Engine.plan(mut e: Engine) {
+    let feeds: [u8; 100] = [0; 100]         // feeds[a * 10 + b] = 1: a cable runs from a to b
+    for c in 0..e.shared.ncab {
+        let a0 = OUT_MODULE[e.shared.src[c].to_u64()].to_u64()
+        let b0 = IN_MODULE[e.shared.dst[c].to_u64()].to_u64()
+        let a = if a0 == 9 { 5 } else { a0 }
+        let b = if b0 == 9 { 5 } else { b0 }
+        // CADENCE's outputs come from before the voices run, so it never waits for anything.
+        if a != b && b != 6 { feeds[a * 10 + b] = 1 }
+    }
+    let done: [u8; 10] = [0; 10]
+    for k in 0..10 {
+        let pick: u64 = 99
+        for m in 0..10 {
+            if pick == 99 && done[m] == 0 {
+                let waiting = false
+                for a in 0..10 {
+                    if done[a] == 0 && feeds[a * 10 + m] == 1 { waiting = true }
+                }
+                if !waiting { pick = m }
+            }
+        }
+        if pick == 99 {
+            for m in 0..10 {
+                if pick == 99 && done[m] == 0 { pick = m }
+            }
+        }
+        done[pick] = 1
+        e.shared.order[k] = pick.to_u8()
+    }
+    // Cables grouped by the module they arrive at.
+    let at: u64 = 0
+    for m in 0..10 {
+        e.shared.cab_at[m] = at
+        for c in 0..e.shared.ncab {
+            if IN_MODULE[e.shared.dst[c].to_u64()].to_u64() == m {
+                e.shared.cab_idx[at] = c.to_u8()
+                at += 1
+            }
+        }
+    }
+    e.shared.cab_at[10] = at
+}
+
 /// Work out which optional modules any cable listens to, so the rest can be skipped.
 fn Engine.mark_needed(mut e: Engine) {
+    e.plan()
     for m in 0..5 { e.shared.need[m] = 0 }
     for o in 0..NOUT { e.shared.used[o] = 0 }
     for c in 0..e.shared.ncab {
@@ -435,7 +488,7 @@ pub fn Engine.disconnect(mut e: Engine, o: u64, i: u64) -> bool {
 pub fn Engine.clear_cables(mut e: Engine) {
     e.shared.ncab = 0
     for i in 0..NIN { e.shared.patched[i] = 0 }
-    for m in 0..5 { e.shared.need[m] = 0 }
+    e.mark_needed()
 }
 
 /// VECTOR: give a note to a voice. ASSIGN picks how; a busy pool steals the quietest.
@@ -1051,17 +1104,33 @@ fn dock(mut v: Voice, s: Shared) -> (f64, f64) {
 
 /// One oversampled tick of one voice: gather inputs from last tick's outputs, then run modules.
 fn Voice.tick(mut v: Voice, s: Shared) -> (f64, f64) {
-    for i in 0..NIN { v.inp[i] = 0.0 }
-    for c in 0..s.ncab { v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()] }
-    for i in 0..8 { v.out[O_CADENCE_PULSE_A + i] = s.cad_out[i] }
-    relay(mut v, s)
-    arc(mut v, s)
-    helix(mut v, s)
-    if s.need[0] == 1 { prism(mut v, s) }
-    if s.need[1] == 1 { flux(mut v, s) }
-    if s.need[2] == 1 { sideband(mut v, s) }
-    aperture(mut v, s)
-    dock(mut v, s)
+    // Modules run in the order the patch implies, each reading its cables just before it runs.
+    // A cable from a module that has already run this tick carries this tick's value, so a
+    // chain of modules has no delay. Only a cable that closes a loop carries the last tick's.
+    let l: f64 = 0.0
+    let r: f64 = 0.0
+    for k in 0..10 {
+        let m = s.order[k].to_u64()
+        for i in MOD_IN_FIRST[m]..MOD_IN_FIRST[m + 1] { v.inp[i] = 0.0 }
+        for q in s.cab_at[m]..s.cab_at[m + 1] {
+            let c = s.cab_idx[q].to_u64()
+            v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()]
+        }
+        if m == 0 { helix(mut v, s) }
+        else if m == 1 { if s.need[0] == 1 { prism(mut v, s) } }
+        else if m == 2 { if s.need[1] == 1 { flux(mut v, s) } }
+        else if m == 3 { if s.need[2] == 1 { sideband(mut v, s) } }
+        else if m == 4 { aperture(mut v, s) }
+        else if m == 5 { relay(mut v, s) }
+        else if m == 6 { for i in 0..8 { v.out[O_CADENCE_PULSE_A + i] = s.cad_out[i] } }
+        else if m == 7 { arc(mut v, s) }
+        else if m == 8 {
+            let (dl, dr) = dock(mut v, s)
+            l = dl
+            r = dr
+        }
+    }
+    (l, r)
 }
 
 /// CADENCE, shared by all voices: a clock and four sequences of stage voltages and lengths.

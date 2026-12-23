@@ -98,9 +98,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 
 **Not done**
 
-- The engine the spec describes. Signals are plain samples at twice the host rate and a cable
-  carries the previous sample; the polynomial-and-events signal model and delay-free feedback
-  between modules are not started.
+- The engine the spec describes. Signals are plain samples at twice the host rate. Modules run
+  in the order the patch implies, so a chain of modules has no cable delay, but a cable that
+  closes a loop carries the previous tick (about 10 microseconds); the spec's
+  polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
   EXCO (exact edges, step-size control, the error check, high-pass poles, response mixes).
   PRISM's wavetables are read naively, and the softened square edge the spec measured is not
