@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16] }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -137,6 +137,25 @@ test "compose a frame from the real assets and write it out" {
         ed.mask = pm.raw()
         let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
             stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, voices: 4 }
+        // First the frame as the traced renderer is given it, cables left out, with the cable list
+        // beside it: tools/trace_preview runs the shader over the pair on a CPU.
+        ed.traced = 1
+        ed.compose(s, live)
+        let bare = std.bytes.Bytes.with_capacity(PLATE_BYTES + 32)
+        bare.push_str("P6\n2232 1512\n255\n")
+        for i in 0..FB_W * FB_H {
+            bare.push_byte(fb.read_at(i * 4))
+            bare.push_byte(fb.read_at(i * 4 + 1))
+            bare.push_byte(fb.read_at(i * 4 + 2))
+        }
+        let _ = try { std.sys.Fs.write("build/editor_bare.ppm", std.bytes.Bytes.into_vec(move bare))? } catch { std.sys.IoError { .. } => () }
+        let pl = Mem.calloc(std.ffi.CSize.from_u64(TRACE_BYTES), std.ffi.CSize.from_u64(1))
+        ed.cables_into(s, std.ffi.MutPtr<f32>.from_raw(pl.raw()))
+        let list = std.bytes.Bytes.with_capacity(TRACE_BYTES)
+        for i in 0..TRACE_BYTES { list.push_byte(pl.read_at(i)) }
+        let _ = try { std.sys.Fs.write("build/editor_cables.f32", std.bytes.Bytes.into_vec(move list))? } catch { std.sys.IoError { .. } => () }
+        Mem.free(pl)
+        ed.traced = 0
         ed.compose(s, live)
         Mem.free(pf)
         Mem.free(pm)
@@ -181,4 +200,29 @@ test "the pointer over a socket is remembered, and forgotten over bare panel" {
     assert ed.hover == 2 && ed.hover_id == 7
     ed.mouse_move(4.0, 4.0, false)
     assert ed.hover == 0
+}
+
+test "the traced renderer is handed every cable and the one in the hand" {
+    provide { std.Unsafe } { provide { Mem } {
+        let raw = Mem.calloc(std.ffi.CSize.from_u64(TRACE_BYTES), std.ffi.CSize.from_u64(1))
+        let buf = std.ffi.MutPtr<f32>.from_raw(raw.raw())
+        let ed = editor()
+        let s = patch()
+        s.src[0] = spacelab.engine.O_HELIX_MAIN_WAVE.to_u8()
+        s.dst[0] = spacelab.engine.I_DOCK_IN_1.to_u8()
+        s.ncab = 1
+        ed.drag = 2
+        ed.drag_id = spacelab.engine.O_PRISM_OUT_1
+        ed.mx = 900.0
+        ed.my = 700.0
+        ed.cables_into(s, buf)
+        let rd = std.ffi.Ptr<f32>.from_raw(raw.raw())
+        assert rd.read_at(0).to_f64() == 2.0                                   // the patched cable and the one in the hand
+        assert rd.read_at(4) == spacelab.engine.OUT_X[spacelab.engine.O_HELIX_MAIN_WAVE].to_f32()
+        assert rd.read_at(7) == spacelab.engine.IN_Y[spacelab.engine.I_DOCK_IN_1].to_f32()
+        assert rd.read_at(9) > rd.read_at(5) && rd.read_at(9) > rd.read_at(7)      // it hangs below both ends
+        assert rd.read_at(14).to_f64() == 900.0                                 // the held end follows the pointer
+        assert rd.read_at(19).to_f64() == 1.0                                   // and is solid
+        Mem.free(raw)
+    } }
 }

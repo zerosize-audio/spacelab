@@ -6,7 +6,7 @@ A patchable modular synthesizer plugin, written in [Blood](https://github.com/an
 Ten modules, 176 sockets, cables you drag between them, four voices. CLAP first; VST3 through a
 wrapper.
 
-![The SpaceLab panel, as the plugin's own compositor draws it](docs/editor.jpg)
+![The SpaceLab panel with a patch, cables and their shadows ray traced by the plugin's shader](docs/editor.jpg)
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
@@ -105,9 +105,17 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 
 **New and lightly tested**
 
-- The macOS editor window (`src/gui.blood`): a layer-backed view made through the Objective-C
-  runtime. CI builds it on Apple Silicon and checks, without a screen, that the plugin accepts a
-  parent view, adds its own view and puts a frame on it. Nobody has yet used it in a DAW.
+- The macOS editor window (`src/gui.blood`): a view made through the Objective-C runtime. CI
+  builds it on Apple Silicon and checks, without a screen, that the plugin accepts a parent
+  view, adds its own view and draws on it. Nobody has yet used it in a DAW.
+- The traced renderer. Where Metal is available the window sits on a Metal layer, and a shader
+  (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
+  hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
+  second ray toward the key light gives cables and plugs soft shadows on the panel and on each
+  other, four samples a pixel. The panel under them is the path-traced render, so its own
+  shadows are baked. Without Metal the window falls back to the software cables. CI runs the
+  shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
+  frame without a window and compares it with the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux. On macOS it is built
   but not validated.
 
@@ -124,7 +132,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
   its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
   strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
-- A real-time GPU renderer. The software compositor is the fallback the spec allows.
+- Ray tracing of the panel itself in real time. Knobs, sockets and the plate are path traced
+  offline and composed as images; only the cables, which move, are traced every frame.
 - An editor window on Linux and Windows. Windows is not built at all.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
@@ -143,7 +152,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
-| `src/gui.blood` | CLAP's GUI extension and the macOS view |
+| `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |
+| `shaders/cables.metal` | The shader that ray traces cables and their shadows; `src/shader_gen.blood` is its source as a string |
 | `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
 | `panel.json`, `panel_geometry.json`, `panel_roles.json` | The panel definition, the position of every part and each knob's function, exported from the design |
 | `assets/` | The rendered panel, knob film strips and the glyph atlas |
@@ -166,7 +176,10 @@ The rule is everything in Blood. These are the exceptions.
    shared-library link exports functions only.
 3. The VST3 binary is the open-source clap-wrapper and Steinberg's VST3 SDK, built unchanged.
    The instrument stays in the CLAP.
-4. `scripts/`, `tools/` and `host/` are development tooling in shell, Python and C.
+4. `shaders/cables.metal` is Metal Shading Language, the only language a Metal GPU runs. The
+   plugin carries its source and the system compiles it when the window opens; everything that
+   drives Metal is Blood.
+5. `scripts/`, `tools/` and `host/` are development tooling in shell, Python, C and C++.
 
 ## Licence
 

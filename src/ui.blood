@@ -47,6 +47,7 @@ pub struct Editor {
     act_a: [u64; 16]
     act_b: [u64; 16]
     act_v: [f64; 16]
+    traced: u64         // 1 while a ray-traced renderer draws the cables over the frame, so compose leaves them out
 }
 
 /// What the engine is doing right now, for lamps, meters and displays.
@@ -530,6 +531,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             disc(fb, spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a), spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a), 3.2, 180.0, 250.0, 244.0)
         }
     }
+    if ed.traced != 0 { return }
     for c in 0..s.ncab {
         let o = s.src[c].to_u64()
         let i = s.dst[c].to_u64()
@@ -542,6 +544,59 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
     if ed.drag == 2 { cable(fb, ed.mask, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0) }
     if ed.drag == 3 { cable(fb, ed.mask, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0) }
 }
+
+/// The most cables the traced renderer is handed: every patched cable and the one in the hand.
+pub const TRACE_CABLES: u64 = 257
+/// Bytes of the list `cables_into` fills: a head and two rows per cable, four floats a row.
+pub const TRACE_BYTES: u64 = (1 + 2 * 257) * 16
+
+/// One cable for the traced renderer: its ends, the point its curve bends toward, what it
+/// carries and how solid it is.
+fn trace_one(buf: std.ffi.MutPtr<f32>, n: u64, ax: f64, ay: f64, bx: f64, by: f64, kind: u64, alpha: f64) needs { std.Unsafe } {
+    let sag = 70.0 + 0.30 * std.f64.hypot(bx - ax, by - ay)
+    let at = 4 + n * 8
+    buf.write_at(at, ax.to_f32())
+    buf.write_at(at + 1, ay.to_f32())
+    buf.write_at(at + 2, bx.to_f32())
+    buf.write_at(at + 3, by.to_f32())
+    buf.write_at(at + 4, (0.5 * (ax + bx)).to_f32())
+    buf.write_at(at + 5, (0.5 * (ay + by) + sag).to_f32())
+    buf.write_at(at + 6, (kind % 3).to_f64().to_f32())
+    buf.write_at(at + 7, alpha.to_f32())
+}
+
+/// The cables as the traced renderer wants them, TRACE_BYTES at `buf`: the count and the
+/// direction to the light, then each cable. The same cables, slack and hover fading as `compose`
+/// draws when it draws them itself.
+pub fn Editor.cables_into(ed: Editor, s: spacelab.engine.Shared, buf: std.ffi.MutPtr<f32>) needs { std.Unsafe } {
+    let count: u64 = 0
+    for c in 0..s.ncab {
+        if count >= TRACE_CABLES - 1 { break }
+        let o = s.src[c].to_u64()
+        let i = s.dst[c].to_u64()
+        let mine = (ed.hover == 3 && ed.hover_id == o) || (ed.hover == 2 && ed.hover_id == i)
+        let alpha = if ed.hover == 0 { 0.8 } else if mine { 1.0 } else { 0.3 }
+        trace_one(buf, count, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], spacelab.engine.OUT_KIND[o].to_u64(), alpha)
+        count = count + 1
+    }
+    if ed.drag == 2 {
+        trace_one(buf, count, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0)
+        count = count + 1
+    }
+    if ed.drag == 3 {
+        trace_one(buf, count, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0)
+        count = count + 1
+    }
+    // The key light of the rendered panel: above, from the upper left.
+    buf.write_at(0, count.to_f64().to_f32())
+    buf.write_at(1, LIGHT_X.to_f32())
+    buf.write_at(2, LIGHT_Y.to_f32())
+    buf.write_at(3, LIGHT_Z.to_f32())
+}
+
+pub const LIGHT_X: f64 = -0.36
+pub const LIGHT_Y: f64 = -0.52
+pub const LIGHT_Z: f64 = 0.78
 
 /// Everything that is neither plate nor knob nor cable: switch legends, displays, lamps, meters.
 fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {

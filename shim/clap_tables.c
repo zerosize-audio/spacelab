@@ -24,7 +24,7 @@ F(spl_gui_is_api_supported); F(spl_gui_get_preferred_api); F(spl_gui_create); F(
 F(spl_gui_set_scale); F(spl_gui_get_size); F(spl_gui_can_resize); F(spl_gui_get_resize_hints);
 F(spl_gui_adjust_size); F(spl_gui_set_size); F(spl_gui_set_parent); F(spl_gui_set_transient);
 F(spl_gui_suggest_title); F(spl_gui_show); F(spl_gui_hide);
-F(spl_editor_size); F(spl_editor_attach); F(spl_editor_mouse); F(spl_editor_frame);
+F(spl_editor_size); F(spl_editor_attach); F(spl_editor_mouse); F(spl_editor_frame); F(spl_editor_trace);
 F(spl_latency_get);
 
 typedef struct { unsigned major, minor, revision; } version_t;
@@ -64,8 +64,9 @@ static fn *const spl_gui[] = {spl_gui_is_api_supported, spl_gui_get_preferred_ap
                               spl_gui_suggest_title, spl_gui_show, spl_gui_hide};
 /* SpaceLab's own extension for a window layer or a test to drive the editor, "spacelab.editor/1":
  * size(plugin, &w, &h), attach(plugin, assets_dir) -> bool, mouse(plugin, kind, x, y, fine),
- * frame(plugin) -> RGBA8 pixels, composed now. */
-static fn *const spl_editor[] = {spl_editor_size, spl_editor_attach, spl_editor_mouse, spl_editor_frame};
+ * frame(plugin) -> RGBA8 pixels, composed now, trace(plugin, dst, &why) -> 0 when the Metal
+ * renderer drew a frame into dst (BGRA8). */
+static fn *const spl_editor[] = {spl_editor_size, spl_editor_attach, spl_editor_mouse, spl_editor_frame, spl_editor_trace};
 
 /* clap.latency */
 static fn *const spl_latency[] = {spl_latency_get};

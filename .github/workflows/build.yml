@@ -61,6 +61,27 @@ jobs:
           ./build/host "$BIN"
           python3 host/check_render.py
 
+      - name: Run the cable shader on a CPU and check what it draws
+        if: runner.os == 'Linux'
+        run: sh scripts/check_trace.sh
+
+      - name: Keep the frames the checks drew
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+          for name in ('editor_frame', 'editor_metal'):
+              if os.path.exists('build/%s.ppm' % name): Image.open('build/%s.ppm' % name).save('build/%s.png' % name)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames-${{ matrix.name }}
+          path: build/editor_*.png
+          if-no-files-found: ignore
+
       - name: Build the VST3 wrapper
         id: vst3
         continue-on-error: true
@@ -89,6 +110,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: SpaceLab-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
@@ -106,7 +128,8 @@ jobs:
             platform. A platform with no archive was not built for this pre-release.
 
             Linux has no editor window yet; use the host's parameter view. The macOS editor
-            window has not been tried in a DAW by CI. A macOS build is signed ad hoc and not
+            window draws its cables and their shadows with a ray-tracing Metal shader, checked
+            by CI without a screen; it has not been tried in a DAW by CI. A macOS build is signed ad hoc and not
             notarised: run `xattr -dr com.apple.quarantine SpaceLab.clap` after unpacking.
 
             See the README for what works and what does not.

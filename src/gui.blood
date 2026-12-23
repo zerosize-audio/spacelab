@@ -1,11 +1,13 @@
 /// The editor window: CLAP's GUI extension and the platform view behind it.
 ///
-/// Only macOS has a view so far, and it has NOT been run: it was written and cross-compiled on
-/// Linux. Treat everything under "macOS" below as untested until it has been opened in a host.
+/// Only macOS has a view so far. CI runs it without a screen; it has not been used in a DAW.
 ///
-/// The view is a layer-backed NSView subclass made at run time through the Objective-C runtime's
-/// C functions. A timer composes a frame thirty times a second and hands it to the layer as an
-/// image; the layer scales it, which is what makes the window resizable.
+/// The view is an NSView subclass made at run time through the Objective-C runtime's C functions.
+/// A timer composes a frame thirty times a second. Where Metal is available the view sits on a
+/// Metal layer: the frame goes up as a texture and a shader ray traces the cables and their
+/// shadows over it (shaders/cables.metal). Without Metal the frame, cables drawn in software,
+/// is handed to the layer as an image. Either way the layer scales it, which is what makes the
+/// window resizable.
 namespace spacelab.gui
 
 /// Whether this build can show a window at all.
@@ -135,7 +137,7 @@ pub fn show(mut st: spacelab.plugin.State) -> bool { true }
 @export("spl_gui_hide")
 pub fn hide(mut st: spacelab.plugin.State) -> bool { true }
 
-// ---- macOS (UNTESTED: never run) ----------------------------------------------------------
+// ---- macOS -----------------------------------------------------------------------------------
 
 @repr(C)
 @derive(Copy)
@@ -175,6 +177,15 @@ pub extern service Mac {
     fn image(width: std.ffi.CSize, height: std.ffi.CSize, bits_per_component: std.ffi.CSize, bits_per_pixel: std.ffi.CSize, bytes_per_row: std.ffi.CSize,
              space: u64, bitmap_info: u32, provider: u64, decode: u64, interpolate: bool, intent: i32) -> u64 = "CGImageCreate"
     fn image_release(image: u64) = "CGImageRelease"
+    fn send2(obj: u64, sel: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    fn send3(obj: u64, sel: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend"
+    fn send4(obj: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
+    fn string(cls: u64, sel: u64, text: std.ffi.CStr) -> u64 = "objc_msgSend"
+    fn tracking(obj: u64, sel: u64, move r: Rect, options: u64, owner: u64, info: u64) -> u64 = "objc_msgSend"
+    fn metal_device() -> u64 = "MTLCreateSystemDefaultDevice"
+    fn scratch(n: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
+    fn scratch_free(p: u64) = "free"
+    @c_symbol("spl_view_mouse_moved") fn imp_moved() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
     @c_symbol("spl_view_flipped") fn imp_flipped() -> std.ffi.CFn<fn(u64, u64) -> bool>;
     @c_symbol("spl_view_first_mouse") fn imp_first_mouse() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>;
     @c_symbol("spl_view_mouse_down") fn imp_down() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
@@ -188,6 +199,7 @@ pub extern service Mac {
 extern service Back {
     fn mouse(st: u64, kind: u32, x: f64, y: f64, fine: bool) = "spl_editor_mouse"
     fn frame(st: u64) -> u64 = "spl_editor_frame"
+    fn present(st: u64) -> bool = "spl_editor_present"
 }
 
 /// The view class, registered on first use. Its one instance variable holds the plugin instance.
@@ -203,6 +215,7 @@ fn view_class() -> u64 needs { Mac } {
         let _ = Mac.add_method(cls, Mac.sel(c"mouseDown:"), Mac.imp_down().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"mouseDragged:"), Mac.imp_dragged().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"mouseUp:"), Mac.imp_up().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"mouseMoved:"), Mac.imp_moved().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"splTick:"), Mac.imp_tick().raw(), c"v@:@")
         Mac.register_class(cls)
         cls
@@ -229,7 +242,26 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
             let view = Mac.send_rect(Mac.send(cls, Mac.sel(c"alloc")), Mac.sel(c"initWithFrame:"), bounds)
             if view == 0 { return false }
             std.ffi.MutPtr<u64>.from_raw(slot(view)).write(addr)
+            // On a Metal layer when the renderer starts; otherwise an ordinary layer and images.
+            if gpu_open(mut st) == 0 {
+                let layer = Mac.send(Mac.get_class(c"CAMetalLayer"), Mac.sel(c"layer"))
+                if layer != 0 {
+                    let _ = Mac.send_id(layer, Mac.sel(c"setDevice:"), st.gpu_device)
+                    let _ = Mac.send_u64(layer, Mac.sel(c"setPixelFormat:"), PIXEL_BGRA)
+                    let _ = Mac.send_size(layer, Mac.sel(c"setDrawableSize:"), Point { x: spacelab.ui.FB_W.to_f64(), y: spacelab.ui.FB_H.to_f64() })
+                    let _ = Mac.send_id(view, Mac.sel(c"setLayer:"), layer)
+                    st.gpu_layer = layer
+                    st.editor.traced = 1
+                }
+            }
             let _ = Mac.send_bool(view, Mac.sel(c"setWantsLayer:"), true)
+            // Pointer movement with no button held, for showing a socket's cables in full.
+            let area = Mac.tracking(Mac.send(Mac.get_class(c"NSTrackingArea"), Mac.sel(c"alloc")), Mac.sel(c"initWithRect:options:owner:userInfo:"),
+                Mac.get_rect(view, Mac.sel(c"bounds")), 0x282, view, 0)       // moved | active always | in visible rect
+            if area != 0 {
+                let _ = Mac.send_id(view, Mac.sel(c"addTrackingArea:"), area)
+                let _ = Mac.send(area, Mac.sel(c"release"))
+            }
             let _ = Mac.send_u64(view, Mac.sel(c"setAutoresizingMask:"), 18)       // width and height follow the parent
             let _ = Mac.send_id(parent, Mac.sel(c"addSubview:"), view)
             let timer = Mac.make_timer(Mac.get_class(c"NSTimer"), Mac.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
@@ -252,7 +284,194 @@ fn mac_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
         }
         st.view = 0
         st.timer = 0
+        st.gpu_layer = 0
+        st.editor.traced = 0
+        gpu_close(mut st)
     }
+}
+
+// ---- the traced renderer -------------------------------------------------------------------
+
+const PIXEL_RGBA: u64 = 70      // MTLPixelFormatRGBA8Unorm
+const PIXEL_BGRA: u64 = 80      // MTLPixelFormatBGRA8Unorm
+
+/// An NSString from a C string.
+fn text(s: std.ffi.CStr) -> u64 needs { Mac } {
+    if std.os.target() is .MacOs { Mac.string(Mac.get_class(c"NSString"), Mac.sel(c"stringWithUTF8String:"), s) } else { 0 }
+}
+
+/// The words of the NSError an out-parameter at `slot` received, as a C string, or 0.
+fn describe(slot: u64) -> u64 needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        let err = std.ffi.Ptr<u64>.from_raw(slot).read()
+        if err == 0 { 0 } else { Mac.send(Mac.send(err, Mac.sel(c"localizedDescription")), Mac.sel(c"UTF8String")) }
+    } else { 0 }
+}
+
+/// A whole-frame MTLRegion written at `at`: origin 0,0,0 and size FB_W, FB_H, 1. Six words, which
+/// the calling convention on Apple silicon passes by address.
+fn whole_frame(at: u64) needs { std.Unsafe } {
+    let r = std.ffi.MutPtr<u64>.from_raw(at)
+    r.write_at(0, 0)
+    r.write_at(1, 0)
+    r.write_at(2, 0)
+    r.write_at(3, spacelab.ui.FB_W)
+    r.write_at(4, spacelab.ui.FB_H)
+    r.write_at(5, 1)
+}
+
+/// Start the renderer: the device, the shader compiled from its source, the frame texture and the
+/// cable buffer. 0 when it is up; otherwise which step failed (1 no device, 2 the shader did not
+/// compile, 3 no pipeline, 4 no texture or buffer, 9 no memory), with `gpu_error` set where the
+/// system said why.
+fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        if st.gpu_pipeline != 0 { return 0 }
+        gpu_close(mut st)
+        let device = Mac.metal_device()
+        if device == 0 { return 1 }
+        st.gpu_device = device
+        let scratch = Mac.scratch(std.ffi.CSize.from_u64(8), std.ffi.CSize.from_u64(8))
+        if scratch == 0 { return 9 }
+        st.gpu_scratch = scratch
+        let lib = Mac.send3(device, Mac.sel(c"newLibraryWithSource:options:error:"), text(spacelab.metal.shader_source()), 0, scratch)
+        if lib == 0 {
+            st.gpu_error = describe(scratch)
+            return 2
+        }
+        let vertex = Mac.send_id(lib, Mac.sel(c"newFunctionWithName:"), text(c"vmain"))
+        let fragment = Mac.send_id(lib, Mac.sel(c"newFunctionWithName:"), text(c"fmain"))
+        let desc = Mac.send(Mac.send(Mac.get_class(c"MTLRenderPipelineDescriptor"), Mac.sel(c"alloc")), Mac.sel(c"init"))
+        let _ = Mac.send_id(desc, Mac.sel(c"setVertexFunction:"), vertex)
+        let _ = Mac.send_id(desc, Mac.sel(c"setFragmentFunction:"), fragment)
+        let colour = Mac.send_u64(Mac.send(desc, Mac.sel(c"colorAttachments")), Mac.sel(c"objectAtIndexedSubscript:"), 0)
+        let _ = Mac.send_u64(colour, Mac.sel(c"setPixelFormat:"), PIXEL_BGRA)
+        std.ffi.MutPtr<u64>.from_raw(scratch).write(0)
+        let pipeline = Mac.send2(device, Mac.sel(c"newRenderPipelineStateWithDescriptor:error:"), desc, scratch)
+        let _ = Mac.send(desc, Mac.sel(c"release"))
+        if vertex != 0 { let _ = Mac.send(vertex, Mac.sel(c"release")) }
+        if fragment != 0 { let _ = Mac.send(fragment, Mac.sel(c"release")) }
+        let _ = Mac.send(lib, Mac.sel(c"release"))
+        if pipeline == 0 {
+            st.gpu_error = describe(scratch)
+            return 3
+        }
+        st.gpu_pipeline = pipeline
+        st.gpu_queue = Mac.send(device, Mac.sel(c"newCommandQueue"))
+        let frame = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+            PIXEL_RGBA, spacelab.ui.FB_W, spacelab.ui.FB_H, 0)
+        st.gpu_panel = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
+        st.gpu_cables = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.TRACE_BYTES, 0)       // shared with the CPU
+        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 {
+            gpu_close(mut st)
+            return 4
+        }
+        0
+    } else { 1 }
+}
+
+/// Let go of everything `gpu_open` made. Safe to call when nothing is up.
+fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        if st.gpu_cables != 0 { let _ = Mac.send(st.gpu_cables, Mac.sel(c"release")) }
+        if st.gpu_panel != 0 { let _ = Mac.send(st.gpu_panel, Mac.sel(c"release")) }
+        if st.gpu_queue != 0 { let _ = Mac.send(st.gpu_queue, Mac.sel(c"release")) }
+        if st.gpu_pipeline != 0 { let _ = Mac.send(st.gpu_pipeline, Mac.sel(c"release")) }
+        if st.gpu_device != 0 { let _ = Mac.send(st.gpu_device, Mac.sel(c"release")) }
+        if st.gpu_scratch != 0 { Mac.scratch_free(st.gpu_scratch) }
+    }
+    st.gpu_cables = 0
+    st.gpu_panel = 0
+    st.gpu_queue = 0
+    st.gpu_pipeline = 0
+    st.gpu_device = 0
+    st.gpu_scratch = 0
+}
+
+/// Draw one frame into `target`: the composed frame goes up as a texture, the cable list into its
+/// buffer, and one triangle covering the target runs the shader on every pixel. With a `drawable`
+/// the frame is shown when it is done; without one the call waits for it to finish.
+fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { std.Unsafe, Mac } {
+    if std.os.target() is .MacOs {
+        if st.gpu_pipeline == 0 || st.editor.fb == 0 || target == 0 { return }
+        let whole = st.gpu_scratch + 8
+        whole_frame(whole)
+        let _ = Mac.send4(st.gpu_panel, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, st.editor.fb, spacelab.ui.FB_W * 4)
+        let list = Mac.send(st.gpu_cables, Mac.sel(c"contents"))
+        if list == 0 { return }
+        st.editor.cables_into(st.engine.shared, std.ffi.MutPtr<f32>.from_raw(list))
+        let pass = Mac.send(Mac.get_class(c"MTLRenderPassDescriptor"), Mac.sel(c"renderPassDescriptor"))
+        let colour = Mac.send_u64(Mac.send(pass, Mac.sel(c"colorAttachments")), Mac.sel(c"objectAtIndexedSubscript:"), 0)
+        let _ = Mac.send_id(colour, Mac.sel(c"setTexture:"), target)
+        let _ = Mac.send_u64(colour, Mac.sel(c"setLoadAction:"), 0)         // every pixel is written
+        let _ = Mac.send_u64(colour, Mac.sel(c"setStoreAction:"), 1)
+        let commands = Mac.send(st.gpu_queue, Mac.sel(c"commandBuffer"))
+        let encoder = Mac.send_id(commands, Mac.sel(c"renderCommandEncoderWithDescriptor:"), pass)
+        if encoder == 0 { return }
+        let _ = Mac.send_id(encoder, Mac.sel(c"setRenderPipelineState:"), st.gpu_pipeline)
+        let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_panel, 0)
+        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_cables, 0, 0)
+        let _ = Mac.send3(encoder, Mac.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)       // one triangle
+        let _ = Mac.send(encoder, Mac.sel(c"endEncoding"))
+        if drawable != 0 { let _ = Mac.send_id(commands, Mac.sel(c"presentDrawable:"), drawable) }
+        let _ = Mac.send(commands, Mac.sel(c"commit"))
+        if drawable == 0 { let _ = Mac.send(commands, Mac.sel(c"waitUntilCompleted")) }
+    }
+}
+
+/// Show the frame `spl_editor_frame` just composed on the window's Metal layer. False when the
+/// window is not on one, and the caller shows the frame as an image instead.
+@export("spl_editor_present")
+pub fn present(mut st: spacelab.plugin.State) -> bool {
+    if std.os.target() is .MacOs {
+        if st.gpu_layer == 0 { return false }
+        provide { std.Unsafe } { provide { Mac } {
+            let drawable = Mac.send(st.gpu_layer, Mac.sel(c"nextDrawable"))
+            if drawable != 0 { gpu_draw(mut st, Mac.send(drawable, Mac.sel(c"texture")), drawable) }
+        } }
+        true
+    } else { false }
+}
+
+/// Render one frame with the traced renderer into memory, without a window: FB_W x FB_H pixels
+/// of four bytes, blue first, at `dst`. For tests. Returns 0 when it drew, the step that failed
+/// as `gpu_open` numbers them, 5 when the editor has no images, or 100 where there is no
+/// renderer; `error`, when given, receives the system's words for a failure or 0.
+@export("spl_editor_trace")
+pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>) -> u32 {
+    if std.os.target() is .MacOs {
+        provide { std.Unsafe } { provide { Mac } {
+            if !error.is_null() { error.write(0) }
+            let code = gpu_open(mut st)
+            if code != 0 {
+                if !error.is_null() { error.write(st.gpu_error) }
+                return code
+            }
+            st.editor.traced = 1
+            let pixels = spacelab.plugin.editor_frame(mut st)
+            if pixels == 0 || dst == 0 {
+                st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+                return 5
+            }
+            let wanted = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+                PIXEL_BGRA, spacelab.ui.FB_W, spacelab.ui.FB_H, 0)
+            let _ = Mac.send_u64(wanted, Mac.sel(c"setUsage:"), 5)          // a render target that can be read
+            let _ = Mac.send_u64(wanted, Mac.sel(c"setStorageMode:"), 0)    // shared with the CPU
+            let target = Mac.send_id(st.gpu_device, Mac.sel(c"newTextureWithDescriptor:"), wanted)
+            if target == 0 {
+                st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+                return 4
+            }
+            gpu_draw(mut st, target, 0)
+            let whole = st.gpu_scratch + 8
+            whole_frame(whole)
+            let _ = Mac.send4(target, Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"), dst, spacelab.ui.FB_W * 4, whole, 0)
+            let _ = Mac.send(target, Mac.sel(c"release"))
+            st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+            if st.view == 0 { gpu_close(mut st) }       // no window is using the renderer
+            0
+        } }
+    } else { 100 }
 }
 
 fn mac_resize(mut st: spacelab.plugin.State, w: f64, h: f64) needs { Mac } {
@@ -298,13 +517,20 @@ pub fn view_mouse_dragged(view: u64, cmd: u64, event: u64) {
     provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 1) } }
 }
 
+@c_fn("spl_view_mouse_moved")
+@target(os: "macos")
+pub fn view_mouse_moved(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 1) } }
+}
+
 @c_fn("spl_view_mouse_up")
 @target(os: "macos")
 pub fn view_mouse_up(view: u64, cmd: u64, event: u64) {
     provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 2) } }
 }
 
-/// Thirty times a second: compose a frame and give it to the view's layer.
+/// Thirty times a second: compose a frame and show it, through the traced renderer when the view
+/// is on a Metal layer, else as an image on its layer.
 @c_fn("spl_view_tick")
 @target(os: "macos")
 pub fn view_tick(view: u64, cmd: u64, timer: u64) {
@@ -313,6 +539,7 @@ pub fn view_tick(view: u64, cmd: u64, timer: u64) {
         if st == 0 { return }
         let pixels = Back.frame(st)
         if pixels == 0 { return }
+        if Back.present(st) { return }
         let space = Mac.rgb_space()
         let provider = Mac.data_provider(0, pixels, std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), 0)
         // 8 bits per channel, 32 per pixel, alpha byte last and ignored (kCGImageAlphaNoneSkipLast = 5).

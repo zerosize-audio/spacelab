@@ -18,7 +18,7 @@ case "$(uname -s)" in
     mkdir -p build/SpaceLab.clap/Contents/MacOS
     "$CC" -bundle -o build/SpaceLab.clap/Contents/MacOS/SpaceLab build/clap_tables.o \
       -Wl,-force_load,build/libspacelab.a -Wl,-exported_symbol,_clap_entry \
-      -framework Cocoa -framework QuartzCore -framework CoreGraphics
+      -framework Cocoa -framework QuartzCore -framework CoreGraphics -framework Metal
     cp scripts/Info.plist build/SpaceLab.clap/Contents/Info.plist
     mkdir -p build/SpaceLab.clap/Contents/Resources
     cp assets/plate.rgb assets/knob_big.rgb assets/knob_small.rgb assets/font.a8 build/SpaceLab.clap/Contents/Resources/

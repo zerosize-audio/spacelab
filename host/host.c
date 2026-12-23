@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     const clap_plugin_state_t *sp = p->get_extension(p, CLAP_EXT_STATE);
     typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); } patch_ext;
     const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
-    typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); } editor_ext;
+    typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); uint32_t (*trace)(const clap_plugin_t *, uint8_t *, const char **); } editor_ext;
     const editor_ext *ed = p->get_extension(p, "spacelab.editor/1");
 #ifdef __APPLE__
     const bool want_gui = true;      /* the editor window exists on macOS only */
@@ -211,9 +211,38 @@ int main(int argc, char **argv) {
         id child = nsub ? ((id (*)(id, SEL, unsigned long))objc_msgSend)(subs, sel_registerName("objectAtIndex:"), 0) : NULL;
         id layer = child ? send(child, sel_registerName("layer")) : NULL;
         id contents = layer ? send(layer, sel_registerName("contents")) : NULL;
-        printf("gui: %ux%u, parent accepted: %s, child views: %lu, frame on its layer: %s\n", gw, gh, par ? "yes" : "NO", nsub, contents ? "yes" : "NO");
+        /* On a Metal layer the frames go to drawables and the layer has no contents image. */
+        bool metal = layer && strcmp(object_getClassName(layer), "CAMetalLayer") == 0;
+        printf("gui: %ux%u, parent accepted: %s, child views: %lu, layer: %s, frame on it: %s\n", gw, gh, par ? "yes" : "NO", nsub,
+               layer ? object_getClassName(layer) : "none", metal ? "drawn by Metal" : contents ? "yes" : "NO");
         gui->destroy(p);
-        if (!par || nsub != 1 || !contents) { printf("FAIL gui\n"); return 1; }
+        if (!par || nsub != 1 || (!contents && !metal)) { printf("FAIL gui\n"); return 1; }
+    }
+    {   /* The traced renderer without a window: one frame into memory, compared with the frame
+           the software compositor draws of the same patch. Away from the cables the two must
+           agree, since the panel passes through the shader untouched; the cables' shadows must
+           darken the panel somewhere. A machine with no Metal device is reported, not failed. */
+        uint32_t ew = 0, eh = 0; ed->size(p, &ew, &eh);
+        uint8_t *shot = calloc((size_t)ew * eh, 4); const char *why = NULL;
+        uint32_t code = ed->trace(p, shot, &why);
+        if (code == 1) printf("traced renderer: no Metal device on this machine, not exercised\n");
+        else if (code != 0) { printf("FAIL traced renderer: step %u%s%s\n", code, why ? ": " : "", why ? why : ""); return 1; }
+        else {
+            const uint8_t *soft = ed->frame(p);
+            size_t same = 0, darker = 0, n = (size_t)ew * eh; double sum = 0;
+            for (size_t i = 0; i < n; i++) {
+                int dr = shot[4 * i + 2] - soft[4 * i], dg = shot[4 * i + 1] - soft[4 * i + 1], db = shot[4 * i] - soft[4 * i + 2];
+                if (abs(dr) <= 6 && abs(dg) <= 6 && abs(db) <= 6) same++;
+                if (dr + dg + db < -60) darker++;
+                sum += shot[4 * i] + shot[4 * i + 1] + shot[4 * i + 2];
+            }
+            FILE *pf = fopen("build/editor_metal.ppm", "wb");
+            if (pf) { fprintf(pf, "P6\n%u %u\n255\n", ew, eh); for (size_t i = 0; i < n; i++) { fputc(shot[4 * i + 2], pf); fputc(shot[4 * i + 1], pf); fputc(shot[4 * i], pf); } fclose(pf); }
+            printf("traced renderer: %ux%u drawn by Metal, mean level %.1f, %.1f%% of pixels match the software frame, %zu darker (shadows)\n",
+                   ew, eh, sum / (3.0 * n), 100.0 * same / n, darker);
+            if (sum / (3.0 * n) < 40 || same < n * 8 / 10 || darker < 2000) { printf("FAIL traced frame\n"); return 1; }
+        }
+        free(shot);
     }
 #endif
     { typedef struct { uint32_t (*get)(const clap_plugin_t *); } lat_ext; const lat_ext *lt = p->get_extension(p, "clap.latency");
