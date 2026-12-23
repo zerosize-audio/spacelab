@@ -98,6 +98,10 @@ jobs:
           path: build/dist/*
           if-no-files-found: error
 
+      - name: Validate the VST3 with Steinberg's validator
+        if: steps.vst3.outcome == 'success'
+        run: sh scripts/validate_vst3.sh
+
   release:
     name: pre-release
     # Runs when a v* tag is pushed, or when someone starts the workflow by hand from the Actions

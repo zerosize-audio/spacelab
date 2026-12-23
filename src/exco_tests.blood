@@ -196,3 +196,82 @@ test "a mix moves part of the way to another" {
     assert m[0] == 0.25 && m[1] == -1.0 && m[4] == 1.0
     assert mix_behind(2)[2] == 1.0 && mix_behind(2)[4] == 0.0
 }
+
+test "an edge inside a tick lands at its exact time" {
+    // One linear pole hears a step at t = 0.37 of the first tick: from then on it follows
+    // 1 - exp(-w (time since the step)) exactly, which a step at a tick boundary would not.
+    // (to 2e-9: the linear circuit is the saturating one with its levels a million times out)
+    let c = linear_circuit()
+    let f = filter([LOW, THROUGH, THROUGH, THROUGH])
+    let ctl = Controls { pole: [0.6; 4], resonance: 0.0, mix: LOW_PASS_24 }
+    f.w_prev = ctl.pole
+    let e = excitation()
+    e.add_edge(0.37, 1.0, 0.0)
+    let y = f.hear(c, e, ctl)
+    assert std.f64.abs(y - (1.0 - std.f64.exp(-0.6 * 0.63))) < 2.0e-9
+    for n in 1..12 {
+        e.clear()
+        e.add_line(1.0, 1.0)
+        let y = f.hear(c, e, ctl)
+        assert std.f64.abs(y - (1.0 - std.f64.exp(-0.6 * (0.63 + n.to_f64())))) < 2.0e-9
+    }
+}
+
+test "a ramp with a bend is followed exactly" {
+    // Input 0 until 0.25, then rising at 2 a tick: v' = w (x - v) has the solution
+    // 2 (s - (1 - exp(-w s)) / w) at time s after the bend.
+    let c = linear_circuit()
+    let f = filter([LOW, THROUGH, THROUGH, THROUGH])
+    let ctl = Controls { pole: [0.8; 4], resonance: 0.0, mix: LOW_PASS_24 }
+    f.w_prev = ctl.pole
+    let e = excitation()
+    e.add_edge(0.25, 0.0, 2.0)
+    let y = f.hear(c, e, ctl)
+    let s = 0.75
+    assert std.f64.abs(y - 2.0 * (s - (1.0 - std.f64.exp(-0.8 * s)) / 0.8)) < 2.0e-9
+}
+
+test "without edges hearing a line is the plain tick" {
+    let c = default_circuit()
+    let a = filter([LOW, LOW, HIGH, LOW])
+    let b = filter([LOW, LOW, HIGH, LOW])
+    let ctl = Controls { pole: [0.3, 0.2, 0.1, 0.4], resonance: 2.5, mix: BAND_PASS_12 }
+    let e = excitation()
+    let last: f64 = 0.0
+    for n in 0..300 {
+        let x = 1.4 * std.f64.sin(0.17 * n.to_f64())
+        e.clear()
+        e.add_line(last, x)
+        last = x
+        assert std.f64.abs(a.tick(c, x, ctl) - b.hear(c, e, ctl)) < 1.0e-9
+    }
+}
+
+test "edges are kept in time order and none is lost" {
+    let e = excitation()
+    e.add_edge(0.7, 1.0, 0.0)
+    e.add_edge(0.2, -2.0, 0.5)
+    e.add_edge(1.0, 9.0, 0.0)             // the next tick's
+    e.add_edge(-0.5, 3.0, 2.0)            // before the tick: part of the curve
+    assert e.len == 2 && e.edges_t[0] == 0.2 && e.edges_t[1] == 0.7
+    assert std.f64.abs(e.value(0.0) - 4.0) < 1.0e-12       // 3 + 2 * 0.5
+    assert std.f64.abs(e.value(0.5) - (4.0 + 1.0 - 2.0 + 0.5 * 0.3)) < 1.0e-12
+    assert std.f64.abs(e.value(0.7) - (4.0 + 1.4 - 2.0 + 0.25 + 1.0)) < 1.0e-12
+    for n in 0..20 { e.add_edge(0.9, 0.1, 0.0) }
+    assert e.len == 16
+    assert std.f64.abs(e.value(0.95) - (4.0 + 1.9 - 2.0 + 0.375 + 1.0 + 2.0)) < 1.0e-12
+}
+
+test "a sampled stream is drawn through its samples, one late" {
+    let s = sampled()
+    let e = excitation()
+    let xs: [f64; 6] = [0.0, 1.0, 0.5, -0.25, 0.75, 0.1]
+    for n in 0..6 {
+        e.clear()
+        s.draw(xs[n], mut e)
+        if n >= 2 {
+            assert std.f64.abs(e.value(0.0) - xs[n - 2]) < 1.0e-12
+            assert std.f64.abs(e.value(1.0) - xs[n - 1]) < 1.0e-12
+        }
+    }
+}

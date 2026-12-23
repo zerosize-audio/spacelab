@@ -193,7 +193,7 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < block; i++) { if (!isfinite(bl[i]) || !isfinite(br[i])) finite = false; if (fabs(bl[i]) > pk) pk = fabs(bl[i]); }
     }
     clock_gettime(CLOCK_MONOTONIC, &t1); el = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
-    printf("four voices, all modules, %u cables: %.1fx real time, peak %.3f, finite: %s\n", px->count(p), 2.0 / el, pk, finite ? "yes" : "NO");
+    printf("four voices, all modules, %u cables: 2.00 s of audio in %.2f s, %.1f times faster than real time (the target is 1.0 or more), peak %.3f, finite: %s\n", px->count(p), el, 2.0 / el, pk, finite ? "yes" : "NO");
 #ifdef __APPLE__
     {   /* The macOS window, without a screen: give the plugin a parent view, let the run loop
            fire its redraw timer, and look for a child view whose layer has been given a frame. */

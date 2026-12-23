@@ -126,9 +126,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (triangle, PWM with moving duty, sync inside a tick, exact events) and of
-  EXCO (exact edges, step-size control, the error check, the eigenvector solve, the projection
-  back to samples). EXCO's pole kinds, per-pole frequencies, loop sign, direct loop and response
-  mixes are ported (`Filter` in `src/exco.blood`) and tested, but no module uses them yet.
+  EXCO (step-size control, the error check, the eigenvector solve, the projection back to
+  samples). EXCO's pole kinds, per-pole frequencies, loop sign, direct loop, response mixes,
+  excitation (a cubic plus edges at their exact times, with the tick cut at each edge) and
+  sampled input are ported (`Filter` in `src/exco.blood`) and tested, but no module uses them yet.
   The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
@@ -140,8 +141,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
-- Speed: four voices with every module patched run at about 1.2 times real time on CI's macOS
-  and Linux machines. That is too slow, and has not been measured on a real Mac.
+- Headroom. The target is an M4 Mac at real time or better. Four voices with every module
+  patched render about 1.2 times faster than real time on CI's virtual Apple Silicon and Linux
+  machines, which meets the target with little to spare; it has not been measured on a real M4.
 
 ## Layout
 

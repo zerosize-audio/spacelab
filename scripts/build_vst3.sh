@@ -5,7 +5,7 @@
 # built unchanged. The instrument itself stays in SpaceLab.clap, which must be installed
 # where CLAP plugins live (~/.clap on Linux, ~/Library/Audio/Plug-Ins/CLAP on macOS).
 #
-# Checked on Linux x86-64: Steinberg's validator passes 47 of 47 tests. Not yet run on macOS.
+# scripts/validate_vst3.sh runs Steinberg's validator over the result; CI does so on every platform.
 set -e
 cd "$(dirname "$0")/.."
 DEPS=build/deps

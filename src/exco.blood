@@ -395,24 +395,119 @@ fn loop_input(c: Circuit, poles: [u8; 4], x: f64, v: [f64; 4], g: f64, guess: f6
     x + g * cf * tanh(signed / cf)
 }
 
-/// One tick: input `x` at the end of the tick, the controls at the end of the tick. Returns the
-/// mixed, saturated output at the end of the tick.
-pub fn Filter.tick(mut f: Filter, c: Circuit, x: f64, ctl: Controls) -> f64 {
+
+// ---- what the filter hears -----------------------------------------------------------------
+
+/// Edges one tick can hold.
+pub const MAX_EDGES: u64 = 16
+
+/// The input over one tick: a cubic `c0 + c1 t + c2 t^2 + c3 t^3` for t from 0 to 1, plus corners
+/// of the waveform at their exact times, each a change of value (`jump`) and of slope (`bend`).
+/// Sources mix by addition.
+@repr(C)
+@derive(Copy)
+pub struct Excitation {
+    smooth: [f64; 4]
+    edges_t: [f64; 16]
+    edges_jump: [f64; 16]
+    edges_bend: [f64; 16]
+    len: u64
+}
+
+pub fn excitation() -> Excitation { Excitation { smooth: [0.0; 4], edges_t: [0.0; 16], edges_jump: [0.0; 16], edges_bend: [0.0; 16], len: 0 } }
+
+/// Starts an empty tick.
+pub fn Excitation.clear(mut e: Excitation) {
+    e.smooth = [0.0; 4]
+    e.len = 0
+}
+
+pub fn Excitation.add_smooth(mut e: Excitation, c: [f64; 4]) {
+    for i in 0..4 { e.smooth[i] += c[i] }
+}
+
+/// Adds a straight line from `from` at the tick's start to `to` at its end.
+pub fn Excitation.add_line(mut e: Excitation, from: f64, to: f64) {
+    e.smooth[0] += from
+    e.smooth[1] += to - from
+}
+
+/// Adds an edge, in any order. One at or before the tick's start joins the smooth part; one at
+/// or after its end belongs to the next tick and is ignored, as is one whose time is not a number.
+pub fn Excitation.add_edge(mut e: Excitation, t: f64, jump: f64, bend: f64) {
+    if !(t < 1.0) { return }
+    if t <= 0.0 {
+        e.smooth[0] += jump - bend * t
+        e.smooth[1] += bend
+        return
+    }
+    if e.len == MAX_EDGES {
+        // Nothing is lost when a tick overflows: the edge moves to the last one's time.
+        e.edges_jump[MAX_EDGES - 1] += jump
+        e.edges_bend[MAX_EDGES - 1] += bend
+        return
+    }
+    let i: u64 = e.len
+    loop {
+        if i == 0 || !(e.edges_t[i - 1] > t) { break }
+        e.edges_t[i] = e.edges_t[i - 1]
+        e.edges_jump[i] = e.edges_jump[i - 1]
+        e.edges_bend[i] = e.edges_bend[i - 1]
+        i = i - 1
+    }
+    e.edges_t[i] = t
+    e.edges_jump[i] = jump
+    e.edges_bend[i] = bend
+    e.len = e.len + 1
+}
+
+/// The input at `t` counting only the first `n` edges: between edge n - 1 and edge n this is
+/// the curve the filter follows.
+pub fn Excitation.value_before(e: Excitation, t: f64, n: u64) -> f64 {
+    let x: f64 = e.smooth[0] + t * (e.smooth[1] + t * (e.smooth[2] + t * e.smooth[3]))
+    for i in 0..n { x += e.edges_jump[i] + e.edges_bend[i] * (t - e.edges_t[i]) }
+    x
+}
+
+/// The input at `t`; at an edge, the value after it.
+pub fn Excitation.value(e: Excitation, t: f64) -> f64 {
+    let n: u64 = 0
+    loop {
+        if n >= e.len || e.edges_t[n] > t { break }
+        n = n + 1
+    }
+    e.value_before(t, n)
+}
+
+/// Draws a stream of samples as a smooth curve, for what is sampled anyway: between two samples
+/// it is the cubic with the slopes their neighbours suggest (Catmull-Rom), so it runs one sample
+/// late.
+@repr(C)
+@derive(Copy)
+pub struct Sampled {
+    past: [f64; 3]
+}
+
+pub fn sampled() -> Sampled { Sampled { past: [0.0; 3] } }
+
+/// Adds the next piece of the curve, one sample long, to one tick.
+pub fn Sampled.draw(mut s: Sampled, sample: f64, mut tick: Excitation) {
+    let p = s.past[0]
+    let q = s.past[1]
+    let r = s.past[2]
+    s.past = [q, r, sample]
+    let at_q = 0.5 * (r - p)
+    let at_r = 0.5 * (sample - q)
+    tick.add_smooth([q, at_q, 3.0 * (r - q) - 2.0 * at_q - at_r, 2.0 * (q - r) + at_q + at_r])
+}
+
+/// One collocation step over part of a tick. `xin` is the input at the step's four nodes, already
+/// through the input stage; `wn[p * 4 + j]` each pole's frequency there times the step's length;
+/// `g` the loop gain with its sign. Moves the capacitors to the end of the step.
+fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f64) {
     let h = c.headroom
     let cf = c.feedback_ceiling
     let poles = f.poles
-    let g = feedback_sign(poles) * ctl.resonance
-    let straight = direct(poles)
-    let xin: [f64; 4] = [0.0; 4]
-    let wn: [f64; 16] = [0.0; 16]           // wn[p * 4 + j]
-    for j in 0..4 {
-        let xr = f.x_prev + (x - f.x_prev) * C[j]
-        xin[j] = c.input_ceiling * tanh(xr / c.input_ceiling)
-        for p in 0..4 { wn[p * 4 + j] = if poles[p] == THROUGH { 0.0 } else { f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * C[j] } }
-    }
-    f.x_prev = x
-    f.w_prev = ctl.pole
-
     let vv: [f64; 16] = [0.0; 16]
     for p in 0..4 { for j in 0..4 { vv[p * 4 + j] = f.v[p] } }
     let gm: [f64; 64] = [0.0; 64]           // per pole: I - (I + A S)^-1
@@ -513,14 +608,65 @@ pub fn Filter.tick(mut f: Filter, c: Circuit, x: f64, ctl: Controls) -> f64 {
         for j in 0..4 { acc += END[j] * vv[p * 4 + j] }
         f.v[p] = acc
     }
-    // The points of the ladder at the end of the tick, mixed.
+    f.loop_in = u0[3]
+}
+
+/// The mixed, saturated output for an input `x` (not yet through the input stage) and the
+/// capacitors as they stand.
+fn Filter.output(mut f: Filter, c: Circuit, x: f64, g: f64, mix: [f64; 5]) -> f64 {
     let x_end = c.input_ceiling * tanh(x / c.input_ceiling)
-    let point: f64 = loop_input(c, poles, x_end, f.v, g, u0[3] - xin[3])
+    let point: f64 = loop_input(c, f.poles, x_end, f.v, g, f.loop_in - x_end)
     f.loop_in = point
-    let y: f64 = point * ctl.mix[0]
+    let y: f64 = point * mix[0]
     for p in 0..4 {
-        point = if poles[p] == LOW { f.v[p] } else if poles[p] == HIGH { point - f.v[p] } else { point }
-        y += point * ctl.mix[p + 1]
+        point = if f.poles[p] == LOW { f.v[p] } else if f.poles[p] == HIGH { point - f.v[p] } else { point }
+        y += point * mix[p + 1]
     }
     c.output_ceiling * tanh(y / c.output_ceiling)
+}
+
+/// One tick: input `x` at the end of the tick, reached in a straight line, and the controls at
+/// the end of the tick. Returns the mixed, saturated output at the end of the tick.
+pub fn Filter.tick(mut f: Filter, c: Circuit, x: f64, ctl: Controls) -> f64 {
+    let g = feedback_sign(f.poles) * ctl.resonance
+    let xin: [f64; 4] = [0.0; 4]
+    let wn: [f64; 16] = [0.0; 16]
+    for j in 0..4 {
+        let xr = f.x_prev + (x - f.x_prev) * C[j]
+        xin[j] = c.input_ceiling * tanh(xr / c.input_ceiling)
+        for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * C[j] } }
+    }
+    f.x_prev = x
+    f.w_prev = ctl.pole
+    f.advance(c, xin, wn, g)
+    f.output(c, x, g, ctl.mix)
+}
+
+/// One tick of an excitation: the smooth curve and its edges at their exact times. The tick is
+/// cut at every edge, so each collocation step sees a smooth input and a jump lands on the
+/// circuit at the instant it happens. The controls move in a straight line to `ctl` across the
+/// tick. Returns the output at the end of the tick.
+pub fn Filter.hear(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls) -> f64 {
+    let g = feedback_sign(f.poles) * ctl.resonance
+    let from: f64 = 0.0
+    for cut in 0..(e.len + 1) {
+        let to = if cut < e.len { e.edges_t[cut] } else { 1.0 }
+        let len = to - from
+        // Two edges at one instant, or one within rounding of it, need no step between them.
+        if len > 1.0e-12 {
+            let xin: [f64; 4] = [0.0; 4]
+            let wn: [f64; 16] = [0.0; 16]
+            for j in 0..4 {
+                let t = from + len * C[j]
+                xin[j] = c.input_ceiling * tanh(e.value_before(t, cut) / c.input_ceiling)
+                for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len } }
+            }
+            f.advance(c, xin, wn, g)
+        }
+        from = to
+    }
+    let x = e.value(1.0)
+    f.x_prev = x
+    f.w_prev = ctl.pole
+    f.output(c, x, g, ctl.mix)
 }
