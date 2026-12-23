@@ -13,7 +13,7 @@ import os
 SOFT = float(os.environ.get('SOFT', 210)); SUN = float(os.environ.get('SUN', 1.6))
 
 import json, glob
-MODDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'modules')
+MODDIR = '/home/claude/modules'
 ORDER = [['helix', 'prism', 'flux', 'sideband', 'aperture'], ['relay', 'cadence', 'arc', 'dock', 'vector']]
 UNITS = {}
 AUD = {'helix': {'MOD FM', 'MAIN FM', 'MOD SINE', 'MOD WAVE', 'MAIN SINE', 'MAIN WAVE'},
@@ -484,6 +484,8 @@ SCREW = simple('screw', lambda bm: (lathe(bm, [(9.2, 0), (9.2, 1.2), (8.6, 2.2),
 
 def text(s, x, y, size, m, align='CENTER', font=FB, z=0.22, spacing=1.06):
     if os.environ.get('PLATE') and (m is M['val'] or m is M['scr_t'] or m is M['scr_w']): return None
+    # Small legends are set a size larger and in the full-black ink, so they hold up at 100% scale.
+    if size <= 9.5 and m is M['mute']: size = size * 1.13; m = M['ivory']
     cu = bpy.data.curves.new('t', 'FONT')
     cu.body = s; cu.font = font; cu.size = size; cu.align_x = align; cu.align_y = 'CENTER'
     cu.space_character = spacing; cu.extrude = 0.0
@@ -502,6 +504,9 @@ def slab(x0, y0, x1, y1, z0, z1, m, bevel=0.0, name='slab'):
 
 slab(-30, -30, W + 30, H + 30, -6, -4.5, M['back'], name='back')
 slab(0, 0, W, H, -5, -1.2, M['rail'], 0.6, 'frame')
+# A dark recess under the modules: it shows in the gaps between them as seams and rails.
+M['recess'] = mat('recess', '#16181C', 0.6)
+slab(FR - 1, TOP - 1, W - FR + 1, TOP + 2 * PH + 1, -1.2, -0.75, M['recess'], 0.0, 'recess')
 BTN = simple('btn', lambda bm: box(bm, 0, 0, 1.6, 26, 15, 3.2, 0), [M['off']])
 add('logo', simple('logo', lambda bm: lathe(bm, [(6, 0), (6, 0.6), (4.5, 2.2), (0, 2.8)], 0, 32), [M['ivory']]), 40, 23, -1.2)
 ring = add('ring', simple('ring', lambda bm: lathe(bm, [(12.6, 0), (12.6, 0.7), (14.4, 0.7), (14.4, 0)], 0, 64), [M['val']]), 40, 23, -1.0, math.radians(28))
@@ -528,7 +533,7 @@ for ri, row in enumerate(ROWS):
     for ci_, d in enumerate(row):
         w = PW * UNITS.get(d['id'], 1); my = TOP + ri * PH
         if ci_: mx += PW * UNITS.get(row[ci_ - 1]['id'], 1)
-        slab(mx + 1, my + 1, mx + w - 1, my + PH - 1, -4, 0, M['panel'], 0.7, 'panel_' + d['id'])
+        slab(mx + 2.2, my + 2.2, mx + w - 2.2, my + PH - 2.2, -4, 0, M['panel'], 0.7, 'panel_' + d['id'])
         for sxp, syp in ((12, 12), (w - 12, 12), (12, PH - 12), (w - 12, PH - 12)):
             add('screw', SCREW, mx + sxp, my + syp, 0, (mx + sxp * 7 + syp) % 3.1)
         jl[d['id']] = []; MODX[d['id']] = (mx, my, w)
@@ -539,7 +544,7 @@ for ri, row in enumerate(ROWS):
             continue
         slab(mx + w - 56, my + 16, mx + w - 30, my + 30, 0, 0.5, M['black'], 0.2, 'well')
         add('btn', simple('hbtn', lambda bm: box(bm, 0, 0, 1.4, 22, 10.5, 2.8, 0), [M['off']]), mx + w - 43, my + 23, 0.3)
-        slab(mx + w - 48, my + 19, mx + w - 38, my + 21.5, 2.9, 3.4, M['lit_a'], 0.0, 'bled')
+        slab(mx + w - 48, my + 19, mx + w - 38, my + 21.5, 2.9, 3.4, M['glass'] if PLATE else M['lit_a'], 0.0, 'bled')
         text('RECALL', mx + w - 62, my + 23, 7.8, M['mute'], 'RIGHT', FB, spacing=1.08)
         text(d['name'], mx + 30, my + 23, 17, M['ivory'], 'LEFT', FB, spacing=1.3)
         if d['id'] in SUB: text(SUB[d['id']], mx + 30 + len(d['name']) * 16.2 + 14, my + 24, 9.0, M['mute'], 'LEFT', FB, spacing=1.14)
