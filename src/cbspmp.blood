@@ -187,10 +187,11 @@ pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
     o.w_0 = freq_per_2x
 }
 
-/// The shaping HELIX applies to its sine: fold with drive and bias, level compensation,
+/// The shaping HELIX applies to its sine: its own fold curve with drive and bias, the mean removed,
+/// level compensation,
 /// then a blend toward the thinner high-order curve.
-@inline fn shape(s: f64, drive: f64, bias: f64, comp: f64, order: f64) -> f64 {
-    let folded = fold(drive * s + bias) * comp
+@inline fn shape(s: f64, drive: f64, bias: f64, comp: f64, order: f64, dc: f64) -> f64 {
+    let folded = (spacelab.dsp.helix_fold(drive * s + bias) - dc) * comp
     let thin = std.f64.clamp(folded * folded * folded * 4.0, -1.0, 1.0)
     folded + (thin - folded) * order
 }
@@ -198,7 +199,7 @@ pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
 /// One 2x tick at signed frequency `w` (cycles per tick; it may pass through zero).
 /// Returns the band-limited sine and shaped wave, both eight ticks late. With `want_wave` false
 /// the shaping is skipped and the wave is silent.
-pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64, want_wave: bool) -> Pair {
+pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64, dc: f64, want_wave: bool) -> Pair {
     // C2 phase stencil: a cubic in frequency through the last three values and the new one.
     let wm2 = o.w_m2
     let wm1 = o.w_m1
@@ -225,7 +226,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             let v = t.gl_v[q]
             let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
             let s = fast_sin_cycles(phi)
-            let f = if want_wave { shape(s, drive, bias, comp, order) } else { 0.0 }
+            let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
             for d in 0..8 {
                 let wq = t.gl_proj[q * 8 + d]
                 mu_s[d] += wq * s
@@ -242,7 +243,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
                 let v = u - 0.5
                 let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
                 let s = fast_sin_cycles(phi)
-                let f = if want_wave { shape(s, drive, bias, comp, order) } else { 0.0 }
+                let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
                 let wq = t.gl_proj[q * 8] * inv_n
                 let leg = legendre_p8(2.0 * u - 1.0)
                 for d in 0..8 {

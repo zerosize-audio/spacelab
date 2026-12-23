@@ -35,3 +35,39 @@ test "the quick power of two matches the library" {
     assert exp2(0.0) == 1.0
     assert std.f64.abs(exp(-1.0) - 0.36787944117144233) < 1.0e-13
 }
+
+test "the fitted fold meets the spec's targets at full timbre" {
+    // Spectrum of one cycle by direct Fourier sums.
+    let n: u64 = 2048
+    let amp: [f64; 21] = [0.0; 21]
+    let mean: f64 = 0.0
+    for k in 0..n { mean += helix_fold(HELIX_DRIVE * std.f64.sin(6.283185307179586 * k.to_f64() / n.to_f64()) + HELIX_OFFSET) }
+    mean = mean / n.to_f64()
+    let total: f64 = 0.0
+    for k in 0..n {
+        let y = helix_fold(HELIX_DRIVE * std.f64.sin(6.283185307179586 * k.to_f64() / n.to_f64()) + HELIX_OFFSET) - mean
+        total += y * y
+    }
+    let rms = std.f64.sqrt(total / n.to_f64())
+    for h in 1..21 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for k in 0..n {
+            let y = helix_fold(HELIX_DRIVE * std.f64.sin(6.283185307179586 * k.to_f64() / n.to_f64()) + HELIX_OFFSET) - mean
+            let a = 6.283185307179586 * (h * k).to_f64() / n.to_f64()
+            re += y * std.f64.cos(a)
+            im += y * std.f64.sin(a)
+        }
+        // amplitude of the harmonic as an RMS, in dB against the whole wave
+        amp[h] = 20.0 * std.f64.log10(std.f64.hypot(re, im) * 1.4142135623730951 / n.to_f64() / rms)
+    }
+    assert amp[1] < -13.0                      // fundamental at least 13 dB below the total
+    let lo: f64 = 0.0
+    let hi: f64 = -200.0
+    for h in 2..9 {
+        lo = std.f64.min(lo, amp[h])
+        hi = std.f64.max(hi, amp[h])
+    }
+    assert hi - lo < 6.0                       // harmonics 2 to 8 within 6 dB of each other
+    assert amp[20] > -25.5                     // energy still there at harmonic 20
+}

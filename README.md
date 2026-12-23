@@ -101,8 +101,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The rest of CB-SPMP (saw, triangle, pulse, sync, exact events) and of EXCO (exact edges,
   step-size control, the error check, high-pass poles, response mixes). PRISM and HELIX's
   modulation oscillator are naive.
-- HELIX's folder uses CB-SPMP's cell table, which does not yet match the measured targets in
-  `docs/module-specs.md`.
+- Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
+  `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
+  its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
+  strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
+- Latency reporting. The output decimator delays audio by 31.5 samples and the host is not told.
 - A real-time GPU renderer. The software compositor is the fallback the spec allows.
 - An editor window on Linux and Windows. Windows is not built at all.
 - RELAY's note-bus settings, per-module preset recall, and the full display pages.

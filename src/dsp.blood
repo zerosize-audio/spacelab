@@ -63,3 +63,23 @@ pub fn note_hz(note: f64) -> f64 {
 
 /// e to the power x.
 @inline pub fn exp(x: f64) -> f64 { exp2(x * 1.4426950408889634) }
+
+/// Drive and built-in offset of HELIX's folder at full TIMBRE. Both scale with TIMBRE, so the
+/// wave is a plain sine at zero.
+pub const HELIX_DRIVE: f64 = 8.6687
+pub const HELIX_OFFSET: f64 = 1.9179
+
+/// HELIX's own fold curve: the five-cell form of CB-SPMP's folder with a table fitted to the
+/// spectrum measured from public demo recordings of a full fold (docs/module-specs.md): the
+/// fundamental 15.5 dB below the total, harmonics 2 to 8 within 4 dB of each other, harmonic 20
+/// 25 dB down. The fit is within 1.7 dB RMS of that target; the recordings were not clean, so
+/// treat it as approximate.
+pub fn helix_fold(x: f64) -> f64 {
+    let acc = 0.4480 * x
+        + cell(x, 1.5542, 3.2703, -1.1617)
+        + cell(x, 3.0604, 1.5338, -1.3576)
+        + cell(x, 4.2406, 2.2341, -1.6695)
+        + cell(x, 5.4623, 1.5227, 1.5154)
+        + cell(x, 7.4870, 1.0246, -1.6203)
+    cell_clip(0.8317 * acc)
+}

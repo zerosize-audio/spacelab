@@ -16,7 +16,7 @@ namespace spacelab.engine
 
 pub const VOICES: u64 = 4
 pub const MAXC: u64 = 256
-pub const HB_TAPS: u64 = 15
+pub const HB_TAPS: u64 = 127
 const TAU: f64 = 6.283185307179586
 
 @repr(C)
@@ -69,6 +69,7 @@ pub struct Shared {
     ncab: u64
     patched: [u8; 89]       // cables arriving at each input
     comp: [f64; 17]         // fold level compensation
+    fold_dc: [f64; 17]      // mean of the folded wave, removed
     ptab: [f64; 4096]       // PRISM tables: 2 banks x 8 positions x 256 samples
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
     circuit: spacelab.exco.Circuit // APERTURE's filter circuit
@@ -90,9 +91,9 @@ pub struct Engine {
     rotate: u64
     voices: [Voice; 4]
     shared: Shared
-    hb: [f64; 15]
-    ring_l: [f64; 16]
-    ring_r: [f64; 16]
+    hb: [f64; 127]
+    ring_l: [f64; 128]
+    ring_r: [f64; 128]
     ring_pos: u64
     meter: [f64; 2]         // output peak with decay, for the editor
     cad_phase: f64
@@ -149,13 +150,24 @@ pub struct Engine {
 /// 0.25 Hz to 64 Hz over the knob's travel.
 @inline fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
 
-fn fold_rms(drive: f64) -> f64 {
+/// Mean of HELIX's folded sine at a TIMBRE setting, which the oscillator subtracts.
+fn fold_mean(timbre: f64) -> f64 {
     let acc: f64 = 0.0
-    for k in 0..256 {
-        let y = spacelab.dsp.fold(drive * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 256.0))
-        acc = acc + y * y
+    for k in 0..1024 {
+        acc += spacelab.dsp.helix_fold((1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre) * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 1024.0) + spacelab.dsp.HELIX_OFFSET * timbre)
     }
-    std.f64.sqrt(acc / 256.0)
+    acc / 1024.0
+}
+
+/// RMS of the same wave about its mean, for level compensation.
+fn fold_rms(timbre: f64) -> f64 {
+    let mean = fold_mean(timbre)
+    let acc: f64 = 0.0
+    for k in 0..1024 {
+        let y = spacelab.dsp.helix_fold((1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre) * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 1024.0) + spacelab.dsp.HELIX_OFFSET * timbre) - mean
+        acc += y * y
+    }
+    std.f64.sqrt(acc / 1024.0)
 }
 
 @inline
@@ -234,7 +246,10 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
         e.slot_ncab[i] = 0
     }
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
-    for i in 0..17 { e.shared.comp[i] = 0.5 / fold_rms(1.0 + 8.5 * i.to_f64() / 16.0) }
+    for i in 0..17 {
+        e.shared.comp[i] = 0.5 / fold_rms(i.to_f64() / 16.0)
+        e.shared.fold_dc[i] = fold_mean(i.to_f64() / 16.0)
+    }
     e.shared.cb.build()
     e.shared.circuit = spacelab.exco.default_circuit()
     // PRISM tables. Bank A adds every harmonic, bank B odd harmonics only; position sets how many.
@@ -255,16 +270,20 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
             for k in 0..256 { e.shared.ptab[(bank * 8 + pos) * 256 + k] = e.shared.ptab[(bank * 8 + pos) * 256 + k] / norm }
         }
     }
+    // The 2x to 1x decimator: CB-SPMP's 127-tap Kaiser half-band (beta 12.7), whose stopband
+    // is more than 125 dB down. It delays the output by 31.5 samples at the host's rate.
     let sum: f64 = 0.0
+    let i0 = spacelab.cbspmp.bessel_i0(12.7)
     for i in 0..HB_TAPS {
-        let n = i.to_f64() - 7.0
-        let w = 0.42 - 0.5 * std.f64.cos(TAU * i.to_f64() / 14.0) + 0.08 * std.f64.cos(2.0 * TAU * i.to_f64() / 14.0)
-        let s = if i == 7 { 0.5 } else { std.f64.sin(std.f64.PI * n / 2.0) / (std.f64.PI * n) }
+        let n = i.to_f64() - 63.0
+        let ratio = n / 64.0
+        let w = spacelab.cbspmp.bessel_i0(12.7 * std.f64.sqrt(1.0 - ratio * ratio)) / i0
+        let s = if i == 63 { 0.5 } else if i % 2 == 1 { 0.0 } else { std.f64.sin(std.f64.PI * n / 2.0) / (std.f64.PI * n) }
         e.hb[i] = s * w
         sum = sum + s * w
     }
     for i in 0..HB_TAPS { e.hb[i] = e.hb[i] / sum }
-    for i in 0..16 {
+    for i in 0..128 {
         e.ring_l[i] = 0.0
         e.ring_r[i] = 0.0
     }
@@ -325,7 +344,7 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
 
 pub fn Engine.reset_voices(mut e: Engine) {
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
-    for i in 0..16 {
+    for i in 0..128 {
         e.ring_l[i] = 0.0
         e.ring_r[i] = 0.0
     }
@@ -759,11 +778,12 @@ fn helix(mut v: Voice, s: Shared) {
     let timbre = clamp01(s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]) + t_mod)
     let ci = (timbre * 16.0).to_u64()
     let comp = if ci >= 16 { s.comp[16] } else { s.comp[ci] + (s.comp[ci + 1] - s.comp[ci]) * (timbre * 16.0 - ci.to_f64()) }
-    let bias = 1.2 * clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0)
+    let dc = if ci >= 16 { s.fold_dc[16] } else { s.fold_dc[ci] + (s.fold_dc[ci + 1] - s.fold_dc[ci]) * (timbre * 16.0 - ci.to_f64()) }
+    let bias = spacelab.dsp.HELIX_OFFSET * timbre + 1.2 * clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0)
     let order = clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0)
     // The principal oscillator is CB-SPMP: sine and folded wave are projected onto the band,
     // so through-zero FM and deep folding do not alias. Both come out eight ticks late.
-    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + 8.5 * timbre, bias, comp, order, s.used[O_HELIX_MAIN_WAVE] > 0)
+    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre, bias, comp, order, dc, s.used[O_HELIX_MAIN_WAVE] > 0)
     v.hx_p = v.hx_osc.phi_end
     let sine = pair.sine
     let wave = pair.wave
@@ -1456,12 +1476,17 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
             }
             e.ring_l[e.ring_pos] = l
             e.ring_r[e.ring_pos] = r
-            e.ring_pos = (e.ring_pos + 1) % 16
+            e.ring_pos = (e.ring_pos + 1) % 128
             if half == 1 {
                 let al: f64 = 0.0
                 let ar: f64 = 0.0
-                for k in 0..HB_TAPS {
-                    let idx = (e.ring_pos + 15 - k) % 16
+                // Only the centre tap and the even-indexed taps are non-zero.
+                let mid = (e.ring_pos + 127 - 63) % 128
+                al = e.hb[63] * e.ring_l[mid]
+                ar = e.hb[63] * e.ring_r[mid]
+                for k2 in 0..64 {
+                    let k = 2 * k2
+                    let idx = (e.ring_pos + 127 - k) % 128
                     al = al + e.hb[k] * e.ring_l[idx]
                     ar = ar + e.hb[k] * e.ring_r[idx]
                 }

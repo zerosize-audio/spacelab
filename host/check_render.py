@@ -9,7 +9,7 @@ check('finite', np.isfinite(x).all(), 'all samples finite')
 check('stereo match', np.array_equal(L, R), 'left equals right')
 check('peak', np.abs(L).max() < 1.0, 'peak %.3f' % np.abs(L).max())
 first = np.flatnonzero(np.abs(L) > 1e-7)[0]
-check('onset follows the event time', 100 <= first <= 120, 'first non-silent sample %d (note-on at 100; the gate opens from closed, so the first samples are below 1e-7)' % first)
+check('onset follows the event time', 125 <= first <= 152, 'first non-silent sample %d (note-on at 100, plus 31.5 samples through the output decimator; the gate opens from closed, so the first samples are below 1e-7)' % first)
 def spectrum(seg):
     w = np.hanning(len(seg)); S = np.abs(np.fft.rfft(seg * w)) * 2 / w.sum(); return S
 a = L[int(0.3 * sr):int(0.3 * sr) + 32768]; S = spectrum(a); k = S.argmax()
@@ -17,7 +17,7 @@ f = (k + 0.5 * np.log(S[k + 1] / S[k - 1]) / np.log(S[k] ** 2 / (S[k - 1] * S[k 
 check('sine pitch', abs(f - 440) < 0.05, '%.3f Hz (want 440)' % f)
 h = [S[int(round(n * 440 * len(a) / sr)) - 2:int(round(n * 440 * len(a) / sr)) + 3].max() for n in range(1, 8)]
 thd = 20 * np.log10(np.sqrt(sum(v * v for v in h[1:])) / h[0])
-check('sine purity at timbre 0', thd < -20, 'harmonics %.1f dB below the fundamental (placeholder folder is not linear at drive 1)' % -thd)
+check('sine purity at timbre 0', thd < -20, 'harmonics %.1f dB below the fundamental' % -thd)
 check('held level', 0.05 < np.sqrt(np.mean(a * a)) < 0.5, 'RMS %.3f' % np.sqrt(np.mean(a * a)))
 tail = L[int(1.9 * sr):int(2.0 * sr)]
 check('release reaches silence', np.abs(tail).max() < 1e-4, 'peak %.2e, 0.9-1.0 s after note-off' % np.abs(tail).max())
