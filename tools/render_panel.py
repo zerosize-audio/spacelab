@@ -457,7 +457,11 @@ def ban_plug_mesh(i):
 # graphite for the small amount knobs beside a control input, and plain metal for levels and the rest.
 CODE = [('rate', 'PITCH / RATE', '#2F5F8F'), ('timbre', 'TIMBRE', '#BF8A2C'), ('amount', 'AMOUNT', '#2B2E34')]
 for cid, _n, _hx in CODE:
-    M['cap_' + cid] = mat('cap_' + cid, _hx, 0.30, 1.0, aniso=0.85); brushed(M['cap_' + cid], 0.3, 40.0, 0.12, radial=True)
+    if cid == 'amount':
+        M['cap_' + cid] = mat('cap_' + cid, _hx, 0.30, 1.0, aniso=0.85); brushed(M['cap_' + cid], 0.3, 40.0, 0.12, radial=True)
+    else:
+        # The coloured caps are matte, like the skirts: no metal, no brushing, no clear coat.
+        M['cap_' + cid] = mat('cap_' + cid, _hx, 0.62, 0.0, coat=0.0)
 import re as _re
 def code_of(mid, lb):
     lb = lb.upper()

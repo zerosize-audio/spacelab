@@ -76,6 +76,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - State: every control, every cable, thirty preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
+- Ten factory presets in the first ten slots. Five are played from the keys (FIRST LIGHT,
+  FOLD BASS, GLASS BELL, TABLE PAD, SIDE STEP) and five play by themselves (CLOCKWORK, RANDOM
+  WALK, TWO HANDS, DRIFT, PULSE GARDEN). A preset holds the controls, the cables and CADENCE's
+  sequences. Tests listen to every one.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
   while audio runs.
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
@@ -129,6 +133,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 |---|---|
 | `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
+| `src/presets.blood` | The ten factory presets |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO's circuit and collocation step |
 | `src/dsp.blood` | Small maths helpers |

@@ -189,7 +189,7 @@ const EVENT_NOTE_CHOKE: u16 = 2
 const EVENT_NOTE_EXPRESSION: u16 = 4
 const EVENT_PARAM_VALUE: u16 = 5
 const EVENT_MIDI: u16 = 10
-const STATE_MAGIC: u64 = 0x53504C4142303037   // "SPLAB007"
+const STATE_MAGIC: u64 = 0x53504C4142303038   // "SPLAB008"
 const CHUNK: u64 = 256
 // Cable-edit queue, its own allocation so the main thread never borrows the instance record:
 // 64 slots, then the writer's index, then the cable count the audio thread last published.
@@ -630,7 +630,9 @@ pub fn latency_get(st: State) -> u32 { 32 }
 /// Saved state, always STATE_BYTES long: magic, control count, every control value, cable count,
 /// 256 cable (output, input) byte pairs, then thirty preset slots (used flags, then per slot its
 /// control values, cable count and cable pairs), then CADENCE's stage tables and RELAY's twelve controller numbers.
-const STATE_BYTES: u64 = 68410    // 2168 + 30 + 30 * (8 * 204 + 8 + 512) + 1152 + 12 + 328 + 160
+const STATE_BYTES: u64 = 112840   // 2168 + 30 + 30 * (8 * 204 + 8 + 512) + 1152 + 12 + 328 + 160 + 30 * 1480 + 30
+const SLOTCAD_AT: u64 = 68410     // per slot: 128 numbers and 456 bytes of CADENCE's sequences
+const FACTORY_AT: u64 = 112810    // thirty flags: the slot still holds its factory preset
 const BUS_AT: u64 = 68250         // RELAY: twenty note-bus settings
 const CAD2_AT: u64 = 67922        // CADENCE: five 64-byte stage tables, four end stages, four cycle flags
 const CAD_AT: u64 = 66758         // CADENCE: 64 voltages, 64 fine tunings, 64 lengths, 64 pulse types
@@ -651,7 +653,7 @@ fn word_at(data: [u8], off: u64) -> u64 {
 @export("spl_state_save")
 pub fn state_save(st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 68410] = [0; 68410]
+    let data: [u8; 112840] = [0; 112840]
     let np = spacelab.engine.NP
     put_word_at(mut data, 0, STATE_MAGIC)
     put_word_at(mut data, 8, np)
@@ -681,6 +683,12 @@ pub fn state_save(st: State, stream: u64) -> bool {
         data[CAD_AT + 1088 + i] = st.engine.cad_gate[i]
     }
     for i in 0..12 { data[CAD_AT + 1152 + i] = st.engine.ctrl_cc[i] }
+    for s in 0..30 {
+        let at = SLOTCAD_AT + s * 1480
+        for i in 0..128 { put_word_at(mut data, at + 8 * i, st.engine.slot_cad_f[s * 128 + i].to_bits()) }
+        for i in 0..456 { data[at + 1024 + i] = st.engine.slot_cad_b[s * 456 + i] }
+        data[FACTORY_AT + s] = st.engine.slot_factory[s]
+    }
     for i in 0..64 {
         data[CAD2_AT + i] = st.engine.cad_mult[i]
         data[CAD2_AT + 64 + i] = st.engine.cad_sync[i]
@@ -707,7 +715,7 @@ pub fn state_save(st: State, stream: u64) -> bool {
 @export("spl_state_load")
 pub fn state_load(mut st: State, stream: u64) -> bool {
     if stream == 0 { return false }
-    let data: [u8; 68410] = [0; 68410]
+    let data: [u8; 112840] = [0; 112840]
     let ok = provide { std.Unsafe } { provide { HostCall } {
         let s = std.ffi.Ptr<Stream>.from_raw(stream).read()
         loop (off: u64 = 0) {
@@ -731,6 +739,19 @@ pub fn state_load(mut st: State, stream: u64) -> bool {
         // A value that is not a number fails both comparisons and is refused.
         if !(volts >= 0.0 && volts <= 10.0) || !(cents >= -0.05 && cents <= 0.05) { return false }
         if data[CAD_AT + 1024 + i] < 1 || data[CAD_AT + 1024 + i] > 8 || data[CAD_AT + 1088 + i] > 5 { return false }
+    }
+    for s in 0..30 {
+        if data[FACTORY_AT + s] > 1 { return false }
+        for i in 0..128 {
+            let x = std.f64.from_bits(word_at(data, SLOTCAD_AT + s * 1480 + 8 * i))
+            if !(x >= -0.05 && x <= 10.0) { return false }
+        }
+    }
+    for s in 0..30 {
+        let at = SLOTCAD_AT + s * 1480
+        for i in 0..128 { st.engine.slot_cad_f[s * 128 + i] = std.f64.from_bits(word_at(data, at + 8 * i)) }
+        for i in 0..456 { st.engine.slot_cad_b[s * 456 + i] = data[at + 1024 + i] }
+        st.engine.slot_factory[s] = data[FACTORY_AT + s]
     }
     for i in 0..64 {
         if data[CAD2_AT + i] > 2 || data[CAD2_AT + 64 + i] > 1 || data[CAD2_AT + 128 + i] > 1 || data[CAD2_AT + 192 + i] > 10 { return false }
@@ -990,6 +1011,7 @@ pub fn editor_frame(mut st: State) -> u64 {
         stage_volts: st.engine.cad_table[stage],
         slot: slot,
         slot_used: st.engine.slot_used[slot] == 1,
+        slot_factory: st.engine.slot_factory[slot] == 1,
         voices: 1 + (std.f64.clamp(st.engine.param(spacelab.engine.K_VECTOR_VOICES), 0.0, 1.0) * 3.0 + 0.5).to_u64(),
     }
     provide { std.Unsafe } { st.editor.compose(st.engine.shared, live) }

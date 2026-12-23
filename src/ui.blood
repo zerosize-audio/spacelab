@@ -64,6 +64,7 @@ pub struct Live {
     stage_volts: f64        // voltage of the stage STAGE selects, sequencer A
     slot: u64
     slot_used: bool
+    slot_factory: bool      // the slot still holds its factory preset, which has a name
     voices: u64
 }
 
@@ -581,7 +582,7 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
             let n_at = put(mut buf, 0, "SLOT ")
             let n = put_2(mut buf, n_at, live.slot + 1)
             draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
-            draw_text(fb, ed.font, xr, y, if live.slot_used { "STORED" } else { "EMPTY" }, true, 243.0, 237.0, 220.0)
+            draw_text(fb, ed.font, xr, y, if live.slot_factory { spacelab.engine.slot_name(live.slot) } else if live.slot_used { "STORED" } else { "EMPTY" }, true, 243.0, 237.0, 220.0)
         } else if d == 3 {
             let a_at = put(mut buf, 0, "A ")
             let a = put_2(mut buf, a_at, live.stage[0] + 1)

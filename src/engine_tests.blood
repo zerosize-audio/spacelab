@@ -11,7 +11,7 @@ fn blank() -> Engine {
         shared: Shared { sr2: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
         hb: [0.0; 127], ring_l: [0.0; 128], ring_r: [0.0; 128], ring_pos: 0, meter: [0.0; 2], cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_gate: [1; 64], cad_cents: [0.0; 64], cad_clip: [0.0; 9], ctrl_cc: [0; 12], cad_time: [1.0; 4], cad_mult: [0; 64], cad_sync: [0; 64], cad_lstart: [0; 64], cad_loop: [0; 64], cad_count: [10; 64], cad_end: [15; 4], cad_cycle: [1; 4], cad_loops_left: [0; 64], cad_starts: [0; 64], cad_wait: [0; 4], cad_copy: 0, cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0, chan_in: -1.0,
         held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
-        slot_used: [0; 30], slot_params: [0.0; 6120], slot_src: [0; 7680], slot_dst: [0; 7680], slot_ncab: [0; 30] }
+        slot_used: [0; 30], slot_params: [0.0; 6120], slot_src: [0; 7680], slot_dst: [0; 7680], slot_ncab: [0; 30], slot_cad_f: [0.0; 3840], slot_cad_b: [0; 13680], slot_factory: [0; 30] }
 }
 
 fn peak(xs: [f32]) -> f64 {
@@ -516,4 +516,65 @@ test "the plan puts a source before what it feeds whatever the panel order" {
         if e.shared.order[k] == 0 { helix_at = k }
     }
     assert dock_at < helix_at
+}
+
+/// RMS and peak of `secs` seconds of the left channel.
+fn listen(mut e: Engine, blocks: u64) -> (f64, f64) {
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let sum: f64 = 0.0
+    let peak: f64 = 0.0
+    for b in 0..blocks {
+        e.render(mut l, mut r, [])
+        for i in 0..256 {
+            let x = l[i].to_f64()
+            assert x == x
+            sum += x * x
+            peak = std.f64.max(peak, std.f64.abs(x))
+        }
+    }
+    (std.f64.sqrt(sum / (blocks * 256).to_f64()), peak)
+}
+
+test "the five self-playing presets sound without a key being pressed" {
+    let e = blank()
+    e.init(48000.0)
+    for slot in 5..10 {
+        assert e.recall_slot(slot)
+        for v in 0..4 { e.voices[v].reset(v) }
+        let (rms, peak) = listen(mut e, 600)        // 3.2 s
+        assert rms > 0.003
+        assert peak <= 1.0
+    }
+}
+
+test "the five played presets are quiet until a key is pressed and sound while it is held" {
+    let e = blank()
+    e.init(48000.0)
+    for slot in 0..5 {
+        assert e.recall_slot(slot)
+        for v in 0..4 { e.voices[v].reset(v) }
+        let _ = listen(mut e, 2)                    // let the last preset's tail leave the output filter
+        let (before, p0) = listen(mut e, 100)
+        assert before < 1.0e-4
+        e.note_on(57.0, 0.9)
+        let (rms, peak) = listen(mut e, 300)
+        assert rms > 0.003
+        assert peak <= 1.0
+        e.note_off(57.0, 0.0)
+        let _ = p0
+    }
+}
+
+test "every factory slot is named and the engine starts on the first" {
+    let e = blank()
+    e.init(48000.0)
+    for slot in 0..FACTORY_SLOTS {
+        assert e.slot_used[slot] == 1 && e.slot_factory[slot] == 1
+        assert slot_name(slot) != ""
+    }
+    assert e.slot_used[FACTORY_SLOTS] == 0
+    assert e.shared.ncab == 3
+    e.store_slot(2)
+    assert e.slot_factory[2] == 0
 }

@@ -146,6 +146,9 @@ pub struct Engine {
     slot_src: [u8; 7680]
     slot_dst: [u8; 7680]
     slot_ncab: [u64; 30]
+    slot_cad_f: [f64; 3840]     // per slot: CADENCE's 64 voltages and 64 fine tunings
+    slot_cad_b: [u8; 13680]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
+    slot_factory: [u8; 30]      // 1 while a slot still holds its factory preset
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -304,6 +307,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
         e.ring_r[i] = 0.0
     }
     e.init_patch()
+    e.factory()
 }
 
 fn Voice.reset(mut v: Voice, index: u64) {
@@ -623,6 +627,24 @@ pub fn Engine.store_slot(mut e: Engine, slot: u64) {
     }
     e.slot_ncab[slot] = e.shared.ncab
     e.slot_used[slot] = 1
+    e.slot_factory[slot] = 0
+    // The sequences are part of a preset.
+    for i in 0..64 {
+        e.slot_cad_f[slot * 128 + i] = e.cad_table[i]
+        e.slot_cad_f[slot * 128 + 64 + i] = e.cad_cents[i]
+        let at = slot * 456 + i
+        e.slot_cad_b[at] = e.cad_len[i]
+        e.slot_cad_b[at + 64] = e.cad_gate[i]
+        e.slot_cad_b[at + 128] = e.cad_mult[i]
+        e.slot_cad_b[at + 192] = e.cad_sync[i]
+        e.slot_cad_b[at + 256] = e.cad_lstart[i]
+        e.slot_cad_b[at + 320] = e.cad_loop[i]
+        e.slot_cad_b[at + 384] = e.cad_count[i]
+    }
+    for q in 0..4 {
+        e.slot_cad_b[slot * 456 + 448 + q] = e.cad_end[q]
+        e.slot_cad_b[slot * 456 + 452 + q] = e.cad_cycle[q]
+    }
 }
 
 /// Recall a slot. False when the slot is empty. The momentary RELAY buttons stay released.
@@ -636,6 +658,30 @@ pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
     }
     e.shared.params[K_RELAY_PRESET] = preset
     e.release_relay_buttons()
+    // CADENCE's sequences come back with its controls, if its header button is lit.
+    if e.shared.params[B_CADENCE_HEADER_RECALL] > 0.5 {
+        for i in 0..64 {
+            e.cad_table[i] = e.slot_cad_f[slot * 128 + i]
+            e.cad_cents[i] = e.slot_cad_f[slot * 128 + 64 + i]
+            let at = slot * 456 + i
+            e.cad_len[i] = std.num.clamp(e.slot_cad_b[at], 1, 8)
+            e.cad_gate[i] = std.num.min(e.slot_cad_b[at + 64], 5)
+            e.cad_mult[i] = std.num.min(e.slot_cad_b[at + 128], 2)
+            e.cad_sync[i] = std.num.min(e.slot_cad_b[at + 192], 1)
+            e.cad_lstart[i] = std.num.min(e.slot_cad_b[at + 256], 1)
+            e.cad_loop[i] = std.num.min(e.slot_cad_b[at + 320], 10)
+            e.cad_loops_left[i] = e.cad_loop[i]
+            e.cad_starts[i] = 0
+            e.cad_count[i] = std.num.clamp(e.slot_cad_b[at + 384], 1, 10)
+        }
+        for q in 0..4 {
+            e.cad_end[q] = std.num.min(e.slot_cad_b[slot * 456 + 448 + q], 15)
+            e.cad_cycle[q] = std.num.min(e.slot_cad_b[slot * 456 + 452 + q], 1)
+            e.cad_stage[q] = 0
+            e.cad_time[q] = e.stage_steps(q * 16)
+        }
+        e.show_stage()
+    }
     e.clear_cables()
     for c in 0..e.slot_ncab[slot] {
         let _ = e.connect(e.slot_src[slot * 256 + c].to_u64(), e.slot_dst[slot * 256 + c].to_u64())
@@ -1577,7 +1623,9 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
     let limit_v = 1 + (clamp01(e.shared.params[K_VECTOR_VOICES]) * 3.0 + 0.5).to_u64()
     let monitor = e.shared.params[K_DOCK_MONITOR]
     // Shared sources reach the patch through voice 1, so keep it running when they are patched.
-    if e.shared.need[3] == 1 || e.shared.need[4] == 1 { e.voices[0].live = 1 }
+    // A patch that plays by itself needs it too: a cycling envelope, or FLUX in use.
+    let cycling = e.shared.params[B_ARC_CYCLE_A] > 0.5 || e.shared.params[B_ARC_CYCLE_B] > 0.5 || e.shared.params[B_ARC_CYCLE_C] > 0.5 || e.shared.params[B_ARC_CYCLE_D] > 0.5
+    if e.shared.need[1] == 1 || e.shared.need[3] == 1 || e.shared.need[4] == 1 || cycling { e.voices[0].live = 1 }
     for i in 0..n {
         e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
         for half in 0..2 {

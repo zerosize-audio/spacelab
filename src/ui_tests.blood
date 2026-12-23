@@ -136,7 +136,7 @@ test "compose a frame from the real assets and write it out" {
         let pm = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1))
         ed.mask = pm.raw()
         let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, voices: 4 }
+            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, voices: 4 }
         ed.compose(s, live)
         Mem.free(pf)
         Mem.free(pm)

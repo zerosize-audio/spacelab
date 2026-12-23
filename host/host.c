@@ -45,8 +45,8 @@ _Static_assert(sizeof(shim_entry) == sizeof(clap_plugin_entry_t), "entry");
 _Static_assert(sizeof(clap_plugin_gui_t) == 15 * sizeof(void *), "gui table");
 _Static_assert(sizeof(clap_plugin_params_t) == 6 * sizeof(void *), "params table");
 
-typedef struct { uint8_t data[70000]; uint64_t len, pos; } membuf;
-static int64_t mem_write(const clap_ostream_t *s, const void *b, uint64_t n) { membuf *m = s->ctx; if (n > 777) n = 777; /* short writes on purpose */ memcpy(m->data + m->len, b, n); m->len += n; return (int64_t)n; }
+typedef struct { uint8_t data[1 << 20]; uint64_t len, pos; } membuf;
+static int64_t mem_write(const clap_ostream_t *s, const void *b, uint64_t n) { membuf *m = s->ctx; if (n > 777) n = 777; /* short writes on purpose */ if (m->len + n > sizeof m->data) return -1; memcpy(m->data + m->len, b, n); m->len += n; return (int64_t)n; }
 static int64_t mem_read(const clap_istream_t *s, void *b, uint64_t n) { membuf *m = s->ctx; if (n > m->len - m->pos) n = m->len - m->pos; if (n > 555) n = 555; memcpy(b, m->data + m->pos, n); m->pos += n; return (int64_t)n; }
 
 static const void *host_ext(const clap_host_t *h, const char *id) { (void)h; (void)id; return NULL; }
