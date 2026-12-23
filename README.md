@@ -94,8 +94,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
   switches, lit buttons, displays, lamps and a level meter. Knob caps come in two finishes, black
   on the small amount knobs and plain metal on the rest, and
-  pulse sockets have amber collars. Cables are coloured by what they
-  carry (graphite for audio, teal for control voltages, amber for pulses), slightly see-through,
+  pulse sockets have red collars. Cables are coloured by what they
+  carry (graphite for audio, teal for control voltages, red for pulses), slightly see-through,
   and the ones at the socket under the pointer stand out. A teal arc round a knob shows where
   a control voltage has moved its value.
 

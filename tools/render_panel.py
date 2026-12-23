@@ -256,7 +256,8 @@ M['ink'] = mat('ink', '#F2F2EF', 0.55)
 M['steel'] = mat('steel', '#C9CCD2', 0.24, 1.0)
 M['black'] = mat('black', '#050506', 0.5)
 M['body'] = mat('body', '#0D0E12', 0.36, 0.0, coat=0.25)
-M['cap'] = mat('cap', '#9EA2A9', 0.34, 1.0, aniso=0.85); brushed(M['cap'], 0.3, 40.0, 0.12, radial=True)
+# The silver cap is matte too: a satin metal with no brushing and no bright ring of reflection.
+M['cap'] = mat('cap', '#B9BCC2', 0.62, 0.55)
 M['glass'] = mat('glass', '#020304', 0.06, 0.0, coat=1.0)
 M['val'] = mat('val', '#8A2E00', 0.55)
 for _k in ('ivory', 'mute', 'val'):
@@ -477,7 +478,7 @@ KNOBC = {(sz, cid): knob_mesh(sz // 2, 30 if sz == 76 else 23, 'cap_' + cid) for
 CODED = []
 JACK = {t: jack_mesh(t) for t in 'acg'}
 PLUG = {i: ban_plug_mesh(i) for i in range(len(CAB))}
-APLUG = aud_plug_mesh(); MINI = mini_mesh(); M['ban_time'] = mat('ban_time', '#C98524', 0.42, 0.0, coat=0.3)
+APLUG = aud_plug_mesh(); MINI = mini_mesh(); M['ban_time'] = mat('ban_time', '#B3261E', 0.42, 0.0, coat=0.3)
 BAN = {0: banana_mesh(0), 1: banana_mesh(1), 't': banana_mesh('t')}
 import re as _re2
 def is_timing(lb): return bool(_re2.match(r'(TRIG|GATE|START|STOP|PULSE|END) [A-H]$|CLOCK IN$|RESET$|NEXT IN$|PREV IN$|PICK TRIG$|SAMPLE [AB]$|ARP GATE$', lb.upper()))
