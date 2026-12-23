@@ -30,6 +30,9 @@ jobs:
         include:
           - { os: ubuntu-24.04, name: linux-x86_64 }
           - { os: macos-26, name: macos-arm64 }
+          # The same build on the other macOS image: hosted macOS runners are often not
+          # available, and either one is enough.
+          - { os: macos-15, name: macos-arm64-b }
     steps:
       - uses: actions/checkout@v4
 
