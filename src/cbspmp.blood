@@ -81,6 +81,29 @@ pub fn Osc.course(o: Osc) -> [f64; 8] {
     [pm - wm / 2.0 + a / 4.0 - b / 8.0 + c / 16.0, wm - a + 0.75 * b - c / 2.0, a - 1.5 * b + 1.5 * c, b - 2.0 * c, c, 0.0, 0.0, 0.0]
 }
 
+/// Advance the phase stencil by one tick at frequency `w` without making any sound: for an
+/// oscillator whose wave is made elsewhere (the exact path) from `course`. The stencil is a
+/// cubic in frequency through four ticks' values, so a frequency that is being modulated is
+/// followed far more closely than by a straight line from one tick to the next.
+pub fn Osc.step(mut o: Osc, w: f64) {
+    let wm2 = o.w_m2
+    let wm1 = o.w_m1
+    let w0 = o.w_0
+    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
+    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
+    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
+    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
+    let dphi = w_mid + a2 / 24.0
+    let phi_start = o.phi_end
+    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
+    let phi_end = phi_start + dphi
+    o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.last = [phi_mid, w_mid, a1, a2, a3]
+    o.w_m2 = wm1
+    o.w_m1 = w0
+    o.w_0 = w
+}
+
 /// The two 2x-rate samples one tick produces.
 @derive(Copy)
 pub struct Pair {

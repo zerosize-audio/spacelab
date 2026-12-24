@@ -106,8 +106,17 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     was 37 dB down at 40 to 85 Hz and 15 dB down below 40 Hz. Writing that test showed that
     UP and DOWN were the wrong way round: UP moved the input down. They are now as labelled,
     so a preset that used either output sounds different.
-  Left as plans: the main oscillators on the exact-event path, the coupled solver for sync
-  with FM in the same tick, and band-limiting what feeds SIDEBAND's multiplier.
+  - HELIX's and PRISM's modulation oscillators run their phase on the same cubic stencil as
+    the main oscillators, in place of a straight line of frequency from tick to tick. A test
+    with a folded wave under through-zero FM shows what that is worth: on the straight line
+    the modulation itself is rebuilt 66 dB clean, on the stencil 104 dB.
+  - The same test settled the main oscillators' move to the exact-event path: HELIX's folded
+    wave was written as a shape on that path (`cbexact.folded`) and compared with the moment
+    path on the same phase. Both reach 104 dB; the stencil sets the limit, not the
+    projection. The move would cost time and buy nothing that test can show, so the main
+    oscillators stay where they are, and the coupled solver, which needs them on that path,
+    stays unused. Ticks with an effective rate above four were not compared.
+  Left as a plan: band-limiting what feeds SIDEBAND's multiplier.
 - Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all sixty-four slots, and

@@ -221,6 +221,7 @@ pub const SAW: u8 = 0           // 2 frac(phi) - 1
 pub const TRIANGLE: u8 = 1      // rising -1 to 1 on [0, ctl), falling on [ctl, 1)
 pub const PULSE: u8 = 2         // high while frac(phi) < ctl, times the gain
 pub const SINE: u8 = 3          // sin 2 pi phi
+pub const FOLDED: u8 = 4        // HELIX's folder on a sine: `ctl` carries drive, bias, level, high order, DC
 
 /// The waveform to project. `ctl` is the triangle's corner or the pulse's width as a polynomial
 /// across the tick, `gain` the pulse's amplitude; a balanced pulse has levels 2 (1 - d) and
@@ -236,6 +237,11 @@ pub struct Shape {
 
 pub fn saw() -> Shape { Shape { kind: SAW, ctl: level(0.5), gain: level(1.0), balanced: false } }
 pub fn sine() -> Shape { Shape { kind: SINE, ctl: level(0.5), gain: level(1.0), balanced: false } }
+/// A sine through HELIX's folder, as the main oscillator makes it. The five numbers ride in
+/// `ctl`'s coefficients; they are not a polynomial and are never moved to a part of a tick.
+pub fn folded(drive: f64, bias: f64, comp: f64, order: f64, dc: f64) -> Shape {
+    Shape { kind: FOLDED, ctl: unit([drive, bias, comp, order, dc, 0.0, 0.0, 0.0]), gain: level(1.0), balanced: false }
+}
 pub fn triangle(corner: PhasePoly) -> Shape { Shape { kind: TRIANGLE, ctl: corner, gain: level(1.0), balanced: false } }
 pub fn pulse(width: PhasePoly, gain: PhasePoly, balanced: bool) -> Shape { Shape { kind: PULSE, ctl: width, gain: gain, balanced: balanced } }
 
@@ -313,6 +319,12 @@ fn used(f: [f64; 16], most: u64) -> u64 {
 /// first stretch of the cycle (rising, for a triangle).
 fn wave_at(kind: u8, g: PhasePoly, ctl: PhasePoly, k: f64, first: bool, u: f64) -> f64 {
     if kind == SINE { return std.f64.sin(2.0 * std.f64.PI * g.eval(u)) }
+    if kind == FOLDED {
+        let sine = spacelab.cbspmp.fast_sin_cycles(g.eval(u))
+        let bent = (spacelab.dsp.helix_fold(ctl.c[0] * sine + ctl.c[1]) - ctl.c[4]) * ctl.c[2]
+        let thin = std.f64.clamp(bent * bent * bent * 4.0, -1.0, 1.0)
+        return bent + (thin - bent) * ctl.c[3]
+    }
     let x = g.eval(u) - k
     let s = ctl.eval(u)
     if first { -1.0 + 2.0 * x / s } else { 1.0 - 2.0 * (x - s) / (1.0 - s) }
@@ -369,6 +381,21 @@ fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]
     let br = Cuts { u: [0.0; 64], n: 0 }
     br.push(a)
     if shape.kind != SINE { level_crossings(g, a, b, mut br) }
+    if shape.kind == FOLDED && shape.ctl.c[0] > 1.0e-9 {
+        // The folder's curve has corners; the wave has one wherever the driven sine passes one.
+        // Each is a phase the oscillator passes: twice a cycle, either side of the crest.
+        for q in 0..20 {
+            let at = if q < 10 { spacelab.dsp.HELIX_KINKS[q] } else { -spacelab.dsp.HELIX_KINKS[q - 10] }
+            let sn = (at - shape.ctl.c[1]) / shape.ctl.c[0]
+            if !(sn > -1.0 && sn < 1.0) { continue }
+            let alpha = std.f64.asin(sn) / (2.0 * std.f64.PI)
+            let psi = g
+            psi.c[0] = g.c[0] - alpha
+            level_crossings(psi, a, b, mut br)
+            psi.c[0] = g.c[0] - (0.5 - alpha)
+            level_crossings(psi, a, b, mut br)
+        }
+    }
     if shape.kind == TRIANGLE || shape.kind == PULSE {
         let psi = g
         for k in 0..8 { psi.c[k] = psi.c[k] - ctl.c[k] }
@@ -410,6 +437,9 @@ fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]
             poly_piece(mut mu, pa, pb, f, used(f, 8), g.a, g.inv_l)
         } else if shape.kind == TRIANGLE {
             smooth(mut mu, pa, pb, max_rate(g, pa, pb) + 1.0, TRIANGLE, g, ctl, k, pm - k < ctl.eval(mid))
+        } else if shape.kind == FOLDED {
+            // between corners the folded wave is smooth, and as busy as the drive makes it
+            smooth(mut mu, pa, pb, max_rate(g, pa, pb) * std.f64.max(shape.ctl.c[0], 1.0), FOLDED, g, shape.ctl, 0.0, true)
         } else {
             smooth(mut mu, pa, pb, max_rate(g, pa, pb), SINE, g, ctl, 0.0, true)
         }

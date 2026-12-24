@@ -302,3 +302,64 @@ test "a saw under a moving level is the level times the saw, and a mix is the su
     project_saw_mix([h, h, h, h], [one, one, one, one], 1, 0.0, 1.0, mut second)
     for d in 0..16 { assert std.f64.abs(both[d] - faded[d] - second[d]) < 1.0e-13 }
 }
+
+const DEPTH: f64 = 3.0
+
+/// HELIX's main wave made on the exact path: full fold under through-zero FM, the same signal
+/// the moment path's test uses (carrier and modulator at 37 cycles in 1024 ticks, the frequency
+/// swinging to three times the carrier either way). Returns what lands between the harmonics
+/// against the strongest harmonic.
+fn folded_thru_zero_stray(stencil: bool) -> f64 {
+    let proj = spacelab.exco.projector()
+    let ring = spacelab.exco.ring()
+    let wave = folded(spacelab.dsp.HELIX_DRIVE, spacelab.dsp.HELIX_OFFSET, 1.0, 0.0, 0.0)
+    let wc = 37.0 / 1024.0
+    let t = spacelab.cbspmp.blank_tables()
+    t.build()
+    // the phase either glides in a straight line of frequency from tick to tick, or runs on
+    // the moment path's stencil, a cubic in frequency through four ticks' values
+    let clock = spacelab.cbspmp.blank_osc()
+    clock.seed(0.0, wc * 4.0)
+    let phi: f64 = 0.0
+    let before: f64 = wc * 4.0
+    let y: [f64; 1024] = [0.0; 1024]
+    for n in 0..3072u64 {
+        let w = wc * (1.0 + DEPTH * std.f64.cos(2.0 * std.f64.PI * (37 * n % 1024).to_f64() / 1024.0))
+        let mu: [f64; 16] = [0.0; 16]
+        if stencil {
+            let _ = clock.phases(t, w)
+            let _ = project_tick(one(unit(clock.course())), 1, wave, no_sync(), mut mu)
+        } else {
+            let end = project_tick(one(glide(phi, before, w)), 1, wave, no_sync(), mut mu)
+            phi = end - std.f64.floor(end)
+        }
+        before = w
+        let out = ring.push(proj, mu)
+        if n >= 2048 { y[n - 2048] = out }
+    }
+    let harmonic: f64 = 0.0
+    let between: f64 = 0.0
+    for bin in 1..214u64 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for n in 0..1024 {
+            let a = 2.0 * std.f64.PI * (bin * n % 1024).to_f64() / 1024.0
+            re += y[n] * std.f64.cos(a)
+            im += y[n] * std.f64.sin(a)
+        }
+        let size = std.f64.hypot(re, im) / 512.0
+        if bin % 37 == 0 { harmonic = std.f64.max(harmonic, size) } else { between = std.f64.max(between, size) }
+    }
+    assert harmonic > 0.02
+    between / harmonic
+}
+
+test "under through-zero FM the phase stencil, not the projection, sets how clean a folded wave is" {
+    // The same wave and the same projection on two phases. On a straight line of frequency
+    // from tick to tick the modulation itself is rebuilt 66 dB clean (5.2e-4); on the cubic
+    // stencil 104 dB (6.2e-6), which is also what the moment path reaches with the same stencil.
+    let glided = folded_thru_zero_stray(false)
+    let stencilled = folded_thru_zero_stray(true)
+    assert glided > 1.0e-4
+    assert stencilled < 1.5e-5
+}

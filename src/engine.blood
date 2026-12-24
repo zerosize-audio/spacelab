@@ -35,8 +35,8 @@ pub struct Voice {
     hx_pm: f64
     hx_p: f64
     hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
-    hx_mod: spacelab.cbspmp.Saw    // HELIX's modulation oscillator
-    pr_mod: spacelab.cbspmp.Saw    // PRISM's modulation oscillator
+    hx_mod: spacelab.cbspmp.Osc    // HELIX's modulation oscillator
+    pr_mod: spacelab.cbspmp.Osc    // PRISM's modulation oscillator
     hx_ring: spacelab.exco.Ring    // their last ticks, as moments on the way to samples
     pr_ring: spacelab.exco.Ring
     hx_w: f64                      // their frequency and HELIX's pulse width at the end of the last tick
@@ -339,8 +339,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.hx_pm = 0.0
     v.hx_p = 0.0
     v.hx_osc = spacelab.cbspmp.blank_osc()
-    v.hx_mod = spacelab.cbspmp.blank_saw()
-    v.pr_mod = spacelab.cbspmp.blank_saw()
+    v.hx_mod = spacelab.cbspmp.blank_osc()
+    v.pr_mod = spacelab.cbspmp.blank_osc()
     v.hx_ring = spacelab.exco.ring()
     v.pr_ring = spacelab.exco.ring()
     v.hx_w = 0.0
@@ -976,7 +976,11 @@ fn helix(mut v: Voice, s: Shared) {
         let exact = shape > 0.0 || sync != 0
         let projected: f64 = 0.0
         if exact {
-            let g = spacelab.cbexact.glide(v.hx_mod.phi_end, v.hx_w, w_mod)
+            // The modulator's phase runs on the same stencil as the main oscillator's, a cubic
+            // in frequency through four ticks: under FM a straight line of frequency from
+            // tick to tick leaves the modulation itself 66 dB clean, the stencil 104 dB.
+            v.hx_mod.step(w_mod)
+            let g = spacelab.cbexact.unit(v.hx_mod.course())
             let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
             if sync != 0 && !to_note {
                 // led by the main oscillator's phase as it truly ran over its last tick, not a straight
@@ -1001,8 +1005,7 @@ fn helix(mut v: Voice, s: Shared) {
             v.hx_mod.phi_end = end - std.f64.floor(end)
             if v.hx_warm < 32 { v.hx_warm = v.hx_warm + 1 }
         } else {
-            let ph = v.hx_mod.phi_end + 0.5 * (v.hx_w + w_mod)
-            v.hx_mod.phi_end = ph - std.f64.floor(ph)
+            v.hx_mod.step(w_mod)
             v.hx_warm = 0
         }
         let late = v.hx_dl[v.hx_dn]
@@ -1157,7 +1160,8 @@ fn prism(mut v: Voice, s: Shared) {
     } else {
         // saw, square and triangle projected exactly, with sync inside the tick
         if (hard || soft) && to_note && v.held == 1 && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
-        let g = spacelab.cbexact.glide(v.pr_mod.phi_end, v.pr_w, w_mod)
+        v.pr_mod.step(w_mod)
+        let g = spacelab.cbexact.unit(v.pr_mod.course())
         let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
         if (hard || soft) && !to_note {
             events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.pr_osc.course()); 8], 1, 0.0, true)
