@@ -111,8 +111,7 @@ pub struct Engine {
     voices: [Voice; 4]
     shared: Shared
     hb: [f64; 127]
-    ring_l: [f64; 128]
-    ring_r: [f64; 128]
+    ring_lr: [f64; 256]     // the decimator's delay line, left and right side by side: the two lanes
     ring_pos: u64
     meter: [f64; 2]         // output peak with decay, for the editor
     cad_phase: f64
@@ -320,8 +319,8 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     }
     for i in 0..HB_TAPS { e.hb[i] = e.hb[i] / sum }
     for i in 0..128 {
-        e.ring_l[i] = 0.0
-        e.ring_r[i] = 0.0
+        e.ring_lr[2 * i] = 0.0
+        e.ring_lr[2 * i + 1] = 0.0
     }
     e.init_patch()
     e.factory()
@@ -395,8 +394,8 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
 pub fn Engine.reset_voices(mut e: Engine) {
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
     for i in 0..128 {
-        e.ring_l[i] = 0.0
-        e.ring_r[i] = 0.0
+        e.ring_lr[2 * i] = 0.0
+        e.ring_lr[2 * i + 1] = 0.0
     }
     e.cad_phase = 0.0
 }
@@ -833,38 +832,52 @@ fn relay(mut v: Voice, s: Shared) {
 @inline
 fn arc(mut v: Voice, s: Shared) {
     let note_gate = v.out[O_RELAY_GATE_E]
-    for g in 0..4 {
-        let trig = if s.patched[I_ARC_TRIG_A + 3 * g] > 0 { v.inp[I_ARC_TRIG_A + 3 * g] } else { note_gate }
-        let high = trig > 2.5
-        let rising = high && v.arc_trig[g] <= 2.5
-        v.arc_trig[g] = trig
-        let trans = s.params[B_ARC_TRANS_A + 3 * g] > 0.5
-        let sust = s.params[B_ARC_SUST_A + 3 * g] > 0.5
-        let cycle = s.params[B_ARC_CYCLE_A + 3 * g] > 0.5
-        let enabled = trans || sust || cycle
-        if enabled && (rising || (cycle && v.arc_stage[g] == 0)) { v.arc_stage[g] = 1 }
-        let ta = spacelab.dsp.arc_time(s.params[K_ARC_ATTACK_A + 2 * g] + v.inp[I_ARC_ATK_A + 3 * g] / 10.0)
-        let td = spacelab.dsp.arc_time(s.params[K_ARC_DECAY_A + 2 * g] + v.inp[I_ARC_DEC_A + 3 * g] / 10.0)
-        if v.arc_stage[g] == 1 {
-            v.arc_env[g] = v.arc_env[g] + 1.0 / (ta * s.sr2)
-            if v.arc_env[g] >= 1.0 {
-                v.arc_env[g] = 1.0
-                v.arc_stage[g] = if sust && high { 2 } else { 3 }
-            }
-        } else if v.arc_stage[g] == 2 {
-            if !high { v.arc_stage[g] = 3 }
-        } else if v.arc_stage[g] == 3 {
-            v.arc_env[g] = v.arc_env[g] - 1.0 / (td * s.sr2)
-            if v.arc_env[g] <= 0.0 {
-                v.arc_env[g] = 0.0
-                v.arc_stage[g] = 0
-                v.arc_end[g] = (0.001 * s.sr2).to_u64()
+    // The four generators go two at a time. Which way each one is moving is a decision, taken
+    // for each by itself; the move, and holding it between nothing and full, is done for both
+    // lanes at once.
+    for pair in 0..2 {
+        let step: [f64; 2] = [0.0; 2]
+        let highs: [bool; 2] = [false; 2]
+        let susts: [bool; 2] = [false; 2]
+        for lane in 0..2 {
+            let g = 2 * pair + lane
+            let trig = if s.patched[I_ARC_TRIG_A + 3 * g] > 0 { v.inp[I_ARC_TRIG_A + 3 * g] } else { note_gate }
+            let high = trig > 2.5
+            let rising = high && v.arc_trig[g] <= 2.5
+            v.arc_trig[g] = trig
+            let trans = s.params[B_ARC_TRANS_A + 3 * g] > 0.5
+            let sust = s.params[B_ARC_SUST_A + 3 * g] > 0.5
+            let cycle = s.params[B_ARC_CYCLE_A + 3 * g] > 0.5
+            let enabled = trans || sust || cycle
+            if enabled && (rising || (cycle && v.arc_stage[g] == 0)) { v.arc_stage[g] = 1 }
+            highs[lane] = high
+            susts[lane] = sust
+            if v.arc_stage[g] == 1 {
+                step[lane] = 1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_ATTACK_A + 2 * g] + v.inp[I_ARC_ATK_A + 3 * g] / 10.0) * s.sr2)
+            } else if v.arc_stage[g] == 3 {
+                step[lane] = -1.0 / (spacelab.dsp.arc_time(s.params[K_ARC_DECAY_A + 2 * g] + v.inp[I_ARC_DEC_A + 3 * g] / 10.0) * s.sr2)
             }
         }
-        let level = if g == 1 { s.params[K_ARC_LEVEL_B] } else if g == 3 { s.params[K_ARC_LEVEL_D] } else { 1.0 }
-        v.out[O_ARC_OUT_A + 2 * g] = 10.0 * v.arc_env[g] * level
-        v.out[O_ARC_END_A + 2 * g] = if v.arc_end[g] > 0 { 10.0 } else { 0.0 }
-        if v.arc_end[g] > 0 { v.arc_end[g] = v.arc_end[g] - 1 }
+        let moved = std.simd.f64x2.clamp(std.simd.f64x2.add(std.simd.f64x2.load_slice(v.arc_env, 2 * pair), std.simd.f64x2.from_array(step)), 0.0, 1.0)
+        std.simd.f64x2.store_slice(moved, mut v.arc_env, 2 * pair)
+        let levels = std.simd.f64x2.from_array([1.0, if pair == 0 { s.params[K_ARC_LEVEL_B] } else { s.params[K_ARC_LEVEL_D] }])
+        let volts = std.simd.f64x2.mul(std.simd.f64x2.mul(std.simd.f64x2.splat(10.0), moved), levels)
+        for lane in 0..2 {
+            let g = 2 * pair + lane
+            if v.arc_stage[g] == 1 {
+                if v.arc_env[g] >= 1.0 { v.arc_stage[g] = if susts[lane] && highs[lane] { 2 } else { 3 } }
+            } else if v.arc_stage[g] == 2 {
+                if !highs[lane] { v.arc_stage[g] = 3 }
+            } else if v.arc_stage[g] == 3 {
+                if v.arc_env[g] <= 0.0 {
+                    v.arc_stage[g] = 0
+                    v.arc_end[g] = (0.001 * s.sr2).to_u64()
+                }
+            }
+            v.out[O_ARC_OUT_A + 2 * g] = std.simd.f64x2.lane(volts, lane)
+            v.out[O_ARC_END_A + 2 * g] = if v.arc_end[g] > 0 { 10.0 } else { 0.0 }
+            if v.arc_end[g] > 0 { v.arc_end[g] = v.arc_end[g] - 1 }
+        }
     }
     // Quadrature: a trigger on the first generator of a pair walks both through four stages.
     for p in 0..2 {
@@ -1055,6 +1068,21 @@ fn helix(mut v: Voice, s: Shared) {
     }
 }
 
+/// `scan` at two quadrature points at once. The place in the bank and the blend between its two
+/// neighbouring entries are worked in lanes; the entries themselves are fetched by index, one
+/// lane after the other, since the library has no gather.
+@inline fn scan2(s: Shared, bank: u64, pos: f64, width: f64, sines: simd<f64, 2>) -> simd<f64, 2> {
+    let at = std.simd.f64x2.mul(std.simd.f64x2.add(std.simd.f64x2.splat(clamp01(pos)), std.simd.f64x2.mul(std.simd.f64x2.mul(std.simd.f64x2.splat(0.5), std.simd.f64x2.add(sines, std.simd.f64x2.splat(1.0))), std.simd.f64x2.splat(0.01 + 0.5 * width))), std.simd.f64x2.splat(1023.0))
+    let a0 = std.simd.f64x2.lane(at, 0)
+    let a1 = std.simd.f64x2.lane(at, 1)
+    let i0 = a0.to_u64() % 1024
+    let i1 = a1.to_u64() % 1024
+    let low = std.simd.f64x2.from_array([s.ptab[bank * 1024 + i0], s.ptab[bank * 1024 + i1]])
+    let high = std.simd.f64x2.from_array([s.ptab[bank * 1024 + (i0 + 1) % 1024], s.ptab[bank * 1024 + (i1 + 1) % 1024]])
+    let part = std.simd.f64x2.sub(at, std.simd.f64x2.from_array([std.f64.floor(a0), std.f64.floor(a1)]))
+    std.simd.f64x2.add(low, std.simd.f64x2.mul(std.simd.f64x2.sub(high, low), part))
+}
+
 /// `shaping` on two values at once, one in each lane: the same formulas.
 @inline fn shaping2(side: u64, choice: u64, x: simd<f64, 2>) -> simd<f64, 2> {
     let x2 = std.simd.f64x2.mul(x, x)
@@ -1161,14 +1189,12 @@ fn prism(mut v: Voice, s: Shared) {
     let phases = v.pr_osc.phases(s.cb, (f + fm) / s.sr2)
     v.pr_p = v.pr_osc.phi_end
     let vals: [f64; 12] = [0.0; 12]
-    // two quadrature points at a time, one in each lane; a scan bank is read a point at a time
+    // two quadrature points at a time, one in each lane
     for pair in 0..6 {
         let sines = spacelab.cbspmp.fast_sin_cycles2(phases[2 * pair], phases[2 * pair + 1])
         let driven = std.simd.f64x2.mul(std.simd.f64x2.splat(gain), sines)
-        let s0 = std.simd.f64x2.lane(sines, 0)
-        let s1 = std.simd.f64x2.lane(sines, 1)
-        let a = if ta >= 5 { std.simd.f64x2.from_array([scan(s, ta - 5, pos_a, warp, s0), scan(s, ta - 5, pos_a, warp, s1)]) } else { shaping2(0, ta, driven) }
-        let b = if tb >= 5 { std.simd.f64x2.from_array([scan(s, tb - 5, pos_b, warp, s0), scan(s, tb - 5, pos_b, warp, s1)]) } else { shaping2(1, tb, driven) }
+        let a = if ta >= 5 { scan2(s, ta - 5, pos_a, warp, sines) } else { shaping2(0, ta, driven) }
+        let b = if tb >= 5 { scan2(s, tb - 5, pos_b, warp, sines) } else { shaping2(1, tb, driven) }
         std.simd.f64x2.store_slice(std.simd.f64x2.add(a, std.simd.f64x2.mul(std.simd.f64x2.sub(b, a), std.simd.f64x2.splat(morph))), mut vals, 2 * pair)
     }
     let raw = v.pr_osc.put(s.cb, vals)
@@ -1864,22 +1890,21 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                     e.voices[vi].out[O_DOCK_MON_R] = vr * monitor
                 }
             }
-            e.ring_l[e.ring_pos] = l
-            e.ring_r[e.ring_pos] = r
+            e.ring_lr[2 * e.ring_pos] = l
+            e.ring_lr[2 * e.ring_pos + 1] = r
             e.ring_pos = (e.ring_pos + 1) % 128
             if half == 1 {
-                let al: f64 = 0.0
-                let ar: f64 = 0.0
-                // Only the centre tap and the even-indexed taps are non-zero.
+                // Only the centre tap and the even-indexed taps are non-zero. Left and right are
+                // the two lanes of each product.
                 let mid = (e.ring_pos + 127 - 63) % 128
-                al = e.hb[63] * e.ring_l[mid]
-                ar = e.hb[63] * e.ring_r[mid]
+                let both = std.simd.f64x2.mul(std.simd.f64x2.splat(e.hb[63]), std.simd.f64x2.load_slice(e.ring_lr, 2 * mid))
                 for k2 in 0..64 {
                     let k = 2 * k2
                     let idx = (e.ring_pos + 127 - k) % 128
-                    al = al + e.hb[k] * e.ring_l[idx]
-                    ar = ar + e.hb[k] * e.ring_r[idx]
+                    both = std.simd.f64x2.add(both, std.simd.f64x2.mul(std.simd.f64x2.splat(e.hb[k]), std.simd.f64x2.load_slice(e.ring_lr, 2 * idx)))
                 }
+                let al = std.simd.f64x2.lane(both, 0)
+                let ar = std.simd.f64x2.lane(both, 1)
                 // 5 V is full scale; leave 6 dB of headroom for four voices, then limit.
                 let ol = limit(al * 0.1)
                 let or_ = limit(ar * 0.1)

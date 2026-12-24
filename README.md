@@ -177,21 +177,24 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- The four voices as lanes of one, and SIMD where Blood's vector library cannot express the
-  work. SIMD (`std.simd.f64x2`: NEON on Apple Silicon, SSE2 on x86-64) is used inside a voice,
-  two lanes at a time: the sine and the folder at pairs of HELIX's quadrature points and its
-  gathering of moments; PRISM's sine and table shaping at pairs of points; the projection of a
-  smooth stretch of wave; the moment ring's weighted sum; the `tanh` at the four nodes of the
-  gate filter's step; FLUX's two filters; SIDEBAND's two all-pass chains and its quadrature
-  pair of sines; DOCK's left and right pan gains. Measured against the build before it on the
-  same x86-64 machine, the four-voice test executes 14.5% fewer instructions and runs about
-  11% faster, and the rendered audio is the same sample for sample. The compiler was already
-  turning the plain loops into vector code, and one loop (the oscillator's ring) went back to
-  plain because the explicit form was slower. Not in lanes: ARC's envelopes and the exact-event
-  paths, which are state machines that branch per generator (`std.simd` has no lane-wise
-  comparison to build masks from); PRISM's scan banks and the patch routing, which read and
-  add through indices (it has no gather or scatter); and the voices themselves, each of which
-  takes its own branches through every module.
+- The four voices as lanes of one, and the patch routing in lanes. SIMD (`std.simd.f64x2`:
+  NEON on Apple Silicon, SSE2 on x86-64) is used inside a voice and in the output stage, two
+  lanes at a time: the sine and the folder at pairs of HELIX's quadrature points and its
+  gathering of moments; PRISM's sine, table shaping and scan banks at pairs of points; the
+  projection of a smooth stretch of wave; the moment ring's weighted sum; the `tanh` at the
+  four nodes of the gate filter's step; FLUX's two filters; SIDEBAND's two all-pass chains and
+  its quadrature pair of sines; ARC's envelope moves, generators in pairs; DOCK's left and
+  right pan gains; and the decimator, left and right as the lanes. Measured against the build
+  before it on the same x86-64 machine, the four-voice test executes 15.5% fewer instructions
+  and runs about 15% faster, and the rendered audio is the same sample for sample. The
+  compiler was already turning the plain loops into vector code, and one loop (the
+  oscillator's ring) went back to plain because the explicit form was slower. Where a part
+  decides something for each lane (which way an envelope moves, which table entry a scan
+  reads), the decision is taken a lane at a time and the arithmetic in lanes: `std.simd` has
+  no lane-wise comparison and no gather. The routing is left as it is for that reason: it
+  only adds one indexed value to another, cable by cable, and there is no arithmetic to put in
+  lanes. The voices are not lanes of one because each takes its own branches through every
+  module; that would be a restructuring of the engine.
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.
