@@ -1064,6 +1064,8 @@ pub fn editor_frame(mut st: State) -> u64 {
         slot: slot,
         slot_used: st.engine.slot_used[slot] == 1,
         slot_factory: st.engine.slot_factory[slot] == 1,
+        used: st.engine.slot_used,
+        factory: st.engine.slot_factory,
         voices: 1 + (std.f64.clamp(st.engine.param(spacelab.engine.K_VECTOR_VOICES), 0.0, 1.0) * 3.0 + 0.5).to_u64(),
     }
     provide { std.Unsafe } { st.editor.compose(st.engine.shared, live) }

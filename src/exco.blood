@@ -1014,13 +1014,17 @@ pub fn Ring.push(mut r: Ring, p: Projector, m: [f64; 16]) -> f64 {
         top = top - 1
     }
     for d in 0..top { r.m[slot * 16 + d] = m[d] }
+    // Two moments are weighed at a time, so an odd count is made even with a zero.
+    if top % 2 == 1 { r.m[slot * 16 + top] = 0.0 }
     r.top[slot] = top.to_u8()
     r.pos = (slot + 1) % 32
-    let sum: f64 = 0.0
+    let sum = std.simd.f64x2.splat(0.0)
     for lag in 0..32 {
         let at = (r.pos + 63 - lag) & 31
-        let n = r.top[at].to_u64()
-        for d in 0..n { sum += r.m[at * 16 + d] * p.table[lag * 16 + d] }
+        let pairs = (r.top[at].to_u64() + 1) / 2
+        for d in 0..pairs {
+            sum = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(r.m, at * 16 + 2 * d), std.simd.f64x2.load_slice(p.table, lag * 16 + 2 * d), sum)
+        }
     }
-    sum
+    std.simd.f64x2.reduce_add(sum)
 }

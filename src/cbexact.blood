@@ -326,23 +326,32 @@ fn smooth(mut mu: [f64; 16], a: f64, b: f64, rate: f64, kind: u8, g: PhasePoly, 
     let short = rate * step <= 0.07
     let points: u64 = if short { 6 } else { 16 }
     let moments: u64 = if short { 10 } else { 16 }
+    // Two quadrature points at a time, one in each lane: the recurrence that builds the Legendre
+    // polynomials runs along the moments, so the lanes go across the points.
+    let pairs = points / 2
+    let sums: [f64; 32] = [0.0; 32]
     for i in 0..parts {
         let c = a + (i.to_f64() + 0.5) * step
         let h = 0.5 * step
-        for q in 0..points {
-            let u = c + h * (if short { HX[q] } else { GX[q] })
-            let wf = h * (if short { HW[q] } else { GW[q] }) * wave_at(kind, g, ctl, k, first, u)
-            let x = 2.0 * u - 1.0
-            let below: f64 = 0.0
-            let here: f64 = 1.0
+        for q in 0..pairs {
+            let u0 = c + h * (if short { HX[2 * q] } else { GX[2 * q] })
+            let u1 = c + h * (if short { HX[2 * q + 1] } else { GX[2 * q + 1] })
+            let w0 = h * (if short { HW[2 * q] } else { GW[2 * q] }) * wave_at(kind, g, ctl, k, first, u0)
+            let w1 = h * (if short { HW[2 * q + 1] } else { GW[2 * q + 1] }) * wave_at(kind, g, ctl, k, first, u1)
+            let wf = std.simd.f64x2.from_array([w0, w1])
+            let x = std.simd.f64x2.from_array([2.0 * u0 - 1.0, 2.0 * u1 - 1.0])
+            let below = std.simd.f64x2.splat(0.0)
+            let here = std.simd.f64x2.splat(1.0)
             for d in 0..moments {
-                mu[d] += wf * here
-                let next = GROW[d] * x * here - KEEP[d] * below
+                let got = spacelab.cbspmp.madd(wf, here, std.simd.f64x2.load_slice(sums, 2 * d))
+                std.simd.f64x2.store_slice(got, mut sums, 2 * d)
+                let next = std.simd.f64x2.sub(std.simd.f64x2.mul(std.simd.f64x2.mul(std.simd.f64x2.splat(GROW[d]), x), here), std.simd.f64x2.mul(std.simd.f64x2.splat(KEEP[d]), below))
                 below = here
                 here = next
             }
         }
     }
+    for d in 0..moments { mu[d] += sums[2 * d] + sums[2 * d + 1] }
 }
 
 fn max_rate(g: PhasePoly, a: f64, b: f64) -> f64 {

@@ -80,10 +80,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - State: every control, every cable, sixty-four preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
-- Fifty factory presets in sixty-four slots. To change preset, click the display at the upper
-  right of the case: its left half steps to the previous preset and its right half to the next,
-  and it shows the slot's number and the preset's name. RELAY's PREV and NEXT buttons do the
-  same, its PRESET knob picks a slot and RECALL loads it. Slots 1 to 25 are played from the keys (folded
+- Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
+  right of the case shows the slot's number and the preset's name. Its arrows step to the
+  previous and the next preset; a click on the name opens the list of all sixty-four slots, and
+  a click on a row loads that slot. RELAY's PREV and NEXT buttons step too, its PRESET knob
+  picks a slot, RECALL loads it and STORE keeps the panel in it; stored slots are saved with the
+  host's project. The host's own preset browser does not list them yet. Slots 1 to 25 are played from the keys (folded
   basses and leads, FM bells, wavetable pads, shifted and ring-modulated voices, layers, noise)
   and slots 26 to 50 play by themselves (sequences, two-sequencer patterns, random walks, drones,
   cycling envelopes). A preset holds the controls, the cables and CADENCE's sequences. Tests
@@ -175,6 +177,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
+- SIMD beyond four inner loops. The moment ring's weighted sum, the oscillator's ring and its
+  gathering of moments, and the projection of a smooth stretch of wave run two lanes at a time
+  (`std.simd.f64x2`: NEON on Apple Silicon, SSE2 on x86-64), which takes a quarter off the
+  instructions the four-voice test executes. The sine and the folder at each quadrature point
+  are still worked one point at a time, the filters are not vectorised, and the four voices
+  are not run as lanes of one.
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.
