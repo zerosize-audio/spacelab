@@ -269,10 +269,15 @@ test "a fast pole is followed in as many steps as it needs" {
     assert std.f64.abs(y - (1.0 - std.f64.exp(-2.0))) < 2.0e-9
     let rough = std.f64.abs(coarse.tick(c, 1.0, ctl) - (1.0 - std.f64.exp(-2.0)))
     assert rough > 1.0e-7
-    // a wider allowance takes fewer steps
+    // A wider allowance would take three steps, but they would not be accurate enough: the
+    // check has measured what this filter needs and the pace follows it. With the check off
+    // the three stand.
     f.set_max_angle(1.0)
     let _ = f.hear(c, e, ctl)
-    assert f.steps == 3
+    assert f.steps > 3
+    f.set_max_error(1.0e301)
+    let _ = f.hear(c, e, ctl)
+    assert f.steps == 3 && f.halved == 0
 }
 
 test "a hot, fast, resonant filter stays finite however hard the steps are" {
@@ -484,4 +489,59 @@ test "an offset cell bends a sine to one side and still rests at zero" {
     }
     assert std.f64.abs(means[0]) < 1.0e-3
     assert std.f64.abs(means[1]) > 1.0e-2
+}
+
+/// One tick of a loud, resonant filter from rest, and how far its capacitors end from a run in
+/// steps a twentieth as long.
+fn worst_error(check: bool) -> f64 {
+    let c = default_circuit()
+    let ctl = Controls { pole: [0.9, 0.7, 0.8, 0.6], resonance: 3.5, mix: LOW_PASS_24 }
+    let fine = filter([LOW; 4])
+    fine.w_prev = ctl.pole
+    fine.set_max_angle(0.05)
+    let f = filter([LOW; 4])
+    f.w_prev = ctl.pole
+    f.set_max_angle(1.0)
+    if !check { f.set_max_error(1.0e301) }
+    let e = excitation()
+    let m: [f64; 16] = [0.0; 16]
+    let worst: f64 = 0.0
+    for n in 0..6 {
+        e.clear()
+        e.add_smooth([if n == 0 { 0.0 } else { 3.0 }, if n == 0 { 3.0 } else { -1.0 }, 0.4, -0.2])
+        fine.walk(c, e, ctl, mut m)
+        f.walk(c, e, ctl, mut m)
+        for p in 0..4 { worst = std.f64.max(worst, std.f64.abs(f.v[p] - fine.v[p])) }
+    }
+    worst
+}
+
+test "checked steps are as accurate as asked, and unchecked ones are not" {
+    // The tolerance is a ten-millionth of the circuit's smallest level, 0.35: 3.5e-8 a step.
+    let checked = worst_error(true)
+    let loose = worst_error(false)
+    assert checked < 2.0e-7
+    assert loose > 10.0 * checked
+}
+
+test "nonsense does not pass the check, and the truth does" {
+    let c = default_circuit()
+    let still = Line { mid: 1.0, half: 0.0 }
+    let note = StepNote { poles: [LOW; 4], start: [0.0; 4], nodes: [0.0; 16], wave: [0.0; 4], gain: Line { mid: c.input_ceiling, half: 0.0 },
+        loop_gain: Line { mid: -2.0, half: 0.0 }, turn: [Line { mid: 0.3, half: 0.0 }; 4], hold: [still; 4], offset: [0.0; 4] }
+    // at rest with no input, staying at rest is the solution
+    let rest = judge(c, note, 3.5e-8)
+    assert rest.accurate && rest.bound < 1.0e-12
+    // capacitors that jump to half a volt and sit there are not
+    for i in 0..16 { note.nodes[i] = 0.5 }
+    let wrong = judge(c, note, 3.5e-8)
+    assert !wrong.accurate && wrong.bound > 1.0e-3
+}
+
+test "the fifth root is within a hundredth" {
+    let xs: [f64; 5] = [1.0e-9, 0.03, 1.0, 32.0, 7.0e11]
+    for i in 0..5 {
+        let r = fifth_root(xs[i])
+        assert std.f64.abs(r * r * r * r * r / xs[i] - 1.0) < 0.05
+    }
 }

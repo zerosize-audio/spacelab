@@ -1,0 +1,353 @@
+/// The check that every step of EXCO's filter has to pass: its curves are close to the circuit's
+/// exact solution. A scalar port of src/series.rs and src/check.rs of
+/// github.com/zerosize-audio/exco (MIT OR Apache-2.0, Zerosize Audio).
+///
+/// A step's result is a curve for each capacitor, the quartic through its start and its four
+/// nodes. Put into the circuit's equations, the curves give the currents along the whole step as
+/// power series. How far a curve's slope is from its current is then a polynomial too, and what
+/// that adds up to bounds the error, once the ways are counted in which the poles pass errors on
+/// to each other. Nothing here depends on how the curves were found. The original proves the
+/// bound in Lean; this port keeps its arithmetic and its names.
+///
+/// Time runs from -1 at the start of a step to 1 at its end.
+namespace spacelab.exco
+
+/// Terms a series keeps: up to the sixth power.
+const TERMS: u64 = 7
+/// How far `tanh` here is from the real one at most, as a part of its value.
+const TANH_ERROR: f64 = 1.0e-10
+
+/// `sum c[i] z^i`, and what it may be wrong by anywhere in the step.
+@repr(C)
+@derive(Copy)
+struct Series {
+    c: [f64; 7]
+    r: f64
+}
+
+/// Something that moves in a straight line: its value in the middle of the step, and half its change.
+@repr(C)
+@derive(Copy)
+pub struct Line {
+    mid: f64
+    half: f64
+}
+
+fn exact(terms: [f64; 5]) -> Series {
+    let s = Series { c: [0.0; 7], r: 0.0 }
+    for i in 0..5 { s.c[i] = terms[i] }
+    s
+}
+
+/// `(share * a + other) * scale`, where `other` is exact.
+fn mixed(a: Series, share: f64, other: [f64; 5], scale: f64) -> Series {
+    let s = a
+    for i in 0..7 {
+        s.c[i] = s.c[i] * share
+        if i < 5 { s.c[i] = s.c[i] + other[i] }
+        s.c[i] = s.c[i] * scale
+    }
+    s.r = a.r * std.f64.abs(share * scale)
+    s
+}
+
+/// `a` times a control. The highest power is dropped and counted as an error.
+fn ramped(a: Series, line: Line) -> Series {
+    let s = a
+    s.c[0] = a.c[0] * line.mid
+    for i in 1..7 { s.c[i] = line.half * a.c[i - 1] + a.c[i] * line.mid }
+    s.r = (std.f64.abs(line.mid) + std.f64.abs(line.half)) * a.r + std.f64.abs(line.half * a.c[6])
+    s
+}
+
+/// The series of `t = tanh u` as it grows: `q` is that of `1 - t^2`, and `rate` that of `u'`.
+@repr(C)
+@derive(Copy)
+struct Growing {
+    t: [f64; 7]
+    q: [f64; 7]
+    rate: [f64; 7]
+}
+
+fn growing(first: f64) -> Growing {
+    let g = Growing { t: [0.0; 7], q: [0.0; 7], rate: [0.0; 7] }
+    g.t[0] = first
+    g.q[0] = 1.0 - first * first
+    g
+}
+
+/// Term `i` of `t` from the terms before: term `i - 1` of `(1 - t^2) u'`, over `i`. What the
+/// newest term of `u'` adds is left out if it is not `known`.
+fn Growing.next(g: Growing, i: u64, known: bool) -> f64 {
+    let share = 1.0 / i.to_f64()
+    if i == 1 { return if known { g.rate[0] * g.q[0] } else { 0.0 } }
+    if i == 2 && !known { return g.rate[0] * share * g.q[1] }
+    let old: f64 = if known { g.q[0] * g.rate[i - 1] } else { g.q[1] * g.rate[i - 2] }
+    let top = if known { i - 1 } else { i - 2 }
+    // from the newest of the older terms down to the first
+    let j: u64 = top
+    loop {
+        if j <= 1 { break }
+        j = j - 1
+        old = g.rate[j] * g.q[i - 1 - j] + old
+    }
+    g.rate[0] * share * g.q[i - 1] + old * share
+}
+
+/// Notes term `i` of `t`, and that of `q`.
+fn Growing.grow(mut g: Growing, i: u64, t: f64) {
+    g.t[i] = t
+    if i == 6 { return }
+    let twice = g.t[0] + g.t[0]
+    if i == 1 {
+        g.q[1] = -(twice * t)
+        return
+    }
+    let middle = g.t[i / 2] * g.t[i - i / 2]
+    let old: f64 = if i % 2 == 0 { middle } else { middle + middle }
+    for j in 1..((i - 1) / 2) { old = (g.t[j] + g.t[j]) * g.t[i - j] + old }
+    if i % 2 == 0 && i > 2 {
+        let j = i / 2 - 1
+        old = (g.t[j] + g.t[j]) * g.t[i - j] + old
+    }
+    g.q[i] = -(twice * t + old)
+}
+
+/// How far `t` strays from `tanh u`.
+fn Growing.strays(g: Growing) -> f64 {
+    // sizes[i]: the sum of |t[j]| from j = i up; rates[i] the same of the first six of `rate`
+    let sizes: [f64; 7] = [0.0; 7]
+    sizes[6] = std.f64.abs(g.t[6])
+    for q in 0..6 { sizes[5 - q] = sizes[6 - q] + std.f64.abs(g.t[5 - q]) }
+    let rates: [f64; 6] = [0.0; 6]
+    rates[5] = std.f64.abs(g.rate[5])
+    for q in 0..5 { rates[4 - q] = rates[5 - q] + std.f64.abs(g.rate[4 - q]) }
+    let over: f64 = std.f64.abs(g.t[0]) * sizes[6]
+    for i in 1..7 { over += std.f64.abs(g.t[i]) * sizes[6 - i] }
+    let rest: f64 = std.f64.abs(g.q[1]) * rates[5]
+    for i in 2..6 { rest += std.f64.abs(g.q[i]) * rates[6 - i] }
+    let cut = (rates[0] * over + rest) / 7.0
+    let own = std.f64.abs(g.t[0]) * TANH_ERROR
+    // Errors grow by up to exp(8 x) with this x, which is below (1 + x + x^2)^8 for x <= 1. Any
+    // more is out of the question.
+    let x = (1.0 + sizes[0]) * rates[0] * 0.125
+    let g2 = 1.0 + x + x * x
+    let g4 = g2 * g2
+    let g8 = g4 * g4
+    let excess = std.f64.max(x - 1.0, 0.0) * 1.0e30
+    (own + cut) * (g8 * g8) + excess
+}
+
+/// `tanh u`
+fn saturated(u: Series) -> Series {
+    let g = growing(tanh(u.c[0]))
+    for j in 1..7 { g.rate[j - 1] = u.c[j] * j.to_f64() }
+    for i in 1..7 {
+        let term = g.next(i, true)
+        g.grow(i, term)
+    }
+    Series { c: g.t, r: g.strays() + u.r }
+}
+
+/// Solves `y + k tanh y = x` for `k >= 0` by Newton's method from below, which does not overshoot.
+fn root(x: f64, k: f64) -> f64 {
+    let size = std.f64.abs(x)
+    let least = std.f64.max(size / (1.0 + k), size - k)
+    let y: f64 = least
+    for it in 0..12 {
+        let t = tanh(y)
+        let next = std.f64.max(y + (size - y - k * t) / (k * (1.0 - t * t) + 1.0), least)
+        let moved = next - y
+        y = next
+        if moved < 3.0e-6 { break }
+    }
+    if x < 0.0 { -y } else { y }
+}
+
+/// `tanh y` where `y + k tanh y = x`, with a `k` that is never negative.
+fn looped(x: Series, k: Line) -> Series {
+    let y0 = root(x.c[0], k.mid)
+    let g = growing(tanh(y0))
+    let miss = std.f64.abs(k.mid * g.t[0] + y0 - x.c[0])
+    // both sides have the next term of `y` in them
+    let share = 1.0 / (k.mid * g.q[0] + 1.0)
+    for i in 1..7 {
+        let known = g.next(i, false)
+        let y = (x.c[i] - k.half * g.t[i - 1] - k.mid * known) * share
+        g.rate[i - 1] = y * i.to_f64()
+        g.grow(i, g.q[0] * y + known)
+    }
+    let own = g.strays()
+    let most = std.f64.abs(k.mid) + std.f64.abs(k.half)
+    Series { c: g.t, r: own + (miss + std.f64.abs(k.half * g.t[6]) + most * own + x.r) }
+}
+
+/// The powers of the time in the step, from its start and nodes: the quartic through five values,
+/// as that through their differences from the first. `CURVE[i * 4 + j]`: power, then node.
+const CURVE: [f64; 20] = [-0.6648721454872037, 0.8974387669983266, 0.44204102832385983, -0.04960764983498257,
+    0.10721484763523989, -1.742234191045094, 1.7422341910450938, -0.10721484763523983,
+    6.5242175334931165, -3.849883748604345, 0.7040936381403216, 0.3715725769709049,
+    -0.9275675085048674, 2.3494311759443818, -2.3494311759443813, 0.9275675085048676,
+    -6.67969804887554, 3.5596419665053065, -1.75333165136347, 0.49838773373370565]
+
+/// Bounds of the integrals from the step's start of `M z^k`, where `M` is the quartic with its
+/// roots at the nodes, and of `z^k`.
+const UNSEEN: [f64; 3] = [0.019, 0.0135, 0.013]
+const SEEN: [f64; 4] = [2.0, 0.5, 2.0 / 3.0, 0.25]
+
+/// The most that a mismatch adds up to on the way through a step. The method makes it zero at
+/// the nodes; divided by the quartic that has its roots there, it leaves a remainder that shows
+/// how far the iteration was from its end. The rest adds up to little.
+fn drift(m: [f64; 7]) -> f64 {
+    // M = z^4 - 6/7 z^2 + 3/35
+    let a = 6.0 / 7.0
+    let b = -3.0 / 35.0
+    let quotient: [f64; 3] = [m[6] * a + m[4], m[5], m[6]]
+    let remainder: [f64; 4] = [quotient[0] * b + m[0], quotient[1] * b + m[1], quotient[2] * b + (quotient[0] * a + m[2]), quotient[1] * a + m[3]]
+    let sum: f64 = std.f64.abs(remainder[0]) * SEEN[0]
+    for i in 1..4 {
+        sum += std.f64.abs(remainder[i]) * SEEN[i]
+        sum += std.f64.abs(quotient[i - 1]) * UNSEEN[i - 1]
+    }
+    sum
+}
+
+/// What the check needs to know about a step.
+@repr(C)
+@derive(Copy)
+pub struct StepNote {
+    poles: [u8; 4]
+    start: [f64; 4]         // each capacitor at the start,
+    nodes: [f64; 16]        // and at the nodes: nodes[p * 4 + j]
+    wave: [f64; 4]          // the input as a cubic of the step's time, in units of its stage's ceiling
+    gain: Line              // gain of the input stage, times its ceiling
+    loop_gain: Line         // gain of the loop, with its sign
+    turn: [Line; 4]         // how far each pole turns in the step
+    hold: [Line; 4]         // what pitch hold makes of that
+    offset: [f64; 4]
+}
+
+/// What comes out of a pole for its input and its capacitor's voltage.
+fn passes(kind: u8, input: f64, v: f64) -> f64 { if kind == LOW { v } else if kind == HIGH { input - v } else { input } }
+
+/// What errors of the input and of the voltage come to behind the pole.
+fn spreads(kind: u8, input: f64, v: f64) -> f64 { if kind == LOW { v } else { input + v } }
+
+/// The result of the check: whether every capacitor is within the tolerance of the exact
+/// solution that starts where the step does, at every instant of the step, and the bound on
+/// the error, which means something only if it passes.
+@repr(C)
+@derive(Copy)
+pub struct Verdict {
+    accurate: bool
+    bound: f64
+}
+
+pub fn judge(c: Circuit, n: StepNote, tolerance: f64) -> Verdict {
+    let h = c.headroom
+    // The capacitors' voltages, as polynomials of the time: curves[i * 4 + p].
+    let curves: [f64; 20] = [0.0; 20]
+    for p in 0..4 {
+        for i in 0..5 {
+            let acc: f64 = 0.0
+            for j in 0..4 { acc += (n.nodes[p * 4 + j] - n.start[p]) * CURVE[i * 4 + j] }
+            curves[i * 4 + p] = acc
+        }
+        curves[p] += n.start[p]
+    }
+    // What the loop gets from the input stage, and the tanh of the resonance amplifier's angle.
+    // The amplifier hears the last pole, less its share of the input; where no low-pass stands in
+    // the loop, part of that is the loop's input itself.
+    let through = direct(n.poles)
+    let back: [f64; 5] = [0.0; 5]
+    for i in 0..5 {
+        let y: f64 = 0.0
+        for p in 0..4 { y = passes(n.poles[p], y, curves[i * 4 + p]) }
+        back[i] = y
+    }
+    let wave = exact([n.wave[0], n.wave[1], n.wave[2], n.wave[3], 0.0])
+    let input = ramped(saturated(wave), n.gain)
+    let share = (if through { 1.0 } else { 0.0 }) - c.compensation
+    let angle = mixed(input, share, back, 1.0 / c.feedback_ceiling)
+    let amplifier: Series = if through {
+        // y + k tanh y = x in units of the amplifier's ceiling, with k the loop's gain turned round
+        looped(angle, Line { mid: std.f64.max(-n.loop_gain.mid, 0.0), half: -n.loop_gain.half })
+    } else { saturated(angle) }
+    // the loop's input
+    let into = ramped(amplifier, Line { mid: n.loop_gain.mid * c.feedback_ceiling, half: n.loop_gain.half * c.feedback_ceiling })
+    into.r = into.r + input.r
+    // Each pole's own error: what its current's series leaves out, and how far the curve's slope
+    // is from the current.
+    let own: [f64; 4] = [0.0; 4]
+    let turn: [f64; 4] = [0.0; 4]
+    let front_r: f64 = into.r
+    let fronts: [f64; 7] = [0.0; 7]
+    for i in 0..7 { fronts[i] = into.c[i] + input.c[i] }
+    for p in 0..4 {
+        let a = Series { c: [0.0; 7], r: front_r / h }
+        for i in 0..7 {
+            let v = if i < 5 { curves[i * 4 + p] } else { 0.0 }
+            a.c[i] = (fronts[i] - v) / h
+            fronts[i] = passes(n.poles[p], fronts[i], v)
+        }
+        front_r = passes(n.poles[p], front_r, 0.0)
+        if n.poles[p] == THROUGH { continue }
+        a.c[0] += n.offset[p]
+        let rest = if n.offset[p] == 0.0 { 0.0 } else { tanh(n.offset[p]) }
+        let flow = saturated(a)
+        flow.c[0] = flow.c[0] - rest
+        flow.r = std.f64.abs(rest) * TANH_ERROR + flow.r
+        flow = ramped(flow, Line { mid: n.turn[p].mid * h, half: n.turn[p].half * h })
+        flow = ramped(flow, n.hold[p])
+        turn[p] = (std.f64.abs(n.turn[p].mid) + std.f64.abs(n.turn[p].half)) * (std.f64.abs(n.hold[p].mid) + std.f64.abs(n.hold[p].half))
+        // how far the curve's slope is from its current, in powers of the time
+        let m: [f64; 7] = [0.0; 7]
+        for i in 0..7 {
+            m[i] = flow.c[i] * -0.5
+            if i + 1 < 5 { m[i] += curves[(i + 1) * 4 + p] * (i + 1).to_f64() }
+        }
+        own[p] = flow.r + drift(m)
+    }
+    // Let the poles' own errors spread through the ladder and round the loop. With `a` the error
+    // in front of a pole, `w = own + b / 2` its mean error over the step and `b = turn (a + w)`
+    // what it adds on the way, the pole ends up `own + b` off. All of that is linear in the error
+    // of the loop's input, which the last pole's error determines: each error is x0 + x1 * loop.
+    let f0: f64 = 0.0
+    let f1: f64 = 1.0
+    let b0: f64 = 0.0
+    let b1: f64 = 0.0
+    let mean0: [f64; 4] = [0.0; 4]
+    let mean1: [f64; 4] = [0.0; 4]
+    for p in 0..4 {
+        let half = turn[p] * 0.5
+        let gain = 1.0 / (1.0 - half)
+        mean0[p] = own[p] * gain + half * gain * f0
+        mean1[p] = half * gain * f1
+        let kind = if n.poles[p] == THROUGH { HIGH } else { n.poles[p] }
+        f0 = spreads(kind, f0, mean0[p])
+        f1 = spreads(kind, f1, mean1[p])
+        b0 = spreads(kind, b0, mean0[p])
+        b1 = spreads(kind, b1, mean1[p])
+    }
+    // a direct loop answers itself, and by less than it is asked
+    let around = if through { 1.0 } else { std.f64.abs(n.loop_gain.mid) + std.f64.abs(n.loop_gain.half) }
+    let left = 1.0 - around * b1
+    let round = around * b0 / left
+    let fine: bool = left > 0.0
+    let worst: f64 = 0.0
+    for p in 0..4 {
+        let mean = mean0[p] + mean1[p] * round
+        let error = mean + mean - own[p]
+        if !(turn[p] < 1.9) || !(error < tolerance) { fine = false }
+        worst = std.f64.max(worst, error)
+    }
+    Verdict { accurate: fine, bound: worst }
+}
+
+/// The fifth root of a positive number, to within a hundredth.
+pub fn fifth_root(x: f64) -> f64 {
+    // a fifth of the exponent, and of the mantissa as if that were its logarithm
+    let y = std.f64.from_bits(std.f64.to_bits(x) / 5 + 3685745935040013924)
+    let square = y * y
+    0.8 * y + 0.2 * x / (square * square)
+}

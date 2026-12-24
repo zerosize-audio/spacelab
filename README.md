@@ -134,9 +134,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (the coupled-operator solver, the folder shape, the oscillator bank)
   and of
-  EXCO (the per-step error bound and the eigenvector form of the solve). Its steps are paced
-  by the poles' speed and the input's slope and halved when they do not settle; cell offsets
-  and pitch hold are in. Ported and
+  EXCO (only the eigenvector form of its linear solve and its SIMD lanes, which change speed
+  and not results, and a stage behind the filter). Its steps are paced by the poles' speed and
+  the input's slope, checked against the original's per-step error bound (`src/exco_check.blood`)
+  and halved when they fail it or do not settle; cell offsets and pitch hold are in. Ported and
   tested in `src/exco.blood`, but not yet used by a module: pole kinds, per-pole frequencies,
   loop sign, direct loop, response mixes, the excitation (a cubic plus edges at their exact
   times, the tick cut at each edge), sampled input, and the way back to samples (each step's
@@ -170,6 +171,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/presets.blood` | The fifty factory presets |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
+| `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |
 | `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
