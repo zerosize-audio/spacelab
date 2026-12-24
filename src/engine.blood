@@ -1224,7 +1224,7 @@ fn sideband(mut v: Voice, s: Shared) {
     let shift = 5000.0 * k * k * k + v.inp[I_SIDEBAND_FM_IN] / 5.0 * s.params[K_SIDEBAND_FM_AMT] * 500.0
     let ext_ref = s.params[S_SIDEBAND_REF_SOURCE] > 0.5
     v.sb_ph = wrap(v.sb_ph + shift / s.sr2)
-    let c = if ext_ref { v.inp[I_SIDEBAND_REF_IN] / 5.0 } else { std.f64.cos(TAU * v.sb_ph) }
+    let c = if ext_ref { v.inp[I_SIDEBAND_REF_IN] / 5.0 } else { spacelab.cbspmp.fast_sin_cycles(v.sb_ph + 0.25) }
     let sn = if ext_ref { 0.0 } else { spacelab.cbspmp.fast_sin_cycles(v.sb_ph) }
     let up = 5.0 * (i_part * c - q_part * sn)
     let down = 5.0 * (i_part * c + q_part * sn)
@@ -1293,8 +1293,8 @@ fn dock(mut v: Voice, s: Shared) -> (f64, f64) {
             else if c == 5 { 0.5 + v.inp[I_DOCK_PAN_6] / 20.0 }
             else { s.params[K_DOCK_PAN_2 + c - 1] }
         let p = clamp01(pan)
-        l = l + x * std.f64.cos(0.25 * TAU * p)
-        r = r + x * std.f64.sin(0.25 * TAU * p)
+        l = l + x * spacelab.cbspmp.fast_sin_cycles(0.25 * p + 0.25)
+        r = r + x * spacelab.cbspmp.fast_sin_cycles(0.25 * p)
     }
     (l, r)
 }

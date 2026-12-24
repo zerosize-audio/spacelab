@@ -163,9 +163,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
-- Headroom. The target is an M4 Mac at real time or better. Four voices with every module
-  patched render about 1.2 times faster than real time on CI's virtual Apple Silicon and Linux
-  machines, which meets the target with little to spare; it has not been measured on a real M4.
+- Headroom. The target is an M4 Mac at real time or better. On CI's Apple M1 virtual machines
+  (three cores) four voices with every module patched have rendered between 0.9 and 1.4 times
+  faster than real time from one run to the next, so on an M1 the margin is not safe. An M4's
+  cores are roughly one and a half times as fast, but nobody has measured SpaceLab on one.
 
 ## Layout
 

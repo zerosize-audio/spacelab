@@ -47,6 +47,8 @@ pub struct Tables {
     a_t: [f64; 128]
     gl_v: [f64; 12]
     gl_proj: [f64; 96]
+    few_v: [f64; 6]     // the same for a six-point rule, for ticks in which the wave hardly turns
+    few_proj: [f64; 48]
     bon0: [f64; 72]     // antiderivatives of P_d times 1, u, u^2 as polynomials in x = 2u - 1:
     bon1: [f64; 80]     // bonR[m * 8 + d] is the coefficient of x^m for moment d
     bon2: [f64; 88]
@@ -71,7 +73,7 @@ pub struct Pair {
     wave: f64
 }
 
-pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
+pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], few_v: [0.0; 6], few_proj: [0.0; 48], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
 pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
 
 pub fn legendre_p8(x: f64) -> [f64; 8] {
@@ -169,6 +171,13 @@ pub fn Tables.build(mut t: Tables) {
         for d in 0..8 {
             t.gl_proj[q * 8 + d] = 0.5 * GL12_WT[q] * p[d]
         }
+    }
+    let few_x: [f64; 6] = [-0.9324695142031519, -0.6612093864662645, -0.2386191860831969, 0.2386191860831969, 0.6612093864662645, 0.9324695142031519]
+    let few_w: [f64; 6] = [0.17132449237917027, 0.3607615730481387, 0.46791393457269104, 0.46791393457269104, 0.3607615730481387, 0.17132449237917027]
+    for q in 0..6 {
+        t.few_v[q] = 0.5 * few_x[q]
+        let p = legendre_p8(few_x[q])
+        for d in 0..8 { t.few_proj[q * 8 + d] = 0.5 * few_w[q] * p[d] }
     }
     // Legendre polynomials as monomials in x, then the antiderivative of P_d(x) u^r with
     // u = (x + 1) / 2, fixed to vanish at u = 0.
@@ -553,6 +562,20 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
                     mu_s[d] += wq * leg[d] * s
                     mu_w[d] += wq * leg[d] * f
                 }
+            }
+        }
+    } else if eff <= 0.06 {
+        // The wave turns through less than a sixteenth of a cycle in this tick: six points
+        // carry everything the eight moments can hold.
+        for q in 0..6 {
+            let v = t.few_v[q]
+            let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+            let s = fast_sin_cycles(phi)
+            let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
+            for d in 0..8 {
+                let wq = t.few_proj[q * 8 + d]
+                mu_s[d] += wq * s
+                mu_w[d] += wq * f
             }
         }
     } else if eff <= 1.15 {

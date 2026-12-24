@@ -85,6 +85,7 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
         return 0.0
     }
     let h = c.headroom
+    let per_h = 1.0 / h
     let u: [f64; 4] = [0.0; 4]
     let wn: [f64; 4] = [0.0; 4]
     for j in 0..4 {
@@ -98,12 +99,14 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
         let v0 = l.v[p]
         let vv: [f64; 4] = [v0, v0, v0, v0]
         let lu: [f64; 16] = [0.0; 16]       // unit-lower and upper factors of I + A S, in place
+        let inv: [f64; 4] = [1.0; 4]        // one over the upper factor's diagonal
+        let before: f64 = 1.0e300
         for pass in 0..12 {
             let r: [f64; 4] = [0.0; 4]
             let f: [f64; 4] = [0.0; 4]
             let s: [f64; 4] = [0.0; 4]
             for j in 0..4 {
-                let th = tanh((u[j] - vv[j]) / h)
+                let th = tanh((u[j] - vv[j]) * per_h)
                 f[j] = wn[j] * h * th
                 s[j] = wn[j] * (1.0 - th * th)
             }
@@ -124,21 +127,27 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
                         for k in (col + 1)..4 { lu[q * 4 + k] -= m * lu[col * 4 + k] }
                     }
                 }
+                for q in 0..4 { inv[q] = 1.0 / lu[q * 4 + q] }
             }
             // forward and back substitution
             let y1 = r[1] - lu[4] * r[0]
             let y2 = r[2] - lu[8] * r[0] - lu[9] * y1
             let y3 = r[3] - lu[12] * r[0] - lu[13] * y1 - lu[14] * y2
-            let d3 = y3 / lu[15]
-            let d2 = (y2 - lu[11] * d3) / lu[10]
-            let d1 = (y1 - lu[6] * d2 - lu[7] * d3) / lu[5]
-            let d0 = (r[0] - lu[1] * d1 - lu[2] * d2 - lu[3] * d3) / lu[0]
+            let d3 = y3 * inv[3]
+            let d2 = (y2 - lu[11] * d3) * inv[2]
+            let d1 = (y1 - lu[6] * d2 - lu[7] * d3) * inv[1]
+            let d0 = (r[0] - lu[1] * d1 - lu[2] * d2 - lu[3] * d3) * inv[0]
             vv[0] += d0
             vv[1] += d1
             vv[2] += d2
             vv[3] += d3
             let biggest = std.f64.max(std.f64.max(std.f64.abs(d0), std.f64.abs(d1)), std.f64.max(std.f64.abs(d2), std.f64.abs(d3)))
+            // With the matrix kept from the first pass the corrections shrink by a steady
+            // factor, which the last two show: stop when what is still to come is below 1e-11.
             if biggest < 1.0e-11 { break }
+            let rho = biggest / before
+            if pass >= 1 && rho < 0.25 && biggest * rho / (1.0 - rho) < 1.0e-11 { break }
+            before = biggest
         }
         l.v[p] = v0 + END[0] * vv[0] + END[1] * vv[1] + END[2] * vv[2] + END[3] * vv[3]
         u = vv
