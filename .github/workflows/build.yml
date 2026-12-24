@@ -36,10 +36,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood 0.0.19
+      - name: Install Blood 0.0.22
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.19
+          sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Python packages for the asset and check scripts

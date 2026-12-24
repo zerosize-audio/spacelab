@@ -53,7 +53,7 @@ CI publishes the pre-release again on every push to `main`, so it is always the 
 
 ## Build
 
-Needs Blood 0.0.19, Clang 16 or newer, and Python 3 with Pillow (for the editor's image files).
+Needs Blood 0.0.22, Clang 16 or newer, and Python 3 with Pillow (for the editor's image files).
 
     sh scripts/build.sh          # build/SpaceLab.clap
     sh scripts/build_vst3.sh     # optional: build/vst3/.../SpaceLab.vst3 (needs CMake and git)
@@ -372,7 +372,7 @@ The rule is everything in Blood. These are the exceptions.
 
 1. `shim/clap_tables.c`, compiled by `scripts/build.sh`: about 100 lines, no headers, no logic beyond one string compare and
    copying the plugin path. A host finds a CLAP plugin through the exported data symbol
-   `clap_entry` and constant tables of function pointers. Blood 0.0.19 exports functions, not
+   `clap_entry` and constant tables of function pointers. Blood 0.0.22 exports functions, not
    data. Every function in those tables is Blood.
 2. `scripts/build.sh` links the final binary with the system linker, because Blood's own
    shared-library link exports functions only.
