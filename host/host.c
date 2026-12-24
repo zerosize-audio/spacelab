@@ -155,6 +155,18 @@ int main(int argc, char **argv) {
     bool loaded = sp->load(p, &is);
     pp->get_value(p, K_HELIX_TIMBRE, &after);
     printf("state: saved %d (%llu bytes) loaded %d  timbre %.3f -> %.3f -> %.3f, cables %u after clear, %u after load\n", saved, (unsigned long long)mb.len, loaded, before, wiped, after, cleared, px->count(p));
+    /* A state from before there were 128 slots: the same bytes, cut at the old length, under the
+       old name. It must load, with the preset selector, which counted 64 slots then, on the same slot. */
+    {
+        static membuf old; memcpy(old.data, mb.data, 236396); old.len = 236396; old.pos = 0;
+        memcpy(old.data, "900BALPS", 8);                       /* "SPLAB009" as a little-endian word */
+        double half = 0.5; memcpy(old.data + 16 + 8 * K_RELAY_PRESET, &half, 8);   /* slot 33 of 64 */
+        clap_istream_t ois = {&old, mem_read}; double sel = 0;
+        bool took = sp->load(p, &ois); pp->get_value(p, K_RELAY_PRESET, &sel);
+        printf("state: 64-slot state loaded: %s, preset selector %.4f (slot %d)\n", took ? "yes" : "NO", sel, (int)(sel * 127 + 0.5) + 1);
+        if (!took || fabs(sel - 32.0 / 127.0) > 1e-9) { printf("FAIL old state\n"); return 1; }
+        mb.pos = 0; if (!sp->load(p, &is)) { printf("FAIL reload\n"); return 1; }
+    }
     clap_istream_t bis = {&bad, mem_read};
     printf("state: load of empty stream refused: %s\n", sp->load(p, &bis) ? "NO" : "yes");
     /* the editor, driven the way a window would drive it */

@@ -136,7 +136,7 @@ test "compose a frame from the real assets and write it out" {
         let pm = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1))
         ed.mask = pm.raw()
         let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 64], factory: [1; 64], voices: 4 }
+            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4 }
         // The knobs alone, where they have been rendered: the traced renderer casts their shadows.
         let big_a = try { std.sys.Fs.read("assets/knob_big_a.rgba")? } catch { std.sys.IoError { .. } => [] }
         let small_a = try { std.sys.Fs.read("assets/knob_small_a.rgba")? } catch { std.sys.IoError { .. } => [] }
@@ -294,7 +294,7 @@ test "compose the unlit frame and its shape for a renderer that shades the panel
         s.params[spacelab.engine.B_HELIX_TO_TIMBRE] = 1.0
         s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
         let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 64], factory: [1; 64], voices: 4 }
+            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4 }
         ed.traced = 2
         ed.compose(s, live)
         let fb = std.ffi.Ptr<u8>.from_raw(ed.fb)
@@ -354,10 +354,10 @@ test "the case strip's display is the preset browser: arrows step, the middle op
     assert ed.browser == 1 && ed.nact == 0
     assert list_slot(LIST_X0 + 5.0, LIST_Y0 + 14.0) == 0
     assert list_slot(LIST_X0 + 2.0 * LIST_COL + 5.0, LIST_Y0 + 12.0 + 3.0 * LIST_ROW + 2.0) == 35
-    assert list_slot(LIST_X0 - 5.0, LIST_Y0 + 14.0) == 64
+    assert list_slot(LIST_X0 - 5.0, LIST_Y0 + 14.0) == NO_SLOT
     ed.mouse_down(LIST_X0 + 2.0 * LIST_COL + 5.0, LIST_Y0 + 12.0 + 3.0 * LIST_ROW + 2.0, s)
     assert ed.browser == 0 && ed.nact == 4
-    assert ed.act_kind[1] == ACT_PARAM && ed.act_a[1] == spacelab.engine.K_RELAY_PRESET && std.f64.abs(ed.act_v[1] * 63.0 - 35.0) < 1.0e-9
+    assert ed.act_kind[1] == ACT_PARAM && ed.act_a[1] == spacelab.engine.K_RELAY_PRESET && std.f64.abs(ed.act_v[1] * 127.0 - 35.0) < 1.0e-9
     assert ed.act_kind[3] == ACT_PARAM && ed.act_a[3] == spacelab.engine.B_RELAY_RECALL && ed.act_v[3] == 1.0
     // a click outside the open list only closes it
     ed.nact = 0
@@ -381,7 +381,7 @@ test "the SETTINGS button opens the settings page, a choice sets the bounce over
     assert ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 0 && ed.act_v[0] == 8.0
     // a click on the page beside the choices changes nothing
     ed.nact = 0
-    ed.mouse_down(LIST_X0 + 40.0, CHOICE_Y0 + 5.0, s)
+    ed.mouse_down(PAGE_X0 + 40.0, CHOICE_Y0 + 5.0, s)
     assert ed.settings == 1 && ed.nact == 0
     // a click on the panel closes the page and reaches nothing under it
     ed.mouse_down(300.0, 900.0, s)

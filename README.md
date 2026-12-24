@@ -32,7 +32,7 @@ own. Buchla and Skylab are trademarks of their owner.
 | APERTURE | Four low-pass gates with a mix output |
 | ARC | Four envelope generators, with quadrature pairs |
 | CADENCE | Four sixteen-stage sequencers with loops, modes and a shared clock |
-| RELAY | Note buses, MIDI controller buses, sixty-four preset slots |
+| RELAY | Note buses, MIDI controller buses, 128 preset slots |
 | VECTOR | Per-note expression, arpeggiator, voice count and assignment |
 | DOCK | Mixer, outputs, external input with preamp and envelope follower |
 
@@ -78,7 +78,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - CLAP: stereo out, stereo in (to DOCK's external input), notes, MIDI, note expression, pitch
   bend, pressure, controllers, host tempo, 204 automatable controls, sample-accurate events,
   latency reporting (32 samples, from the output decimator).
-- State: every control, every cable, sixty-four preset slots (each module's header RECALL button
+- State: every control, every cable, 128 preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
 - APERTURE's gates open onto the whole audio band: a fully open gate has its two poles above
@@ -134,9 +134,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   last frame's, nothing is composed and nothing is sent to the GPU. While sound is playing the
   lamps and meters move, and the whole panel is still composed and uploaded thirty times a
   second; that is the editor's main cost and it is not yet reduced.
-- Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
+- A hundred factory presets in 128 slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
-  previous and the next preset; a click on the name opens the list of all sixty-four slots, and
+  previous and the next preset; a click on the name opens the list of all 128 slots, and
   a click on a row loads that slot. RELAY's PREV and NEXT buttons step too, its PRESET knob
   picks a slot, RECALL loads it and STORE keeps the panel in it; stored slots are saved with the
   host's project. The host's own preset browser does not list them yet. Slots 1 to 25 are played from the keys (folded
@@ -318,6 +318,16 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   a host. What 16x buys in stray content has not been measured yet.
 - The cable plugs are bodies of revolution in the shader: a knurled nut, a moulded barrel
   with a grip groove and a strain relief, each shading the next.
+- **Presets 51 to 100** are the denser ones: fourteen drones, eleven patches driven by
+  cycling envelopes and random draws, ten sequences that do not stay put, ten experiments
+  (cross-modulation, feedback through the gates, noise through the shifter) and five that
+  use most of the instrument at once. Each starts from one of the simpler patches and adds
+  modules to it, the way a player would (`factory_dense` in `src/presets.blood`). All fifty
+  play by themselves. Each has been rendered for twelve seconds and measured: none is silent
+  or clips, levels sit between -27 and -17 dB RMS. None has been judged by ear.
+  The slot count went from 64 to 128 for them. A saved state now holds all 128; one saved
+  with 64 still loads (the test host cuts a new state back to the old form and loads it), and
+  its preset selector is put on the same slot.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
@@ -334,7 +344,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 |---|---|
 | `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
-| `src/presets.blood` | The fifty factory presets |
+| `src/presets.blood` | The hundred factory presets |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
 | `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |

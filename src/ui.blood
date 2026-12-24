@@ -92,8 +92,8 @@ pub struct Live {
     slot: u64
     slot_used: bool
     slot_factory: bool      // the slot still holds its factory preset, which has a name
-    used: [u8; 64]          // which slots hold a preset
-    factory: [u8; 64]       // which still hold their factory preset
+    used: [u8; 128]         // which slots hold a preset
+    factory: [u8; 128]      // which still hold their factory preset
     voices: u64
 }
 
@@ -131,7 +131,8 @@ pub const BROWSER_X1: f64 = 2202.0
 pub const BROWSER_Y0: f64 = 7.0
 pub const BROWSER_Y1: f64 = 39.0
 pub const BROWSER_ARROW: f64 = 40.0
-pub const LIST_X0: f64 = 1462.0
+pub const LIST_X0: f64 = 722.0      // eight columns of sixteen slots
+pub const NO_SLOT: u64 = 255
 pub const LIST_X1: f64 = 2202.0
 pub const LIST_Y0: f64 = 46.0
 pub const LIST_ROW: f64 = 27.0
@@ -142,6 +143,7 @@ pub const LIST_Y1: f64 = 46.0 + 12.0 + 16.0 * 27.0 + 12.0
 /// choices at the right.
 pub const SET_X0: f64 = 1500.0
 pub const SET_X1: f64 = 1624.0
+pub const PAGE_X0: f64 = 1462.0
 pub const PAGE_Y1: f64 = 176.0
 pub const CHOICE_X0: f64 = 1870.0
 pub const CHOICE_W: f64 = 78.0
@@ -160,7 +162,7 @@ fn in_display(x: f64, y: f64) -> bool { x >= BROWSER_X0 && x <= BROWSER_X1 && y 
 
 /// The slot whose row of the open list is under (x, y), or 64 for none.
 pub fn list_slot(x: f64, y: f64) -> u64 {
-    if x < LIST_X0 || x >= LIST_X0 + 4.0 * LIST_COL || y < LIST_Y0 + 12.0 || y >= LIST_Y0 + 12.0 + 16.0 * LIST_ROW { return 64 }
+    if x < LIST_X0 || x >= LIST_X0 + 8.0 * LIST_COL || y < LIST_Y0 + 12.0 || y >= LIST_Y0 + 12.0 + 16.0 * LIST_ROW { return NO_SLOT }
     ((x - LIST_X0) / LIST_COL).to_u64() * 16 + ((y - LIST_Y0 - 12.0) / LIST_ROW).to_u64()
 }
 
@@ -204,7 +206,7 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
         if pick != 0 {
             ed.bounce = pick
             ed.push(ACT_SETTING, 0, 0, pick.to_f64())
-        } else if !(x >= LIST_X0 && x <= LIST_X1 && y >= LIST_Y0 && y <= PAGE_Y1) {
+        } else if !(x >= PAGE_X0 && x <= LIST_X1 && y >= LIST_Y0 && y <= PAGE_Y1) {
             ed.settings = 0
         }
         return
@@ -555,6 +557,14 @@ fn put_2(mut buf: [u8], at: u64, v: u64) -> u64 {
     at + 2
 }
 
+/// A slot's number: two digits, three from 100.
+fn put_slot(mut buf: [u8], at: u64, v: u64) -> u64 {
+    if v < 100 { return put_2(mut buf, at, v) }
+    if at + 3 > buf.len() { return at }
+    buf[at] = '0' + ((v / 100) % 10).to_u8()
+    put_2(mut buf, at + 1, v)
+}
+
 /// A flat translucent black stroke, for shadows.
 fn stroke_flat(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: f64, alpha: f64) needs { std.Unsafe } {
     let x0 = std.f64.max(0.0, std.f64.min(ax, bx) - rad - 1.0).to_u64()
@@ -667,11 +677,11 @@ fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f
 /// under the pointer lit.
 fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
     for y in LIST_Y0.to_u64()..PAGE_Y1.to_u64() {
-        for x in LIST_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
+        for x in PAGE_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
     }
-    draw_text(fb, ed.font, LIST_X0 + 20.0, LIST_Y0 + 20.0, "SETTINGS", false, 69.0, 224.0, 216.0)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, LIST_Y0 + 20.0, "SETTINGS", false, 69.0, 224.0, 216.0)
     let mid = 0.5 * (CHOICE_Y0 + CHOICE_Y1)
-    draw_text(fb, ed.font, LIST_X0 + 20.0, mid, "OFFLINE BOUNCE OVERSAMPLING", false, 243.0, 237.0, 220.0)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, mid, "OFFLINE BOUNCE OVERSAMPLING", false, 243.0, 237.0, 220.0)
     for q in 0..4u64 {
         let x0 = CHOICE_X0 + q.to_f64() * CHOICE_W
         let chosen = ed.bounce == (2 << q)
@@ -685,7 +695,7 @@ fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
         let lit: f64 = if chosen { 255.0 } else { 170.0 }
         draw_text(fb, ed.font, x0 + 0.5 * (CHOICE_W - w), mid, name, false, lit, lit, lit)
     }
-    draw_text(fb, ed.font, LIST_X0 + 20.0, PAGE_Y1 - 26.0, if ed.unsaved == 1 { "COULD NOT WRITE THE SETTINGS FILE: KEPT FOR THIS SESSION ONLY" } else { "USED WHEN THE HOST RENDERS OFFLINE. LIVE PLAYING STAYS AT 2X" }, false, 150.0, 154.0, 160.0)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, PAGE_Y1 - 26.0, if ed.unsaved == 1 { "COULD NOT WRITE THE SETTINGS FILE: KEPT FOR THIS SESSION ONLY" } else { "USED WHEN THE HOST RENDERS OFFLINE. LIVE PLAYING STAYS AT 2X" }, false, 150.0, 154.0, 160.0)
 }
 
 fn preset_list(fb: std.ffi.MutPtr<u8>, ed: Editor, live: Live) needs { std.Unsafe } {
@@ -702,13 +712,13 @@ fn preset_list(fb: std.ffi.MutPtr<u8>, ed: Editor, live: Live) needs { std.Unsaf
                 for px in (x + 4.0).to_u64()..(x + LIST_COL - 4.0).to_u64() { blend(fb, px, py, 69.0, 224.0, 216.0, lit) }
             }
         }
-        let num: [u8; 2] = [0; 2]
-        put_2(mut num, 0, slot + 1)
-        draw_text(fb, ed.font, x + 12.0, y + LIST_ROW / 2.0, num[0..2], false, 69.0, 224.0, 216.0)
+        let num: [u8; 3] = [0; 3]
+        let nn = put_slot(mut num, 0, slot + 1)
+        draw_text(fb, ed.font, x + 8.0, y + LIST_ROW / 2.0, num[0..nn], false, 69.0, 224.0, 216.0)
         let held = live.used[slot] == 1
         let named = live.factory[slot] == 1
         let shade: f64 = if held { 1.0 } else { 0.42 }
-        draw_text(fb, ed.font, x + 40.0, y + LIST_ROW / 2.0, if named { spacelab.engine.slot_name(slot) } else if held { "STORED" } else { "EMPTY" }, false, 243.0 * shade, 237.0 * shade, 220.0 * shade)
+        draw_text(fb, ed.font, x + 44.0, y + LIST_ROW / 2.0, if named { spacelab.engine.slot_name(slot) } else if held { "STORED" } else { "EMPTY" }, false, 243.0 * shade, 237.0 * shade, 220.0 * shade)
     }
 }
 
@@ -974,7 +984,7 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
             draw_text(fb, ed.font, xr, y, buf[0..m1], true, 243.0, 237.0, 220.0)
         } else if d == 2 {
             let n_at = put(mut buf, 0, "SLOT ")
-            let n = put_2(mut buf, n_at, live.slot + 1)
+            let n = put_slot(mut buf, n_at, live.slot + 1)
             draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
             draw_text(fb, ed.font, xr, y, if live.slot_factory { spacelab.engine.slot_name(live.slot) } else if live.slot_used { "STORED" } else { "EMPTY" }, true, 243.0, 237.0, 220.0)
         } else if d == 3 {
@@ -1008,7 +1018,7 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     // The case strip's display.
     let strip: [u8; 16] = [0; 16]
     let sn_at = put(mut strip, 0, "SLOT ")
-    let sn = put_2(mut strip, sn_at, live.slot + 1)
+    let sn = put_slot(mut strip, sn_at, live.slot + 1)
     // The SETTINGS button, drawn as a small display of its own.
     let over_set = in_settings_button(ed.mx, ed.my) || ed.settings == 1
     for py in (BROWSER_Y0 + 2.0).to_u64()..(BROWSER_Y1 - 2.0).to_u64() {

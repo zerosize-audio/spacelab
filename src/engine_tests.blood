@@ -11,7 +11,7 @@ fn blank() -> Engine {
         shared: Shared { sr2: 0.0, centre_slow: 0.0, centre_mean: 0.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
         hb: [0.0; 127], ring_lr: [0.0; 256], ring_pos: 0, meter: [0.0; 2], cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_gate: [1; 64], cad_cents: [0.0; 64], cad_clip: [0.0; 9], ctrl_cc: [0; 12], cad_time: [1.0; 4], cad_mult: [0; 64], cad_sync: [0; 64], cad_lstart: [0; 64], cad_loop: [0; 64], cad_count: [10; 64], cad_end: [15; 4], cad_cycle: [1; 4], cad_loops_left: [0; 64], cad_starts: [0; 64], cad_wait: [0; 4], cad_copy: 0, cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0, chan_in: -1.0,
         held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
-        slot_used: [0; 64], slot_params: [0.0; 13056], slot_src: [0; 16384], slot_dst: [0; 16384], slot_ncab: [0; 64], slot_cad_f: [0.0; 8192], slot_cad_b: [0; 29184], slot_factory: [0; 64] }
+        slot_used: [0; 128], slot_params: [0.0; 26112], slot_src: [0; 32768], slot_dst: [0; 32768], slot_ncab: [0; 128], slot_cad_f: [0.0; 16384], slot_cad_b: [0; 58368], slot_factory: [0; 128] }
 }
 
 fn peak(xs: [f32]) -> f64 {
@@ -589,6 +589,31 @@ test "self-playing presets 41 to 43 sound by themselves" { hears_itself(40, 43) 
 test "self-playing presets 44 to 45 sound by themselves" { hears_itself(43, 45) }
 test "self-playing presets 46 to 48 sound by themselves" { hears_itself(45, 48) }
 test "self-playing presets 49 to 50 sound by themselves" { hears_itself(48, 50) }
+test "dense presets 51 to 52 sound by themselves" { hears_itself(50, 52) }
+test "dense presets 53 to 54 sound by themselves" { hears_itself(52, 54) }
+test "dense presets 55 to 56 sound by themselves" { hears_itself(54, 56) }
+test "dense presets 57 to 58 sound by themselves" { hears_itself(56, 58) }
+test "dense presets 59 to 60 sound by themselves" { hears_itself(58, 60) }
+test "dense presets 61 to 62 sound by themselves" { hears_itself(60, 62) }
+test "dense presets 63 to 64 sound by themselves" { hears_itself(62, 64) }
+test "dense presets 65 to 66 sound by themselves" { hears_itself(64, 66) }
+test "dense presets 67 to 68 sound by themselves" { hears_itself(66, 68) }
+test "dense presets 69 to 70 sound by themselves" { hears_itself(68, 70) }
+test "dense presets 71 to 72 sound by themselves" { hears_itself(70, 72) }
+test "dense presets 73 to 74 sound by themselves" { hears_itself(72, 74) }
+test "dense presets 75 to 76 sound by themselves" { hears_itself(74, 76) }
+test "dense presets 77 to 78 sound by themselves" { hears_itself(76, 78) }
+test "dense presets 79 to 80 sound by themselves" { hears_itself(78, 80) }
+test "dense presets 81 to 82 sound by themselves" { hears_itself(80, 82) }
+test "dense presets 83 to 84 sound by themselves" { hears_itself(82, 84) }
+test "dense presets 85 to 86 sound by themselves" { hears_itself(84, 86) }
+test "dense presets 87 to 88 sound by themselves" { hears_itself(86, 88) }
+test "dense presets 89 to 90 sound by themselves" { hears_itself(88, 90) }
+test "dense presets 91 to 92 sound by themselves" { hears_itself(90, 92) }
+test "dense presets 93 to 94 sound by themselves" { hears_itself(92, 94) }
+test "dense presets 95 to 96 sound by themselves" { hears_itself(94, 96) }
+test "dense presets 97 to 98 sound by themselves" { hears_itself(96, 98) }
+test "dense presets 99 to 100 sound by themselves" { hears_itself(98, 100) }
 
 test "every factory slot is named and the engine starts on the first" {
     let e = blank()
@@ -598,7 +623,7 @@ test "every factory slot is named and the engine starts on the first" {
         assert slot_name(slot) != ""
     }
     assert e.slot_used[FACTORY_SLOTS] == 0
-    assert FACTORY_SLOTS >= 50 && SELF_FIRST * 2 == FACTORY_SLOTS
+    assert FACTORY_SLOTS == 100 && SELF_FIRST == 25
     assert e.shared.ncab == 3
     e.store_slot(2)
     assert e.slot_factory[2] == 0

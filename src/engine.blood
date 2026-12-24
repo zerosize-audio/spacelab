@@ -17,7 +17,7 @@ namespace spacelab.engine
 pub const VOICES: u64 = 4
 pub const MAXC: u64 = 256
 pub const HB_TAPS: u64 = 127
-pub const SLOTS: u64 = 64       // preset slots
+pub const SLOTS: u64 = 128      // preset slots
 const TAU: f64 = 6.283185307179586
 
 @repr(C)
@@ -161,14 +161,14 @@ pub struct Engine {
     arp_clock: f64
     arp_rng: u64
     // RELAY presets: SLOTS slots of controls, cables and sequences
-    slot_used: [u8; 64]
-    slot_params: [f64; 13056]
-    slot_src: [u8; 16384]
-    slot_dst: [u8; 16384]
-    slot_ncab: [u64; 64]
-    slot_cad_f: [f64; 8192]     // per slot: CADENCE's 64 voltages and 64 fine tunings
-    slot_cad_b: [u8; 29184]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
-    slot_factory: [u8; 64]      // 1 while a slot still holds its factory preset
+    slot_used: [u8; 128]
+    slot_params: [f64; 26112]
+    slot_src: [u8; 32768]
+    slot_dst: [u8; 32768]
+    slot_ncab: [u64; 128]
+    slot_cad_f: [f64; 16384]    // per slot: CADENCE's 64 voltages and 64 fine tunings
+    slot_cad_b: [u8; 58368]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
+    slot_factory: [u8; 128]     // 1 while a slot still holds its factory preset
 }
 
 // ---- Small helpers ------------------------------------------------------------------------

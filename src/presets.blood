@@ -1,9 +1,10 @@
-/// Factory presets: fifty slots filled when the engine starts. Slots 1 to 25 are played from the
-/// keys; slots 26 to 50 play by themselves. A preset is a set of controls, a set of cables and
+/// Factory presets: a hundred slots filled when the engine starts. Slots 1 to 25 are played from
+/// the keys; slots 26 to 100 play by themselves, and 51 to 100 are the denser ones: drones,
+/// generative patches and experiments, built from the simpler patches with more modules patched in. A preset is a set of controls, a set of cables and
 /// CADENCE's sequences, built here the way a player would build it and then stored.
 namespace spacelab.engine
 
-pub const FACTORY_SLOTS: u64 = 50
+pub const FACTORY_SLOTS: u64 = 100
 /// The first slot that plays by itself.
 pub const SELF_FIRST: u64 = 25
 
@@ -60,6 +61,56 @@ pub fn slot_name(i: u64) -> str {
         47 => "LOOP MACHINE"
         48 => "CHAIN REACTION"
         49 => "STUMBLE"
+        50 => "TIDAL SPLIT"
+        51 => "IRON CHOIR"
+        52 => "SLOW ECLIPSE"
+        53 => "UNDERTOW"
+        54 => "HALO"
+        55 => "MAGNET FIELD"
+        56 => "COLD FUSION"
+        57 => "CATHEDRAL"
+        58 => "DEEP FIELD"
+        59 => "GLACIER"
+        60 => "SCAN LINES"
+        61 => "TABLE STORM"
+        62 => "BEAT FREQUENCY"
+        63 => "SUBMARINE"
+        64 => "FERAL CLOCK"
+        65 => "DICE MELODY"
+        66 => "LOST SIGNAL"
+        67 => "MOTH LIGHT"
+        68 => "PINBALL"
+        69 => "MARBLES"
+        70 => "RAIN ON TIN"
+        71 => "BIRD MACHINE"
+        72 => "SPIDER STEPS"
+        73 => "DRUNK CLOCK"
+        74 => "PRIME TIME"
+        75 => "FIVE SEVEN"
+        76 => "PHASE GAME"
+        77 => "RUST CANON"
+        78 => "ELASTIC BAND"
+        79 => "GHOST HAND"
+        80 => "TWO MOONS"
+        81 => "NIGHT SHIFT"
+        82 => "SHARDS"
+        83 => "LONG COUNT"
+        84 => "SLIP GEAR"
+        85 => "CROSSTALK"
+        86 => "FEEDBACK BLOOM"
+        87 => "WASP NEST"
+        88 => "DIAL TONE"
+        89 => "BROKEN RADIO"
+        90 => "GEIGER"
+        91 => "STEAM"
+        92 => "SOLAR WIND"
+        93 => "METAL RAIN"
+        94 => "ALARM BIRDS"
+        95 => "SLEEPWALK"
+        96 => "ORBITAL DECAY"
+        97 => "MIRROR HALL"
+        98 => "TIDE TABLE"
+        99 => "LAST LIGHT"
         _ => ""
     }
 }
@@ -402,6 +453,542 @@ fn Engine.p_garden(mut e: Engine, slot: u64, pitch_a: f64, pitch_b: f64, att_a: 
     e.keep(slot)
 }
 
+// ---- Parts patched onto a sounding patch -----------------------------------------------------
+// The denser presets start from one of the patches above and add to it, as a player would.
+
+/// The folded oscillator through the frequency shifter: one copy moved up and one down, far
+/// apart in the stereo field. With `wander`, a slow random voltage moves the shift.
+fn Engine.add_shifted(mut e: Engine, shift: f64, level: f64, wander: f64) {
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_SIDEBAND_SIG_IN)
+    let _ = e.connect(O_SIDEBAND_UP_1, I_DOCK_IN_4)
+    let _ = e.connect(O_SIDEBAND_DOWN_1, I_DOCK_IN_5)
+    e.shared.params[K_SIDEBAND_SHIFT] = shift
+    e.shared.params[K_DOCK_LEVEL_4] = level
+    e.shared.params[K_DOCK_LEVEL_5] = level
+    e.shared.params[K_DOCK_PAN_4] = 0.1
+    e.shared.params[K_DOCK_PAN_5] = 0.9
+    if wander > 0.0 {
+        let _ = e.connect(O_FLUX_MIX_A, I_SIDEBAND_SHIFT_CV)
+        e.shared.params[K_SIDEBAND_CV_AMT] = 0.5 + 0.5 * wander
+    }
+}
+
+/// The wavetable oscillator ring-modulated, on the right: by the modulator's own sine at
+/// `carrier`, or with `ext` by the folded oscillator's sine.
+fn Engine.add_ring(mut e: Engine, carrier: f64, level: f64, ext: bool) {
+    let _ = e.connect(O_PRISM_OUT_1, I_SIDEBAND_MOD_IN)
+    let _ = e.connect(O_SIDEBAND_RING_1, I_DOCK_IN_6)
+    e.shared.params[K_SIDEBAND_CARRIER] = carrier
+    e.shared.params[K_DOCK_LEVEL_6] = level
+    if ext {
+        let _ = e.connect(O_HELIX_MAIN_SINE, I_SIDEBAND_CAR_IN)
+        e.shared.params[S_SIDEBAND_CAR_SOURCE] = 1.0
+    }
+}
+
+/// Generator B cycling slowly into `to`, a breath many seconds long; with `pan` it also
+/// carries the first mixer channel from side to side.
+fn Engine.add_breath(mut e: Engine, attack: f64, decay: f64, to: u64, pan: bool) {
+    e.shared.params[B_ARC_CYCLE_B] = 1.0
+    e.shared.params[K_ARC_ATTACK_B] = attack
+    e.shared.params[K_ARC_DECAY_B] = decay
+    let _ = e.connect(O_ARC_OUT_B, to)
+    if pan { let _ = e.connect(O_ARC_OUT_B, I_DOCK_PAN_1) }
+}
+
+/// The modulation oscillator at audio rate, at a ratio of the main one, bending its pitch.
+/// With `wander`, a slow random voltage moves the depth.
+fn Engine.add_fm(mut e: Engine, ratio: f64, index: f64, wander: bool) {
+    e.shared.params[S_HELIX_RANGE] = 2.0
+    e.shared.params[K_HELIX_MOD_PITCH] = ratio
+    e.shared.params[K_HELIX_INDEX] = index
+    e.shared.params[B_HELIX_TO_PITCH] = 1.0
+    if wander {
+        let _ = e.connect(O_FLUX_MIX_B, I_HELIX_INDEX_CV)
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.7
+    }
+}
+
+/// A scan bank on PRISM's side A (5 to 7) and `table_b` on side B; a slow random voltage
+/// moves the scan window.
+fn Engine.add_scan(mut e: Engine, bank_a: f64, table_b: f64, pos: f64) {
+    e.shared.params[B_PRISM_TABLE_A] = bank_a
+    e.shared.params[B_PRISM_TABLE_B] = table_b
+    e.shared.params[K_PRISM_MOD_FM] = pos
+    let _ = e.connect(O_FLUX_MIX_A, I_PRISM_MOD_FM_IN)
+}
+
+/// Each oscillator bends the other's pitch at audio rate.
+fn Engine.add_cross(mut e: Engine, into_helix: f64, into_prism: f64) {
+    let _ = e.connect(O_PRISM_OUT_1, I_HELIX_MAIN_FM)
+    e.shared.params[K_HELIX_MAIN_FM_AMT] = into_helix
+    let _ = e.connect(O_HELIX_MAIN_SINE, I_PRISM_FM_IN)
+    e.shared.params[K_PRISM_FM] = 0.5 + 0.5 * into_prism
+}
+
+/// A band of noise in the mix; with `swept`, a slow random voltage moves the band.
+fn Engine.add_band(mut e: Engine, freq: f64, width: f64, level: f64, pan: f64, swept: bool) {
+    let _ = e.connect(O_FLUX_OUT_B, I_DOCK_IN_3)
+    e.shared.params[K_FLUX_FREQ_B] = freq
+    e.shared.params[K_FLUX_WIDTH_B] = width
+    e.shared.params[K_DOCK_LEVEL_3] = level
+    e.shared.params[K_DOCK_PAN_3] = pan
+    if swept { let _ = e.connect(O_FLUX_MIX_A, I_FLUX_FRQ_CV_B) }
+}
+
+/// A random voltage pushes the master clock about.
+fn Engine.add_wobble(mut e: Engine, amount: f64, rate: f64) {
+    let _ = e.connect(O_FLUX_MIX_B, I_CADENCE_CLOCK_CV)
+    e.shared.params[K_CADENCE_CLOCK_CV_AMT] = 0.5 + 0.5 * amount
+    e.shared.params[K_FLUX_RATE_B] = rate
+    e.shared.params[K_FLUX_RANDOM_B] = 1.0
+}
+
+/// Each pulse at `clock` draws a new random decay time for generator A.
+fn Engine.add_decays(mut e: Engine, clock: u64, amount: f64) {
+    let _ = e.connect(clock, I_FLUX_SAMPLE_B)
+    let _ = e.connect(O_FLUX_HOLD_B, I_ARC_DEC_A)
+    e.shared.params[K_FLUX_RANDOM_B] = amount
+}
+
+/// A third voice: PRISM's second output through gate C, opened by generator D each time
+/// `trig` pulses, on the right.
+fn Engine.add_third(mut e: Engine, trig: u64, attack: f64, decay: f64, level: f64) {
+    let _ = e.connect(O_PRISM_OUT_2, I_APERTURE_IN_C)
+    let _ = e.connect(O_ARC_OUT_D, I_APERTURE_CV_C)
+    let _ = e.connect(O_APERTURE_OUT_C, I_DOCK_IN_5)
+    let _ = e.connect(trig, I_ARC_TRIG_D)
+    e.shared.params[K_APERTURE_LEVEL_C] = 0.0
+    e.shared.params[B_ARC_TRANS_D] = 1.0
+    e.shared.params[K_ARC_ATTACK_D] = attack
+    e.shared.params[K_ARC_DECAY_D] = decay
+    e.shared.params[K_DOCK_LEVEL_5] = level
+    e.shared.params[K_DOCK_PAN_5] = 0.8
+}
+
+/// Each pulse at `clock` draws a new random transposition for the oscillator at `into`.
+fn Engine.add_leaps(mut e: Engine, clock: u64, into: u64, amount: f64) {
+    let _ = e.connect(clock, I_FLUX_SAMPLE_B)
+    let _ = e.connect(O_FLUX_HOLD_B, into)
+    e.shared.params[K_FLUX_RANDOM_B] = amount
+}
+
+/// The dense presets, slots 51 to 100.
+fn Engine.factory_dense(mut e: Engine) {
+    let ones: [u8; 16] = [1; 16]
+
+    // ---- Drones: two open gates, then more ----
+    // 51 TIDAL SPLIT: the drone and two shifted copies of it, a few hertz apart, drifting.
+    e.p_drone(50, 0.25, 0.25, 0.52, 0.12, 0.4, 0.3, 0.12, 0.08, 0.0)
+    e.add_shifted(0.18, 0.35, 0.5)
+    e.keep(50)
+    // 52 IRON CHOIR: a fifth, ring-modulated by the folded oscillator's own sine.
+    e.p_drone(51, 0.25, 0.3229, 0.5, 0.1, 0.5, 0.35, 0.1, 0.12, 0.0)
+    e.add_ring(0.5, 0.4, true)
+    e.add_breath(0.82, 0.86, I_PRISM_WARP_IN, false)
+    e.shared.params[K_PRISM_WARP_CV] = 0.8
+    e.keep(51)
+    // 53 SLOW ECLIPSE: one long breath opens the folder and carries the sound across.
+    e.p_drone(52, 0.1875, 0.1875, 0.515, 0.05, 0.2, 0.1, 0.07, 0.05, 0.0)
+    e.add_breath(0.9, 0.92, I_HELIX_TIMBRE_CV, true)
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.85
+    e.add_shifted(0.1, 0.25, 0.0)
+    e.keep(52)
+    // 54 UNDERTOW: low, with a swept band of noise under it and the shift wandering.
+    e.p_drone(53, 0.125, 0.25, 0.49, 0.07, 0.55, 0.4, 0.09, 0.06, 0.25)
+    e.add_shifted(0.3, 0.3, 0.8)
+    let _ = e.connect(O_FLUX_MIX_A, I_FLUX_FRQ_CV_B)
+    e.keep(53)
+    // 55 HALO: high and thin; the modulation oscillator at audio rate puts a ring of partials round it.
+    e.p_drone(54, 0.5, 0.625, 0.52, 0.2, 0.2, 0.1, 0.2, 0.15, 0.0)
+    e.add_fm(0.75, 0.12, true)
+    e.add_ring(0.72, 0.3, false)
+    e.keep(54)
+    // 56 MAGNET FIELD: each oscillator bends the other's pitch; the pair settles and slips.
+    e.p_drone(55, 0.25, 0.375, 0.5, 0.1, 0.3, 0.2, 0.1, 0.1, 0.0)
+    e.add_cross(0.18, 0.2)
+    e.add_breath(0.85, 0.8, I_HELIX_INDEX_CV, false)
+    e.keep(55)
+    // 57 COLD FUSION: cross-modulation again, harder, with the result shifted apart.
+    e.p_drone(56, 0.3125, 0.3125, 0.53, 0.15, 0.35, 0.25, 0.14, 0.2, 0.0)
+    e.add_cross(0.4, 0.45)
+    e.add_shifted(0.42, 0.3, 0.4)
+    e.keep(56)
+    // 58 CATHEDRAL: octaves, an added fifth from the shifter's ring, everything breathing.
+    e.p_drone(57, 0.25, 0.375, 0.503, 0.08, 0.25, 0.2, 0.08, 0.07, 0.12)
+    e.add_ring(0.8, 0.3, false)
+    e.add_breath(0.88, 0.9, I_PRISM_WARP_IN, true)
+    e.shared.params[K_PRISM_WARP_CV] = 0.9
+    e.add_shifted(0.05, 0.3, 0.0)
+    e.keep(57)
+    // 59 DEEP FIELD: the lowest octave, the folder moved at audio rate, a far band of noise.
+    e.p_drone(58, 0.0625, 0.125, 0.51, 0.1, 0.5, 0.5, 0.06, 0.05, 0.2)
+    e.add_fm(0.5, 0.08, true)
+    e.add_breath(0.84, 0.88, I_HELIX_TIMBRE_CV, true)
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.7
+    e.shared.params[K_DOCK_LEVEL_1] = 0.7
+    e.shared.params[K_DOCK_LEVEL_2] = 0.7
+    e.keep(58)
+    // 60 GLACIER: nearly still. Two breaths of different lengths, never in step.
+    e.p_drone(59, 0.25, 0.25, 0.504, 0.03, 0.15, 0.15, 0.05, 0.05, 0.0)
+    e.add_breath(0.93, 0.95, I_HELIX_TIMBRE_CV, true)
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.75
+    e.shared.params[B_ARC_CYCLE_D] = 1.0
+    e.shared.params[K_ARC_ATTACK_D] = 0.9
+    e.shared.params[K_ARC_DECAY_D] = 0.87
+    let _ = e.connect(O_ARC_OUT_D, I_PRISM_WARP_IN)
+    e.shared.params[K_PRISM_WARP_CV] = 0.9
+    e.keep(59)
+    // 61 SCAN LINES: PRISM reads a scan bank; a random voltage moves the window through it.
+    e.p_drone(60, 0.25, 0.25, 0.5, 0.1, 0.3, 0.2, 0.15, 0.1, 0.0)
+    e.add_scan(5.0, 3.0, 0.3)
+    e.shared.params[K_DOCK_LEVEL_2] = 0.65
+    e.keep(60)
+    // 62 TABLE STORM: scan banks on both sides, the morph and both windows all moving.
+    e.p_drone(61, 0.1875, 0.375, 0.5, 0.25, 0.45, 0.3, 0.3, 0.35, 0.0)
+    e.add_scan(6.0, 7.0, 0.5)
+    let _ = e.connect(O_FLUX_MIX_B, I_PRISM_FM_IN)
+    e.add_breath(0.7, 0.75, I_PRISM_WARP_IN, false)
+    e.shared.params[K_PRISM_WARP_CV] = 0.9
+    e.keep(61)
+    // 63 BEAT FREQUENCY: a unison a hair apart, and the shifter adds beats of its own.
+    e.p_drone(62, 0.375, 0.375, 0.502, 0.06, 0.2, 0.15, 0.1, 0.08, 0.0)
+    e.add_shifted(0.02, 0.45, 0.3)
+    e.keep(62)
+    // 64 SUBMARINE: low, with a ring-modulated ping that surfaces now and then.
+    e.p_drone(63, 0.125, 0.1875, 0.5, 0.08, 0.4, 0.35, 0.08, 0.1, 0.15)
+    e.add_ring(0.85, 0.0, false)
+    e.add_third(O_ARC_END_B, 0.0, 0.7, 0.45)
+    e.add_breath(0.8, 0.83, I_HELIX_SYM_CV, false)
+    let _ = e.connect(O_SIDEBAND_RING_1, I_APERTURE_IN_C)
+    e.keep(63)
+
+    // ---- Chance: envelopes that cycle and draw new values as they go ----
+    // 65 FERAL CLOCK: the random walk, with every note drawing its own decay as well.
+    e.p_walk(64, 0.35, 0.3, 0.0, 0.4, 0.2, 0.7, false)
+    e.add_decays(O_ARC_END_A, 0.6)
+    let _ = e.connect(O_FLUX_HOLD_B, I_ARC_ATK_A)
+    e.keep(64)
+    // 66 DICE MELODY: a second voice answers each note from the right.
+    e.p_walk(65, 0.4, 0.25, 0.0, 0.42, 0.15, 0.5, false)
+    let _ = e.connect(O_FLUX_HOLD_A, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.75
+    e.shared.params[K_PRISM_PITCH] = 0.5
+    e.add_third(O_ARC_END_A, 0.2, 0.55, 0.5)
+    e.keep(65)
+    // 67 LOST SIGNAL: bells, each frequency-shifted by an amount that wanders.
+    e.p_walk(66, 0.5, 0.2, 0.0, 0.5, 0.05, 0.3, true)
+    e.add_shifted(0.55, 0.4, 0.9)
+    e.shared.params[K_FLUX_RATE_A] = 0.2
+    e.keep(66)
+    // 68 MOTH LIGHT: fast and high, the bell's ratio pushed about by each new draw.
+    e.p_walk(67, 0.6, 0.18, 0.0, 0.2, 0.0, 0.3, true)
+    let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_MOD_CV)
+    e.shared.params[K_HELIX_MOD_CV_AMT] = 0.6
+    e.add_decays(O_ARC_END_A, 0.35)
+    e.keep(67)
+    // 69 PINBALL: two cycling envelopes trigger each other's notes and a third voice.
+    e.p_garden(68, 0.4375, 0.5, 0.0, 0.3, 0.0, 0.36, true)
+    e.add_third(O_ARC_END_C, 0.0, 0.25, 0.45)
+    let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_MAIN_CV)
+    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.6
+    e.keep(68)
+    // 70 MARBLES: the same, slower, and each envelope draws the other's pitch.
+    e.p_garden(69, 0.375, 0.3229, 0.02, 0.5, 0.05, 0.56, false)
+    let _ = e.connect(O_FLUX_HOLD_B, I_HELIX_MAIN_CV)
+    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.62
+    let _ = e.connect(O_FLUX_HOLD_A, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.62
+    e.keep(69)
+    // 71 RAIN ON TIN: short pings through the ring modulator, the carrier drawn at random.
+    e.p_garden(70, 0.5625, 0.625, 0.0, 0.22, 0.0, 0.27, true)
+    e.add_ring(0.6, 0.35, false)
+    let _ = e.connect(O_FLUX_HOLD_A, I_SIDEBAND_CAR_CV)
+    e.shared.params[K_SIDEBAND_CAR_CV_AMT] = 0.85
+    e.keep(70)
+    // 72 BIRD MACHINE: envelopes sweep the pitch itself; calls of different lengths.
+    e.p_garden(71, 0.5, 0.5625, 0.1, 0.4, 0.15, 0.33, true)
+    let _ = e.connect(O_ARC_OUT_A, I_HELIX_MAIN_CV)
+    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.66
+    let _ = e.connect(O_ARC_OUT_C, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.36
+    e.add_fm(0.8, 0.2, false)
+    e.keep(71)
+    // 73 SPIDER STEPS: four generators in a ring, each one's end starting the next.
+    e.p_garden(72, 0.3125, 0.4167, 0.0, 0.35, 0.0, 0.4, false)
+    e.shared.params[B_ARC_CYCLE_A] = 0.0
+    e.shared.params[B_ARC_CYCLE_C] = 0.0
+    e.shared.params[B_ARC_TRANS_A] = 1.0
+    e.shared.params[B_ARC_TRANS_C] = 1.0
+    e.shared.params[B_ARC_TRANS_B] = 1.0
+    e.shared.params[K_ARC_ATTACK_B] = 0.0
+    e.shared.params[K_ARC_DECAY_B] = 0.45
+    let _ = e.connect(O_ARC_END_A, I_ARC_TRIG_C)
+    let _ = e.connect(O_ARC_END_C, I_ARC_TRIG_B)
+    let _ = e.connect(O_ARC_END_B, I_ARC_TRIG_A)
+    // the ring has to be started: generator D cycles slowly and kicks it again if it ever stops
+    e.shared.params[B_ARC_CYCLE_D] = 1.0
+    e.shared.params[K_ARC_ATTACK_D] = 0.5
+    e.shared.params[K_ARC_DECAY_D] = 0.72
+    let _ = e.connect(O_ARC_END_D, I_ARC_TRIG_A)
+    let _ = e.connect(O_ARC_OUT_B, I_HELIX_SYM_CV)
+    let _ = e.connect(O_FLUX_HOLD_A, I_HELIX_MAIN_CV)
+    e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.6
+    e.keep(72)
+    // 74 DRUNK CLOCK: a walk whose own speed is drawn again with every note.
+    e.p_walk(73, 0.3, 0.35, 0.0, 0.38, 0.25, 0.9, false)
+    e.add_decays(O_ARC_END_A, 0.8)
+    e.add_shifted(0.25, 0.3, 0.0)
+    e.keep(73)
+    // 75 PRIME TIME: three cycles of unrelated lengths over a drone.
+    e.p_garden(74, 0.25, 0.375, 0.3, 0.61, 0.4, 0.67, true)
+    e.add_third(O_ARC_END_B, 0.3, 0.7, 0.4)
+    e.shared.params[K_ARC_ATTACK_B] = 0.55
+    e.shared.params[K_ARC_DECAY_B] = 0.73
+    e.add_band(0.4, 0.5, 0.12, 0.5, true)
+    e.keep(74)
+
+    // ---- Sequences that do not stay put ----
+    // 76 FIVE SEVEN: five stages against seven, and a third voice on every fifth.
+    e.p_pair(75, 0.55, 0.375, 0.5, 5, [0, 7, 3, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones,
+        7, [12, 10, 7, 15, 3, 14, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, false)
+    e.add_third(O_ARC_END_A, 0.0, 0.3, 0.4)
+    e.keep(75)
+    // 77 PHASE GAME: the same eight notes in both, one clocked a little unevenly against the other.
+    e.p_pair(76, 0.6, 0.5, 0.5, 8, [0, 2, 7, 9, 12, 9, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0], ones,
+        8, [0, 2, 7, 9, 12, 9, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0], ones, false)
+    e.cad_mult[16 + 3] = 1
+    e.cad_mult[16 + 6] = 2
+    e.keep(76)
+    // 78 RUST CANON: a canon whose second voice is ring-modulated and whose clock wobbles.
+    e.p_pair(77, 0.45, 0.375, 0.375, 7, [0, 3, 5, 7, 10, 7, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones,
+        8, [0, 3, 5, 7, 10, 7, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0], ones, true)
+    e.add_ring(0.55, 0.35, true)
+    e.add_wobble(0.5, 0.25)
+    e.keep(77)
+    // 79 ELASTIC BAND: a plain scale on a clock that a random voltage stretches and lets go.
+    e.p_seq(78, 0.6, 0.5, 0.375, 0.15, 0.75, 0.35, 8, [0, 2, 3, 5, 7, 8, 10, 12, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    e.add_wobble(1.0, 0.3)
+    e.keep(78)
+    // 80 GHOST HAND: a figure, and something transposing it at each turn.
+    e.p_seq(79, 0.5, 0.5, 0.375, 0.1, 0.6, 0.45, 6, [0, 7, 12, 3, 10, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 3, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    e.tune(1, 6, [0; 16], [8, 8, 8, 8, 8, 8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], ones)
+    e.shared.params[B_CADENCE_RUN_B] = 1.0
+    e.add_leaps(O_CADENCE_PULSE_B, I_HELIX_MAIN_CV, 0.12)
+    e.add_shifted(0.5, 0.25, 0.0)
+    e.keep(79)
+    // 81 TWO MOONS: two slow sequences over a drone from the shifter.
+    e.p_pair(80, 0.3, 0.25, 0.375, 5, [0, 7, 10, 3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [4, 2, 2, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        3, [12, 19, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [6, 4, 6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    e.shared.params[K_ARC_DECAY_A] = 0.7
+    e.shared.params[K_ARC_DECAY_C] = 0.78
+    e.shared.params[K_ARC_ATTACK_C] = 0.4
+    e.add_shifted(0.08, 0.3, 0.4)
+    e.keep(80)
+    // 82 NIGHT SHIFT: a bass figure; a second sequence moves the frequency shifter under it.
+    e.p_seq(81, 0.5, 0.5, 0.25, 0.3, 0.8, 0.4, 8, [0, 0, 12, 0, 7, 0, 10, 3, 0, 0, 0, 0, 0, 0, 0, 0], ones, [1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    e.tune(1, 5, [0, 20, 8, 30, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [4, 4, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], ones)
+    e.shared.params[B_CADENCE_RUN_B] = 1.0
+    e.add_shifted(0.45, 0.45, 0.0)
+    let _ = e.connect(O_CADENCE_CV_B, I_SIDEBAND_SHIFT_CV)
+    e.shared.params[K_SIDEBAND_CV_AMT] = 0.9
+    e.keep(81)
+    // 83 SHARDS: fast, bright, the folder's depth and the decay both drawn for each note.
+    e.p_seq(82, 0.75, 0.75, 0.5, 0.1, 0.9, 0.2, 7, [0, 12, 7, 19, 3, 15, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0], ones, [1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+    e.add_decays(O_CADENCE_PULSE_A, 0.5)
+    let _ = e.connect(O_FLUX_HOLD_B, I_HELIX_ORDER_CV)
+    e.add_fm(0.69, 0.15, false)
+    e.keep(82)
+    // 84 LONG COUNT: sixteen stages against five against three; it takes four minutes to come round.
+    e.p_pair(83, 0.4, 0.375, 0.5, 16, [0, 2, 3, 7, 8, 7, 3, 2, 0, 12, 10, 7, 8, 3, 2, 0], ones,
+        5, [0, 7, 12, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    e.tune(2, 3, [0; 16], [5, 7, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], ones)
+    e.shared.params[B_CADENCE_RUN_C] = 1.0
+    e.add_third(O_CADENCE_PULSE_C, 0.3, 0.75, 0.4)
+    e.keep(83)
+    // 85 SLIP GEAR: a short loop inside a longer phrase, on a clock that slips.
+    e.p_seq(84, 0.65, 0.75, 0.375, 0.2, 0.8, 0.3, 8, [0, 7, 3, 10, 12, 15, 14, 7, 0, 0, 0, 0, 0, 0, 0, 0], ones, ones)
+    e.cad_lstart[1] = 1
+    e.cad_loop[3] = 2
+    e.cad_loops_left[3] = 2
+    e.cad_mult[5] = 2
+    e.add_wobble(0.6, 0.45)
+    e.add_third(O_ARC_END_A, 0.0, 0.2, 0.35)
+    let _ = e.connect(O_CADENCE_CV_A, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.75
+    e.shared.params[K_PRISM_PITCH] = 0.5
+    e.keep(84)
+
+    // ---- Experiments ----
+    // 86 CROSSTALK: two oscillators deep in each other's pitch, gated by cycling envelopes.
+    e.p_garden(85, 0.375, 0.4375, 0.05, 0.5, 0.08, 0.55, true)
+    e.add_cross(0.6, 0.7)
+    e.keep(85)
+    // 87 FEEDBACK BLOOM: the gate's own output comes back to bend the oscillator that feeds it.
+    e.p_garden(86, 0.3125, 0.375, 0.3, 0.6, 0.35, 0.66, false)
+    let _ = e.connect(O_APERTURE_OUT_B, I_HELIX_MAIN_FM)
+    e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.5
+    let _ = e.connect(O_APERTURE_OUT_A, I_PRISM_FM_IN)
+    e.shared.params[K_PRISM_FM] = 0.85
+    e.keep(86)
+    // 88 WASP NEST: audio-rate modulation of the folder, the modulator itself chased by noise.
+    e.p_drone(87, 0.375, 0.5, 0.5, 0.1, 0.7, 0.4, 0.6, 0.7, 0.0)
+    e.shared.params[S_HELIX_RANGE] = 1.0
+    e.shared.params[K_HELIX_MOD_PITCH] = 0.55
+    e.shared.params[K_HELIX_SHAPE] = 0.8
+    let _ = e.connect(O_FLUX_MIX_A, I_HELIX_MOD_CV)
+    e.shared.params[K_HELIX_MOD_CV_AMT] = 0.7
+    let _ = e.connect(O_FLUX_LOW, I_HELIX_MOD_FM)
+    e.shared.params[K_HELIX_MOD_FM_AMT] = 0.4
+    e.shared.params[K_DOCK_LEVEL_1] = 0.8
+    e.shared.params[K_DOCK_LEVEL_2] = 0.75
+    e.keep(87)
+    // 89 DIAL TONE: two steady tones through the ring modulator, the carrier stepped by a sequence.
+    e.p_drone(88, 0.5, 0.5417, 0.5, 0.0, 0.0, 0.0, 0.05, 0.05, 0.0)
+    e.add_ring(0.6, 0.5, false)
+    e.tune(0, 6, [0, 30, 12, 45, 20, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], ones)
+    e.shared.params[B_CADENCE_RUN_A] = 1.0
+    e.shared.params[K_CADENCE_TEMPO] = 0.6
+    let _ = e.connect(O_CADENCE_CV_A, I_SIDEBAND_CAR_CV)
+    e.shared.params[K_SIDEBAND_CAR_CV_AMT] = 0.9
+    e.keep(88)
+    // 90 BROKEN RADIO: noise bands and a shifted tone, tuned by random voltages that jump.
+    e.p_walk(89, 0.45, 0.4, 0.0, 0.3, 0.3, 1.0, false)
+    e.add_shifted(0.7, 0.4, 1.0)
+    e.add_band(0.6, 0.7, 0.3, 0.5, true)
+    let _ = e.connect(O_FLUX_HOLD_A, I_FLUX_WID_CV_B)
+    e.shared.params[K_FLUX_RATE_A] = 0.6
+    e.keep(89)
+    // 91 GEIGER: clicks. Very short envelopes at drawn intervals, over a hum.
+    e.p_walk(90, 0.7, 0.5, 0.0, 0.1, 0.6, 1.0, false)
+    e.add_decays(O_ARC_END_A, 1.0)
+    let _ = e.connect(O_FLUX_HOLD_B, I_ARC_ATK_A)
+    e.shared.params[K_DOCK_LEVEL_1] = 0.6
+    let _ = e.connect(O_PRISM_OUT_1, I_DOCK_IN_2)
+    e.shared.params[K_PRISM_PITCH] = 0.125
+    e.shared.params[K_DOCK_LEVEL_2] = 0.25
+    e.shared.params[K_DOCK_PAN_2] = 0.5
+    e.keep(90)
+    // 92 STEAM: filtered noise through two gates, breathing at different rates.
+    e.p_garden(91, 0.25, 0.25, 0.5, 0.68, 0.6, 0.72, false)
+    e.clear_cables()
+    let _ = e.connect(O_FLUX_OUT_A, I_APERTURE_IN_A)
+    let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
+    let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    let _ = e.connect(O_FLUX_OUT_B, I_APERTURE_IN_B)
+    let _ = e.connect(O_ARC_OUT_C, I_APERTURE_CV_B)
+    let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
+    let _ = e.connect(O_ARC_OUT_C, I_FLUX_FRQ_CV_A)
+    let _ = e.connect(O_ARC_OUT_A, I_FLUX_FRQ_CV_B)
+    let _ = e.connect(O_FLUX_MIX_A, I_DOCK_PAN_1)
+    e.shared.params[K_FLUX_FREQ_A] = 0.5
+    e.shared.params[K_FLUX_WIDTH_A] = 0.2
+    e.shared.params[K_FLUX_FREQ_B] = 0.75
+    e.shared.params[K_FLUX_WIDTH_B] = 0.3
+    e.shared.params[K_DOCK_LEVEL_1] = 1.0
+    e.shared.params[K_DOCK_LEVEL_2] = 1.0
+    e.shared.params[K_APERTURE_LEVEL_A] = 0.12
+    e.keep(91)
+    // 93 SOLAR WIND: noise shifted up and down by a wandering amount, and a far tone.
+    e.p_drone(92, 0.625, 0.75, 0.5, 0.05, 0.1, 0.05, 0.25, 0.2, 0.0)
+    e.shared.params[K_DOCK_LEVEL_1] = 0.15
+    e.shared.params[K_DOCK_LEVEL_2] = 0.15
+    let _ = e.connect(O_FLUX_OUT_A, I_SIDEBAND_SIG_IN)
+    let _ = e.connect(O_SIDEBAND_UP_1, I_DOCK_IN_4)
+    let _ = e.connect(O_SIDEBAND_DOWN_1, I_DOCK_IN_5)
+    let _ = e.connect(O_FLUX_MIX_A, I_SIDEBAND_SHIFT_CV)
+    let _ = e.connect(O_FLUX_MIX_B, I_FLUX_FRQ_CV_A)
+    e.shared.params[K_SIDEBAND_SHIFT] = 0.6
+    e.shared.params[K_SIDEBAND_CV_AMT] = 1.0
+    e.shared.params[K_FLUX_FREQ_A] = 0.6
+    e.shared.params[K_FLUX_WIDTH_A] = 0.55
+    e.shared.params[K_DOCK_LEVEL_4] = 1.0
+    e.shared.params[K_DOCK_LEVEL_5] = 1.0
+    e.shared.params[K_DOCK_PAN_4] = 0.15
+    e.shared.params[K_DOCK_PAN_5] = 0.85
+    e.keep(92)
+    // 94 METAL RAIN: bells into the ring modulator with the other oscillator as carrier.
+    e.p_walk(93, 0.55, 0.3, 0.0, 0.3, 0.0, 0.5, true)
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_SIDEBAND_MOD_IN)
+    let _ = e.connect(O_PRISM_OUT_1, I_SIDEBAND_CAR_IN)
+    e.shared.params[S_SIDEBAND_CAR_SOURCE] = 1.0
+    let _ = e.connect(O_SIDEBAND_RING_1, I_APERTURE_IN_B)
+    let _ = e.connect(O_ARC_OUT_A, I_APERTURE_CV_B)
+    let _ = e.connect(O_APERTURE_OUT_B, I_DOCK_IN_2)
+    e.shared.params[K_APERTURE_LEVEL_B] = 0.0
+    e.shared.params[K_PRISM_PITCH] = 0.6875
+    let _ = e.connect(O_FLUX_HOLD_A, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.3
+    e.shared.params[K_DOCK_LEVEL_2] = 0.6
+    e.shared.params[K_DOCK_PAN_2] = 0.75
+    e.keep(93)
+    // 95 ALARM BIRDS: envelopes sweep two synced modulators; shrill, and never twice the same.
+    e.p_garden(94, 0.5625, 0.5, 0.0, 0.3, 0.1, 0.42, true)
+    e.shared.params[S_HELIX_RANGE] = 2.0
+    e.shared.params[K_HELIX_MOD_PITCH] = 0.8
+    e.shared.params[S_HELIX_SYNC] = 2.0
+    e.shared.params[K_HELIX_SHAPE] = 0.7
+    e.shared.params[K_HELIX_INDEX] = 0.5
+    e.shared.params[B_HELIX_TO_TIMBRE] = 1.0
+    let _ = e.connect(O_ARC_OUT_A, I_HELIX_MOD_CV)
+    e.shared.params[K_HELIX_MOD_CV_AMT] = 0.8
+    let _ = e.connect(O_ARC_OUT_C, I_PRISM_CV_IN)
+    e.shared.params[K_PRISM_CV] = 0.7
+    e.keep(94)
+
+    // ---- Everything at once ----
+    // 96 SLEEPWALK: a slow sequence, a walk on top of it, both shifted, on a clock that drifts.
+    e.p_pair(95, 0.3, 0.25, 0.5, 6, [0, 3, 7, 10, 7, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [3, 2, 3, 2, 3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        4, [12, 15, 19, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [5, 3, 4, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    e.shared.params[K_ARC_DECAY_A] = 0.66
+    e.shared.params[K_ARC_ATTACK_C] = 0.45
+    e.shared.params[K_ARC_DECAY_C] = 0.75
+    e.add_shifted(0.12, 0.3, 0.6)
+    e.add_wobble(0.4, 0.12)
+    e.add_leaps(O_CADENCE_PULSE_B, I_PRISM_WARP_IN, 0.8)
+    e.shared.params[K_PRISM_WARP_CV] = 0.85
+    e.keep(95)
+    // 97 ORBITAL DECAY: cycling envelopes whose lengths are set by each other, slowing and catching.
+    e.p_garden(96, 0.25, 0.3333, 0.1, 0.55, 0.15, 0.6, true)
+    let _ = e.connect(O_ARC_OUT_C, I_ARC_DEC_A)
+    let _ = e.connect(O_ARC_OUT_A, I_ARC_ATK_C)
+    e.add_shifted(0.2, 0.3, 0.5)
+    e.add_third(O_ARC_END_B, 0.4, 0.74, 0.35)
+    e.keep(96)
+    // 98 MIRROR HALL: a drone, its shifted copies, its ring, a scan bank and two breaths.
+    e.p_drone(97, 0.25, 0.3229, 0.505, 0.07, 0.3, 0.25, 0.09, 0.11, 0.1)
+    e.add_shifted(0.06, 0.28, 0.4)
+    e.add_ring(0.66, 0.25, true)
+    e.add_scan(7.0, 2.0, 0.4)
+    e.add_breath(0.86, 0.9, I_HELIX_TIMBRE_CV, true)
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.7
+    e.keep(97)
+    // 99 TIDE TABLE: three sequences of 7, 5 and 3 on three voices, the tables moving under them.
+    e.p_pair(98, 0.42, 0.375, 0.25, 7, [0, 7, 3, 10, 5, 12, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0], [2, 1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        5, [0, 5, 7, 3, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [3, 2, 2, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], false)
+    e.tune(2, 3, [0; 16], [7, 5, 6, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], ones)
+    e.shared.params[B_CADENCE_RUN_C] = 1.0
+    e.add_third(O_CADENCE_PULSE_C, 0.35, 0.72, 0.4)
+    e.add_scan(5.0, 4.0, 0.2)
+    e.shared.params[K_FLUX_RATE_A] = 0.12
+    e.shared.params[K_DOCK_LEVEL_1] = 0.9
+    e.shared.params[K_DOCK_LEVEL_2] = 0.95
+    e.shared.params[K_DOCK_LEVEL_5] = 0.6
+    e.keep(98)
+    // 100 LAST LIGHT: a slow walk of long notes over the deepest drone, shifted, breathing out.
+    e.p_walk(99, 0.25, 0.2, 0.55, 0.78, 0.15, 0.6, false)
+    let _ = e.connect(O_PRISM_OUT_2, I_DOCK_IN_2)
+    e.shared.params[K_PRISM_PITCH] = 0.125
+    e.shared.params[K_PRISM_FINE] = 0.51
+    e.shared.params[K_DOCK_LEVEL_2] = 0.3
+    e.shared.params[K_DOCK_PAN_2] = 0.5
+    e.add_shifted(0.04, 0.35, 0.3)
+    e.add_breath(0.9, 0.93, I_PRISM_WARP_IN, false)
+    e.shared.params[K_PRISM_WARP_CV] = 0.9
+    e.add_band(0.35, 0.6, 0.08, 0.5, true)
+    e.keep(99)
+}
+
 /// Fill the factory slots and leave the instrument on the first one.
 pub fn Engine.factory(mut e: Engine) {
     // 1 FIRST LIGHT: the starting patch. One folded oscillator through a gate.
@@ -501,6 +1088,8 @@ pub fn Engine.factory(mut e: Engine) {
     e.cad_mult[3] = 2
     e.cad_mult[4] = 2
     e.keep(49)
+
+    e.factory_dense()
 
     // Back to the first preset, with the selector on it.
     e.blank_slate()
