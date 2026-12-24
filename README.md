@@ -86,9 +86,15 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
   spec closely; the others are simpler than the spec in places (below).
 - HELIX's principal oscillator is a Blood port of the sine and shaped-sine path of
-  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): through-zero FM is projected onto the
-  band and does not alias. The modulation oscillators of HELIX and PRISM use its saw path, with
-  wraps placed at their exact times, for their saw, square and pulse.
+  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): the folded wave is projected onto the
+  band, and the instants at which the folder's input passes a corner of the fold curve are
+  found on the phase polynomial and integrated between. At 3.5 kHz and full fold, what folds
+  back between the harmonics is 146 dB below the strongest harmonic (55 dB with the corners
+  ignored). Through a whole voice at 110 Hz the render check finds nothing between the
+  harmonics above 106 dB down. The fold curve itself is fitted to the spectrum targets in
+  `docs/module-specs.md`, within 1.7 dB RMS; the recordings behind them were not clean. In
+  their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
+  projection core.
 - PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables
   side by side and MORPH fades between them. The tables are SpaceLab's own, made from Chebyshev
   polynomials and sine folds, and the three scan banks are made from a fixed seed. The shaping
@@ -144,13 +150,6 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- A clean full-chain fold. HELIX's fold curve is fitted to the spectrum targets in
-  `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean). The
-  oscillator itself now finds the instants at which the folder's input passes a corner of the
-  curve and integrates between them: at 3.5 kHz and full fold, what folds back between the
-  harmonics went from 55 dB below the strongest harmonic to 146 dB below. Through the whole
-  voice the render check still finds a floor about 60 dB down at 110 Hz, which therefore comes
-  from further along; the gate's saturators, sampled once a tick, are the suspect.
 - Lighting the panel itself in real time. Knobs, sockets and the plate are path traced offline
   and composed as images; the knobs take part in the live scene only as shapes that catch and
   cast shadows with the cables.

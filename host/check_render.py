@@ -24,11 +24,16 @@ check('release reaches silence', np.abs(tail).max() < 1e-4, 'peak %.2e, 0.9-1.0 
 b = L[int(2.3 * sr):int(2.3 * sr) + 32768]; S2 = spectrum(b)
 hb = np.array([S2[int(round(n * 110 * len(b) / sr)) - 2:int(round(n * 110 * len(b) / sr)) + 3].max() for n in range(1, 41)])
 check('fold adds harmonics', (hb[1:20] > hb.max() * 10 ** (-40 / 20)).sum() >= 8, '%d of harmonics 2-20 within 40 dB of the strongest' % (hb[1:20] > hb.max() * 10 ** (-40 / 20)).sum())
-mask = np.ones(len(S2), bool)
-for n in range(1, 218): 
-    c = int(round(n * 110 * len(b) / sr)); mask[max(0, c - 6):c + 7] = False
-floor = 20 * np.log10(S2[mask].max() / hb.max())
-check('aliasing floor at full fold', floor < -50, 'strongest non-harmonic component %.1f dB below the strongest harmonic' % -floor)
+# Between the harmonics, in the audible band. A Hann window's own skirts stand 60 dB down a few
+# bins from a strong harmonic, which is what this check used to report; a four-term
+# Blackman-Harris window keeps them below 90 dB.
+k = np.arange(len(b)); bh = 0.35875 - 0.48829 * np.cos(2 * np.pi * k / len(b)) + 0.14128 * np.cos(4 * np.pi * k / len(b)) - 0.01168 * np.cos(6 * np.pi * k / len(b))
+S3 = np.abs(np.fft.rfft(b * bh)) * 2 / bh.sum()
+mask = np.ones(len(S3), bool); mask[:12] = False; mask[int(20000 * len(b) / sr):] = False
+for n in range(1, 218):
+    c = int(round(n * 110 * len(b) / sr)); mask[max(0, c - 12):c + 13] = False
+at = np.argmax(np.where(mask, S3, 0)); floor = 20 * np.log10(S3[at] / hb.max())
+check('aliasing floor at full fold', floor < -80, 'strongest component between the harmonics, below 20 kHz: %.1f dB below the strongest harmonic, at %.0f Hz' % (-floor, at * sr / len(b)))
 ra, rb = np.sqrt(np.mean(a * a)), np.sqrt(np.mean(b * b))
 check('level compensation', abs(20 * np.log10(rb / ra)) < 6.0, 'full fold is %+.1f dB against the sine (both through the gate filter)' % (20 * np.log10(rb / ra)))
 print('RESULT', 'ok' if not fails else '%d failed' % fails); sys.exit(1 if fails else 0)
