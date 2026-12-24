@@ -48,6 +48,8 @@ pub struct Editor {
     act_b: [u64; 16]
     act_v: [f64; 16]
     traced: u64         // 1 while a ray-traced renderer draws the cables over the frame, so compose leaves them out
+    big_a: u64          // RGBA strips of the knobs alone, without their shadows, for that renderer; 0 if not there
+    small_a: u64
 }
 
 /// What the engine is doing right now, for lamps, meters and displays.
@@ -437,6 +439,32 @@ fn stroke_flat(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad: 
     }
 }
 
+/// Bytes of the strips of knobs alone: four a pixel.
+pub const BIG_A_ONE: u64 = 92 * 8 * 92 * 8 * 4
+pub const BIG_A_BYTES: u64 = 3 * 92 * 8 * 92 * 8 * 4
+pub const SMALL_A_ONE: u64 = 68 * 8 * 68 * 8 * 4
+pub const SMALL_A_BYTES: u64 = 4 * 68 * 8 * 68 * 8 * 4
+
+/// Lay one frame of a knob alone over the frame buffer by its own coverage. It brings no shadow:
+/// the traced renderer casts that.
+fn knob_alone(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
+    let src = std.ffi.Ptr<u8>.from_raw(strip)
+    let frame = std.num.min((std.f64.clamp(value, 0.0, 1.0) * 63.0 + 0.5).to_u64(), 63)
+    let fx = (frame % 8) * cell
+    let fy = (frame / 8) * cell
+    let half = cell / 2
+    let left = (cx + 0.5).to_u64()
+    let top = (cy + 0.5).to_u64()
+    if left < half || top < half { return }
+    for y in 0..cell {
+        for x in 0..cell {
+            let o = ((fy + y) * cell * 8 + fx + x) * 4
+            let a = src.read_at(o + 3)
+            if a > 0 { blend(fb, left - half + x, top - half + y, src.read_at(o).to_f64(), src.read_at(o + 1).to_f64(), src.read_at(o + 2).to_f64(), a.to_f64() / 255.0) }
+        }
+    }
+}
+
 /// Copy one knob frame onto the frame buffer through a soft circular mask.
 fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
     let src = std.ffi.Ptr<u8>.from_raw(strip)
@@ -477,7 +505,10 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         let v = s.params[i]
         // The cap's colour says what the knob is for; each colour has its own strip.
         let role = spacelab.engine.PARAM_ROLE[i].to_u64()
-        if k == 0 && ed.big != 0 { knob(fb, ed.big + std.num.min(role, 2) * BIG_ONE, BIG_CELL, 41.0, x, y, v) }
+        let alone = ed.traced != 0 && ed.big_a != 0 && ed.small_a != 0
+        if k == 0 && alone { knob_alone(fb, ed.big_a + std.num.min(role, 2) * BIG_A_ONE, BIG_CELL, x, y, v) }
+        else if k == 1 && alone { knob_alone(fb, ed.small_a + role * SMALL_A_ONE, SMALL_CELL, x, y, v) }
+        else if k == 0 && ed.big != 0 { knob(fb, ed.big + std.num.min(role, 2) * BIG_ONE, BIG_CELL, 41.0, x, y, v) }
         else if k == 1 && ed.small != 0 { knob(fb, ed.small + role * SMALL_ONE, SMALL_CELL, 29.0, x, y, v) }
         else if k == 2 {
             // Lever: cover the plate's lever, then draw ours at its position.
@@ -599,7 +630,7 @@ pub const POSTS_BYTES: u64 = (1 + 128) * 16
 
 /// The knobs as the traced renderer wants them: how many, then each one's centre, the radius of
 /// its cap and its height above the panel, in frame pixels. They do not move.
-pub fn posts_into(buf: std.ffi.MutPtr<f32>) needs { std.Unsafe } {
+pub fn posts_into(buf: std.ffi.MutPtr<f32>, cast: bool) needs { std.Unsafe } {
     let count: u64 = 0
     for i in 0..spacelab.engine.NP {
         let kind = spacelab.engine.PARAM_KIND[i]
@@ -607,13 +638,17 @@ pub fn posts_into(buf: std.ffi.MutPtr<f32>) needs { std.Unsafe } {
         let at = 4 + count * 4
         buf.write_at(at, spacelab.engine.PARAM_X[i].to_f32())
         buf.write_at(at + 1, spacelab.engine.PARAM_Y[i].to_f32())
-        let radius: f64 = if kind == 0 { 36.0 } else { 26.0 }
+        let radius: f64 = if kind == 0 { 38.6 } else { 26.3 }      // the outline of the rendered knob
         let height: f64 = if kind == 0 { 34.0 } else { 26.0 }
         buf.write_at(at + 2, radius.to_f32())
         buf.write_at(at + 3, height.to_f32())
         count = count + 1
     }
     buf.write_at(0, count.to_f64().to_f32())
+    // whether the knobs' shadows on the panel are the renderer's to cast: they are when the
+    // frame shows the knobs alone
+    let casting: f64 = if cast { 1.0 } else { 0.0 }
+    buf.write_at(1, casting.to_f32())
 }
 
 pub const LIGHT_X: f64 = -0.36

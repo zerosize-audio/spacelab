@@ -139,10 +139,11 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
     // Where no cable is in the way the ray lands on the panel, or on a knob's cap above it.
     int posts = int(k.head.x);
     float ground = 0.0;
+    int standing = -1;
     if (!on_surface) {
         for (int i = 0; i < posts; i++) {
             float2 d = xy - k.p[i].xy;
-            if (dot(d, d) < k.p[i].z * k.p[i].z) { ground = k.p[i].w; break; }
+            if (dot(d, d) < k.p[i].z * k.p[i].z) { ground = k.p[i].w; standing = i; break; }
         }
     }
     float3 point = on_surface ? ro + best * rd : float3(xy, ground);
@@ -173,7 +174,27 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
         lit = min(lit, mix(1.0, through, mid.w));
     }
 
-    if (!on_surface) return base * mix(0.40, 1.0, lit);
+    if (!on_surface) {
+        // Where the frame shows the knobs alone, their shadows on the panel are cast here: a ray
+        // from the panel toward the light against every knob near enough, and the dimming of
+        // the sky close under a knob's edge.
+        float knob_light = 1.0;
+        if (k.head.y > 0.5 && standing < 0) {
+            for (int i = 0; i < posts; i++) {
+                float4 post = k.p[i];
+                float2 d = xy - post.xy;
+                float far = post.z + post.w * 1.3 + 10.0;
+                if (abs(d.x) > far || abs(d.y) > far) continue;
+                float3 foot = float3(post.xy, 0.0);
+                // the cap stands on a skirt that slopes away: a rounded top casts the shadow
+                float through = light_past(so, light, foot, foot + float3(0.0, 0.0, post.w - post.z * 0.55), post.z * 0.93);
+                knob_light = min(knob_light, mix(0.62, 1.0, through));
+                float gap = length(d) - post.z;
+                knob_light = min(knob_light, mix(0.80, 1.0, smoothstep(0.0, 7.0, gap)));
+            }
+        }
+        return base * mix(0.40, 1.0, lit) * knob_light;
+    }
     // A knob beside the cable stands in its light.
     for (int i = 0; i < posts; i++) {
         float4 post = k.p[i];

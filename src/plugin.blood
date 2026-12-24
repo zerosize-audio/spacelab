@@ -881,6 +881,10 @@ fn release_editor(mut st: State) needs { std.Unsafe, Files } {
     if st.editor.big != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big)) }
     if st.editor.small != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small)) }
     if st.editor.font != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.font)) }
+    if st.editor.big_a != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big_a)) }
+    if st.editor.small_a != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small_a)) }
+    st.editor.big_a = 0
+    st.editor.small_a = 0
     st.editor.font = 0
     st.editor.fb = 0
     st.editor.plate = 0
@@ -926,6 +930,9 @@ fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
     st.editor.big = load_file(dir, "knob_big.rgb", spacelab.ui.BIG_BYTES)
     st.editor.small = load_file(dir, "knob_small.rgb", spacelab.ui.SMALL_BYTES)
     st.editor.font = load_file(dir, "font.a8", spacelab.ui.FONT_BYTES)
+    // optional: the knobs alone, for the traced renderer
+    st.editor.big_a = load_file(dir, "knob_big_a.rgba", spacelab.ui.BIG_A_BYTES)
+    st.editor.small_a = load_file(dir, "knob_small_a.rgba", spacelab.ui.SMALL_A_BYTES)
     let fb = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), std.ffi.CSize.from_u64(1))
     st.editor.fb = fb.raw()
     let mask = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.MASK_BYTES), std.ffi.CSize.from_u64(1))

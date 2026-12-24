@@ -3,3 +3,4 @@ build/
 assets/*.rgb
 __pycache__/
 assets/*.a8
+assets/*.rgba

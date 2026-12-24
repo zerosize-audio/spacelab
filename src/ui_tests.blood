@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -137,6 +137,18 @@ test "compose a frame from the real assets and write it out" {
         ed.mask = pm.raw()
         let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
             stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, voices: 4 }
+        // The knobs alone, where they have been rendered: the traced renderer casts their shadows.
+        let big_a = try { std.sys.Fs.read("assets/knob_big_a.rgba")? } catch { std.sys.IoError { .. } => [] }
+        let small_a = try { std.sys.Fs.read("assets/knob_small_a.rgba")? } catch { std.sys.IoError { .. } => [] }
+        let alone = big_a.len() == BIG_A_BYTES && small_a.len() == SMALL_A_BYTES
+        let pba = Mem.calloc(std.ffi.CSize.from_u64(BIG_A_BYTES), std.ffi.CSize.from_u64(1))
+        let psa = Mem.calloc(std.ffi.CSize.from_u64(SMALL_A_BYTES), std.ffi.CSize.from_u64(1))
+        if alone {
+            for i in 0..BIG_A_BYTES { pba.write_at(i, big_a[i]) }
+            for i in 0..SMALL_A_BYTES { psa.write_at(i, small_a[i]) }
+            ed.big_a = pba.raw()
+            ed.small_a = psa.raw()
+        }
         // First the frame as the traced renderer is given it, cables left out, with the cable list
         // beside it: tools/trace_preview runs the shader over the pair on a CPU.
         ed.traced = 1
@@ -156,13 +168,17 @@ test "compose a frame from the real assets and write it out" {
         let _ = try { std.sys.Fs.write("build/editor_cables.f32", std.bytes.Bytes.into_vec(move list))? } catch { std.sys.IoError { .. } => () }
         Mem.free(pl)
         let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
-        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()))
+        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), alone)
         let posts = std.bytes.Bytes.with_capacity(POSTS_BYTES)
         for i in 0..POSTS_BYTES { posts.push_byte(pk.read_at(i)) }
         let _ = try { std.sys.Fs.write("build/editor_posts.f32", std.bytes.Bytes.into_vec(move posts))? } catch { std.sys.IoError { .. } => () }
         assert std.ffi.Ptr<f32>.from_raw(pk.raw()).read_at(0).to_f64() == 102.0      // 38 large knobs and 64 small
         Mem.free(pk)
         ed.traced = 0
+        ed.big_a = 0
+        ed.small_a = 0
+        Mem.free(pba)
+        Mem.free(psa)
         ed.compose(s, live)
         Mem.free(pf)
         Mem.free(pm)

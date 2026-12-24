@@ -118,9 +118,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
   hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
   second ray toward the key light gives cables and plugs soft shadows on the panel and on each
-  other, four samples a pixel. The knobs are in the scene as geometry: a cable's shadow falls
-  on a knob's cap at the cap's height, and a knob shades a cable that passes it. The picture of
-  the panel under them is the path-traced render, so the panel's own shadows are baked. Without Metal the window falls back to the software cables. CI runs the
+  other, four samples a pixel. The knobs are in the scene as geometry. Their pictures are the
+  path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
+  are cast by the shader: a ray from the panel toward the light against every knob nearby, plus
+  the dimming of the sky close under a knob's edge. A cable's shadow falls on a knob's cap at
+  the cap's height, and a knob shades a cable that passes it. Sockets, switches and the plate
+  itself are still one path-traced picture with their shadows in it. Without Metal the window falls back to the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
   frame without a window and compares it with the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
@@ -151,9 +154,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- Lighting the panel itself in real time. Knobs, sockets and the plate are path traced offline
-  and composed as images; the knobs take part in the live scene only as shapes that catch and
-  cast shadows with the cables.
+- Shading the panel's surfaces in real time. What is traced every frame is visibility and
+  shadow: cables, plugs and knobs. The look of each surface, a knob's cap or the brushed plate,
+  comes from the offline path tracer, and the sockets' and switches' shadows are in the plate's
+  picture.
 - An editor window on Linux and Windows. Windows is not built at all.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
@@ -179,7 +183,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `shaders/cables.metal` | The shader that ray traces cables and their shadows; `src/shader_gen.blood` is its source as a string |
 | `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
 | `panel.json`, `panel_geometry.json`, `panel_roles.json` | The panel definition, the position of every part and each knob's function, exported from the design |
-| `assets/` | The rendered panel, knob film strips and the glyph atlas |
+| `assets/` | The rendered panel, knob film strips (with their shadows for the software compositor, alone for the traced renderer) and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
 | `host/` | Test host and render checks (not shipped) |

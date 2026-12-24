@@ -767,6 +767,13 @@ if os.environ.get('STRIP'):
     key = next((m_, l_) for (m_, l_, c_) in CODED if (c_ or 'plain') == want and (kpos[(m_, l_)][2] >= 70) == (kind == 'big'))
     print('strip of', key)
     ko = KOBJ[key]; cx, cy, sz = kpos[key]; half = 46 if kind == 'big' else 34
+    if os.environ.get('ALPHA'):
+        # The knob alone on a clear background: everything else still lights it and shows in it,
+        # but the camera does not see the plate, so the knob's shadow is left for the renderer
+        # that draws it in real time.
+        scene.render.film_transparent = True; r.image_settings.color_mode = 'RGBA'
+        for ob in scene.objects:
+            if ob is not ko and ob.type == 'MESH': ob.visible_camera = False
     r.use_border = True; r.use_crop_to_border = True
     r.border_min_x, r.border_max_x = (cx - half) / W, (cx + half) / W
     r.border_min_y, r.border_max_y = 1 - (cy + half) / H, 1 - (cy - half) / H

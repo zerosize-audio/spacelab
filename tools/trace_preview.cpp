@@ -35,6 +35,7 @@ static inline float2 max(float2 a, float2 b) { return float2(max(a.x, b.x), max(
 static inline float2 abs(float2 a) { return float2(std::fabs(a.x), std::fabs(a.y)); }
 static inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+static inline float length(float2 a) { return std::sqrt(dot(a, a)); }
 using std::abs;
 static inline float length(float3 a) { return std::sqrt(dot(a, a)); }
 static inline float distance(float3 a, float3 b) { return length(a - b); }

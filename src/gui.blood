@@ -365,7 +365,7 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
         st.gpu_posts = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.POSTS_BYTES, 0)
         if st.gpu_posts != 0 {
             let knobs = Mac.send(st.gpu_posts, Mac.sel(c"contents"))
-            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs)) }
+            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs), st.editor.big_a != 0 && st.editor.small_a != 0) }
         }
         if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 {
             gpu_close(mut st)
