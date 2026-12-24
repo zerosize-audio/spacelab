@@ -144,10 +144,13 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
-  `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
-  its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
-  strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
+- A clean full-chain fold. HELIX's fold curve is fitted to the spectrum targets in
+  `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean). The
+  oscillator itself now finds the instants at which the folder's input passes a corner of the
+  curve and integrates between them: at 3.5 kHz and full fold, what folds back between the
+  harmonics went from 55 dB below the strongest harmonic to 146 dB below. Through the whole
+  voice the render check still finds a floor about 60 dB down at 110 Hz, which therefore comes
+  from further along; the gate's saturators, sampled once a tick, are the suspect.
 - Lighting the panel itself in real time. Knobs, sockets and the plate are path traced offline
   and composed as images; the knobs take part in the live scene only as shapes that catch and
   cast shadows with the cables.

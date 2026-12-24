@@ -142,3 +142,34 @@ test "a saw tick does not allocate" {
     let p = one_saw_tick(mut o, t)
     assert p == p
 }
+
+test "the folded wave's corners are found: nothing audible lands between its harmonics" {
+    // Full fold at 37 cycles in 1024 ticks (3.5 kHz at 96 kHz): harmonics far past the band.
+    // Every harmonic sits on a multiple of bin 37; what folds back lands elsewhere.
+    let t = blank_tables()
+    t.build()
+    let o = blank_osc()
+    let w = 37.0 / 1024.0
+    o.seed(0.0, w)
+    let y: [f64; 1024] = [0.0; 1024]
+    for n in 0..1088u64 {
+        let p = o.tick(t, w, spacelab.dsp.HELIX_DRIVE, spacelab.dsp.HELIX_OFFSET, 1.0, 0.0, 0.0, true)
+        if n >= 64 { y[n - 64] = p.wave }
+    }
+    let harmonic: f64 = 0.0
+    let between: f64 = 0.0
+    for bin in 1..214u64 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for n in 0..1024 {
+            let a = 2.0 * std.f64.PI * (bin * n % 1024).to_f64() / 1024.0
+            re += y[n] * std.f64.cos(a)
+            im += y[n] * std.f64.sin(a)
+        }
+        let size = std.f64.hypot(re, im) / 512.0
+        if bin % 37 == 0 { harmonic = std.f64.max(harmonic, size) } else { between = std.f64.max(between, size) }
+    }
+    assert harmonic > 0.05
+    // 5e-8 with the corners found; 2e-3 with the quadrature laid across them
+    assert between / harmonic < 1.0e-6
+}

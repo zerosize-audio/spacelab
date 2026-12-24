@@ -71,6 +71,11 @@ pub fn note_hz(note: f64) -> f64 {
 pub const HELIX_DRIVE: f64 = 8.6687
 pub const HELIX_OFFSET: f64 = 1.9179
 
+/// Where HELIX's fold curve has a corner, on the positive side (the negative side mirrors it):
+/// each cell's threshold, where its slope jumps, and the point where the cell stops, where its
+/// curvature does.
+pub const HELIX_KINKS: [f64; 10] = [1.5542, 2.4715470323823503, 3.0604, 4.2406, 5.016326457165211, 5.4623, 5.583422613132805, 7.432484540618638, 7.487, 10.414971891469841]
+
 /// HELIX's own fold curve: the five-cell form of CB-SPMP's folder with a table fitted to the
 /// spectrum measured from public demo recordings of a full fold (docs/module-specs.md): the
 /// fundamental 15.5 dB below the total, harmonics 2 to 8 within 4 dB of each other, harmonic 20
