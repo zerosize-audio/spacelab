@@ -117,6 +117,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     oscillators stay where they are, and the coupled solver, which needs them on that path,
     stays unused. Ticks with an effective rate above four were not compared.
   Left as a plan: band-limiting what feeds SIDEBAND's multiplier.
+- A voice stops running a second after its key is let go and it has gone silent (120 dB
+  down), until its next note. Before 24 December 2026 a voice ran for ever once it had played:
+  after one four-note chord the engine cost four voices from then on, sounding or not, and a
+  cycling envelope patched to nothing kept the first voice running with no note at all. A
+  voice is kept running while the sequencer is in use or a cycling envelope that is patched
+  somewhere could play it.
 - An open editor over a panel that is not changing costs nothing: each frame's inputs
   (controls, cables, lamps, meters, pointer) are folded into one number, and when it is the
   last frame's, nothing is composed and nothing is sent to the GPU. While sound is playing the

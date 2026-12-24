@@ -4,7 +4,7 @@ namespace spacelab.engine
 fn fresh(mut e: Engine) { e.init(48000.0) }
 
 fn blank() -> Engine {
-    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), hx_w: 0.0, pr_w: 0.0, hx_duty: 0.5, hx_dl: [0.0; 16], hx_dn: 0, hx_warm: 0, pr_osc: spacelab.cbspmp.blank_osc(), pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
+    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), hx_w: 0.0, pr_w: 0.0, hx_duty: 0.5, hx_dl: [0.0; 16], hx_dn: 0, hx_warm: 0, pr_osc: spacelab.cbspmp.blank_osc(), pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 48], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
@@ -766,4 +766,40 @@ test "the frequency shifter leaves the unwanted sideband 55 dB down, at 40 Hz as
         assert wanted > 1000.0
         assert other / wanted < 0.0018
     }
+}
+
+test "a voice stops a second after it is let go and silent, and a new note starts it again" {
+    let e = blank()
+    fresh(mut e)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    e.shared.params[K_VECTOR_VOICES] = 1.0
+    // a chord: four voices running
+    e.note_on(60.0, 0.9)
+    e.note_on(64.0, 0.9)
+    e.note_on(67.0, 0.9)
+    e.note_on(72.0, 0.9)
+    for k in 0..40 { e.render(mut l, mut r, []) }
+    let running: u64 = 0
+    for vi in 0..4 { running += e.voices[vi].live }
+    assert running == 4
+    // held, they keep running however long
+    for k in 0..400 { e.render(mut l, mut r, []) }
+    running = 0
+    for vi in 0..4 { running += e.voices[vi].live }
+    assert running == 4
+    // let go: the gates close, and a second after the last sound each voice stops
+    e.note_off(60.0, 0.5)
+    e.note_off(64.0, 0.5)
+    e.note_off(67.0, 0.5)
+    e.note_off(72.0, 0.5)
+    for k in 0..1200 { e.render(mut l, mut r, []) }      // 6.4 s at 48 kHz
+    running = 0
+    for vi in 0..4 { running += e.voices[vi].live }
+    assert running == 0
+    assert peak(l) == 0.0
+    // and a new note sounds as before
+    e.note_on(69.0, 0.9)
+    for k in 0..40 { e.render(mut l, mut r, []) }
+    assert peak(l) > 0.05
 }

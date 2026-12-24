@@ -27,7 +27,8 @@ pub struct Voice {
     vel: f64            // 0..1
     gate: f64           // 1 while held
     held: u64           // oversampled ticks since note-on
-    live: u64           // 1 once the voice has been given a note
+    live: u64           // 1 from a note until the voice has been let go and silent for a second
+    quiet: u64          // ticks it has been let go and silent
     detune: f64         // semitones, set by UNISON spread
     out: [f64; 87]
     inp: [f64; 89]
@@ -337,6 +338,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.gate = 0.0
     v.held = 0
     v.live = 0
+    v.quiet = 0
     v.detune = 0.0
     for i in 0..NOUT { v.out[i] = 0.0 }
     for i in 0..NIN { v.inp[i] = 0.0 }
@@ -566,6 +568,7 @@ fn Voice.start(mut v: Voice, key: f64, vel: f64) {
     v.gate = 1.0
     v.held = 0
     v.live = 1
+    v.quiet = 0
     for i in 0..3 { v.expr[i] = 0.0 }
 }
 
@@ -1956,8 +1959,13 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
     let monitor = e.shared.params[K_DOCK_MONITOR]
     // Shared sources reach the patch through voice 1, so keep it running when they are patched.
     // A patch that plays by itself needs it too: a cycling envelope, or FLUX in use.
-    let cycling = e.shared.params[B_ARC_CYCLE_A] > 0.5 || e.shared.params[B_ARC_CYCLE_B] > 0.5 || e.shared.params[B_ARC_CYCLE_C] > 0.5 || e.shared.params[B_ARC_CYCLE_D] > 0.5
-    if e.shared.need[1] == 1 || e.shared.need[3] == 1 || e.shared.need[4] == 1 || cycling { e.voices[0].live = 1 }
+    // A cycling envelope whose output goes somewhere may be about to play a voice that is
+    // silent now; one that is patched to nothing cannot.
+    let self_playing: bool = false
+    for g in 0..4 {
+        if e.shared.params[B_ARC_CYCLE_A + 3 * g] > 0.5 && (e.shared.used[O_ARC_OUT_A + 2 * g] > 0 || e.shared.used[O_ARC_END_A + 2 * g] > 0 || e.shared.used[O_ARC_OR_AB + g / 2] > 0) { self_playing = true }
+    }
+    if e.shared.need[1] == 1 || e.shared.need[3] == 1 || e.shared.need[4] == 1 || self_playing { e.voices[0].live = 1 }
     for i in 0..n {
         e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
         for half in 0..2 {
@@ -2006,6 +2014,19 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                     e.voices[vi].out[O_DOCK_OUT_R] = vr[vi]
                     e.voices[vi].out[O_DOCK_MON_L] = vl[vi] * monitor
                     e.voices[vi].out[O_DOCK_MON_R] = vr[vi] * monitor
+                    // A voice that has been let go and has put out nothing (120 dB down) for a
+                    // second is stopped until its next note: a voice used to run for ever once
+                    // it had played, so four notes in a chord cost four voices from then on.
+                    // Not while the sequencer or a cycling envelope may be about to play it.
+                    if e.voices[vi].gate < 0.5 && std.f64.abs(vl[vi]) + std.f64.abs(vr[vi]) < 5.0e-6 {
+                        e.voices[vi].quiet = e.voices[vi].quiet + 1
+                        if e.voices[vi].quiet > e.shared.sr2.to_u64() && e.shared.need[3] == 0 && !self_playing {
+                            e.voices[vi].live = 0
+                            e.voices[vi].quiet = 0
+                        }
+                    } else {
+                        e.voices[vi].quiet = 0
+                    }
                 }
             }
             // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter
