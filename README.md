@@ -12,7 +12,8 @@ version.
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
-macOS only and has not been tried in a DAW, and the sound will change. Read [What works and what does not](#what-works-and-what-does-not)
+macOS only, and the sound will change. The author has opened it in one host on a Mac, where
+the window draws and patches; no host has been tested beyond that. Read [What works and what does not](#what-works-and-what-does-not)
 before relying on it.
 
 SpaceLab models what the modules of the Buchla Skylab system do, worked out from open
@@ -122,7 +123,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 
 - The macOS editor window (`src/gui.blood`): a view made through the Objective-C runtime. CI
   builds it on Apple Silicon and checks, without a screen, that the plugin accepts a parent
-  view, adds its own view and draws on it. Nobody has yet used it in a DAW.
+  view, adds its own view and draws on it. It has been opened in one host on a Mac.
 - The traced renderer. Where Metal is available the window sits on a Metal layer, and a shader
   (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
   hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
@@ -194,7 +195,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   no lane-wise comparison and no gather. The routing is left as it is for that reason: it
   only adds one indexed value to another, cable by cable, and there is no arithmetic to put in
   lanes. The voices are not lanes of one because each takes its own branches through every
-  module; that would be a restructuring of the engine.
+  module.
+- Planned, not started: restructuring the engine so that the four voices run as lanes of one.
+  Every module would first need a form without per-voice branches; the gain is at best about
+  one and a half times on a four-voice patch, and running the voices on separate cores is to
+  be weighed against it first.
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.

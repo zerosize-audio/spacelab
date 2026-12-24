@@ -172,6 +172,10 @@ static float sky(float3 dir, float3 light) {
 // Colours come in and go out as the screen shows them.
 static float3 lit_surface(float3 colour, float4 shape, float3 light, float sun, float open, float3 lamps) {
     float3 albedo = pow(max(colour, float3(0.0)), float3(2.2));
+    // Black parts are black: what is dark is taken darker still, and gives back little of the
+    // room, so a black cap or button does not come out grey.
+    float dark = 1.0 - smoothstep(0.0, 0.09, max(albedo.x, max(albedo.y, albedo.z)));
+    albedo = albedo * mix(1.0, 0.40, dark);
     float2 lean = shape.xy * 2.0 - 1.0;
     // the fine grain of a brushed or matte face leans a little every way: keep it a texture
     lean = lean * mix(GRAIN, 1.0, smoothstep(0.04, 0.14, length(lean)));
@@ -187,9 +191,9 @@ static float3 lit_surface(float3 colour, float4 shape, float3 light, float sun, 
     float facing = max(dot(n, light), 0.0);
     float3 half_way = normalize(light + view);
     float gloss = pow(max(dot(n, half_way), 0.0), mix(180.0, 5.0, rough)) * mix(1.6, 0.22, rough);
-    float sheen = (0.004 + 0.030 * facing * facing * sun) * (1.0 - metal);   // the soft light a dark matte cap gives back
+    float sheen = (0.0012 + 0.014 * facing * facing * sun) * (1.0 - metal) * mix(1.0, 0.6, dark);   // the soft light a dark matte cap gives back
     float3 lin = matte * (0.30 * open * sky(n, light) + 0.56 * facing * sun)
-               + mirror * (open * sky(back, light) * mix(1.05, 0.80, rough) * mix(0.25, 0.76, metal) + gloss * sun)
+               + mirror * (open * sky(back, light) * mix(1.05, 0.80, rough) * mix(0.25, 0.76, metal) * mix(1.0, 0.35, dark * (1.0 - metal)) + gloss * sun)
                + float3(sheen * mix(0.5, 1.0, open))
                + albedo * lamps;
     // brushed aluminium, neither bare polished metal nor paint, is shown brighter by BRIGHT
