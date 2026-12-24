@@ -758,6 +758,44 @@ c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'
 scene.view_settings.view_transform = 'AgX'
 try: scene.view_settings.look = 'AgX - Medium High Contrast'
 except Exception: pass
+if os.environ.get('NOKNOBS'):
+    # the plate by itself: the knobs are drawn over it from their own frames
+    for ko_ in KOBJ.values(): ko_.hide_render = True
+GPASS = os.environ.get('GPASS')
+if GPASS:
+    # What the real-time renderer shades from: every surface gives out, unlit, its colour
+    # (albedo), the direction it faces after its bumps (normal), or how metallic, rough and
+    # brushed it is (props). One sample is exact; no light, no denoising.
+    for m in bpy.data.materials:
+        if not m.use_nodes or 'Principled BSDF' not in m.node_tree.nodes: continue
+        nt = m.node_tree; b = nt.nodes['Principled BSDF']
+        out = next((n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'), None)
+        if out is None: continue
+        e = nt.nodes.new('ShaderNodeEmission'); e.inputs['Strength'].default_value = 1.0
+        def feed(sock, to):
+            if sock.is_linked: nt.links.new(sock.links[0].from_socket, to)
+            else: to.default_value = sock.default_value
+        if GPASS == 'albedo':
+            if b.inputs['Base Color'].is_linked: nt.links.new(b.inputs['Base Color'].links[0].from_socket, e.inputs['Color'])
+            else: e.inputs['Color'].default_value = b.inputs['Base Color'].default_value
+        elif GPASS == 'normal':
+            if b.inputs['Normal'].is_linked: src = b.inputs['Normal'].links[0].from_socket
+            else: src = nt.nodes.new('ShaderNodeNewGeometry').outputs['Normal']
+            ma = nt.nodes.new('ShaderNodeVectorMath'); ma.operation = 'MULTIPLY_ADD'
+            nt.links.new(src, ma.inputs[0]); ma.inputs[1].default_value = (0.5, 0.5, 0.5); ma.inputs[2].default_value = (0.5, 0.5, 0.5)
+            nt.links.new(ma.outputs[0], e.inputs['Color'])
+        else:
+            cb = nt.nodes.new('ShaderNodeCombineColor')
+            feed(b.inputs['Metallic'], cb.inputs[0]); feed(b.inputs['Roughness'], cb.inputs[1]); feed(b.inputs['Anisotropic'], cb.inputs[2])
+            nt.links.new(cb.outputs[0], e.inputs['Color'])
+        nt.links.new(e.outputs[0], out.inputs['Surface'])
+    for ob in scene.objects:
+        if ob.type == 'LIGHT': ob.hide_render = True
+    world.node_tree.nodes['Background'].inputs[1].default_value = 0.0
+    c.use_denoising = False; c.use_adaptive_sampling = False; c.max_bounces = 0
+    scene.view_settings.view_transform = 'Standard' if GPASS == 'albedo' else 'Raw'
+    try: scene.view_settings.look = 'None'
+    except Exception: pass
 if CROP:
     r.use_border = True; r.use_crop_to_border = True
     r.border_min_x, r.border_max_x = CROP[0] / W, CROP[2] / W
