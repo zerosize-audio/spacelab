@@ -116,7 +116,13 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     projection. The move would cost time and buy nothing that test can show, so the main
     oscillators stay where they are, and the coupled solver, which needs them on that path,
     stays unused. Ticks with an effective rate above four were not compared.
-  Left as a plan: band-limiting what feeds SIDEBAND's multiplier.
+  - Band-limiting what feeds SIDEBAND's multiplier turned out not to be needed, by
+    arithmetic: the product is made at the doubled rate (96 kHz at a 48 kHz host), and the
+    decimator removes everything from 28 kHz up. A product folds below 28 kHz only when the
+    two frequencies add up to more than 68 kHz. The internal carrier stops near 20 kHz and
+    nothing in the engine carries content above 40 kHz, so with it the sum stays under
+    60 kHz. Only an external carrier and a signal that both hold strong content above 28 kHz
+    could fold into the audio band.
 - A voice stops running a second after its key is let go and it has gone silent (120 dB
   down), until its next note. Before 24 December 2026 a voice ran for ever once it had played:
   after one four-note chord the engine cost four voices from then on, sounding or not, and a
