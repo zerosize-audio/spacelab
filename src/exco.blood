@@ -726,7 +726,10 @@ pub const MAX_STEPS: u64 = 64
 
 /// Sets the error a step may have, as a part of the circuit's smallest level (1e-7 to begin
 /// with, which is 140 dB down; never below 1e-10). A huge value switches the check off.
-pub fn Filter.set_max_error(mut f: Filter, part: f64) { f.max_error = std.f64.max(part, 1.0e-10) }
+pub fn Filter.set_max_error(mut f: Filter, part: f64) {
+    f.max_error = std.f64.max(part, 1.0e-10)
+    f.strain = 0.0      // what the old tolerance needed says nothing about the new one
+}
 
 /// Sets how far a pole may turn in one step, in radians (0.05 to 1; 0.25 to begin with). Smaller
 /// is more accurate at high cutoffs and costs more steps.
