@@ -63,6 +63,8 @@ pub struct Editor {
     small_s: u64
     shape: u64          // the frame's shape, FB_BYTES
     browser: u8         // 1 while the preset list is open under the case strip's display
+    seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
+    fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
 }
 
 /// Whether everything a renderer that shades the panel needs is there.

@@ -1068,6 +1068,44 @@ pub fn editor_frame(mut st: State) -> u64 {
         factory: st.engine.slot_factory,
         voices: 1 + (std.f64.clamp(st.engine.param(spacelab.engine.K_VECTOR_VOICES), 0.0, 1.0) * 3.0 + 0.5).to_u64(),
     }
+    // Everything the frame shows, folded into one number. When it is what the last frame
+    // showed, the panel has not changed: nothing is composed, and nothing is sent to the GPU.
+    // A window left open over an idle patch then costs nothing.
+    let sig: u64 = 1469598103934665603
+    for i in 0..spacelab.engine.NP { sig = fold(sig, (st.engine.shared.params[i] * 100000.0 + 0.5).to_u64()) }
+    sig = fold(sig, st.engine.shared.ncab)
+    for c in 0..st.engine.shared.ncab { sig = fold(sig, st.engine.shared.src[c].to_u64() * 256 + st.engine.shared.dst[c].to_u64()) }
+    for q in 0..2 { sig = fold(sig, (std.f64.clamp(live.meter[q], 0.0, 2.0) * 64.0).to_u64()) }
+    for q in 0..4 {
+        sig = fold(sig, (std.f64.clamp(live.arc[q], 0.0, 1.0) * 32.0).to_u64())
+        sig = fold(sig, (std.f64.clamp(live.gate[q], 0.0, 1.0) * 32.0).to_u64())
+        sig = fold(sig, (std.f64.clamp(live.pulse[q], 0.0, 1.0) * 32.0).to_u64())
+        sig = fold(sig, live.stage[q])
+    }
+    for q in 0..2 { sig = fold(sig, (std.f64.clamp(live.hold[q], 0.0, 10.0) * 3.2).to_u64()) }
+    sig = fold(sig, (std.f64.clamp(live.arp_gate, 0.0, 1.0) * 32.0).to_u64())
+    for q in 0..12 { sig = fold(sig, (live.eff[q] * 256.0).to_u64()) }
+    sig = fold(sig, (std.f64.clamp(live.stage_volts, 0.0, 10.0) * 100.0).to_u64())
+    sig = fold(sig, live.slot * 8 + live.voices)
+    for q in 0..64 { sig = fold(sig, live.used[q].to_u64() * 2 + live.factory[q].to_u64()) }
+    sig = fold(sig, st.editor.hover * 1000 + st.editor.hover_id)
+    sig = fold(sig, st.editor.drag * 1000 + st.editor.drag_id)
+    sig = fold(sig, st.editor.browser.to_u64() * 4 + st.editor.traced)
+    // the pointer only shows where something follows it: a cable in the hand, the open preset
+    // list, the browser's arrows
+    if st.editor.drag != 0 || st.editor.browser == 1 || st.editor.my < 44.0 {
+        sig = fold(sig, (std.f64.max(st.editor.mx, 0.0)).to_u64() * 4096 + (std.f64.max(st.editor.my, 0.0)).to_u64())
+    }
+    if sig == st.editor.seen {
+        st.editor.fresh = 0
+        return st.editor.fb
+    }
+    st.editor.seen = sig
+    st.editor.fresh = 1
     provide { std.Unsafe } { st.editor.compose(st.engine.shared, live) }
     st.editor.fb
 }
+
+/// One more number folded into a running signature (FNV-1a's step).
+@overflow(wrap)
+fn fold(sig: u64, x: u64) -> u64 { (sig ^ x) * 1099511628211 }

@@ -117,6 +117,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     oscillators stay where they are, and the coupled solver, which needs them on that path,
     stays unused. Ticks with an effective rate above four were not compared.
   Left as a plan: band-limiting what feeds SIDEBAND's multiplier.
+- An open editor over a panel that is not changing costs nothing: each frame's inputs
+  (controls, cables, lamps, meters, pointer) are folded into one number, and when it is the
+  last frame's, nothing is composed and nothing is sent to the GPU. While sound is playing the
+  lamps and meters move, and the whole panel is still composed and uploaded thirty times a
+  second; that is the editor's main cost and it is not yet reduced.
 - Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all sixty-four slots, and

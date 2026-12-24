@@ -456,6 +456,8 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
 pub fn present(mut st: spacelab.plugin.State) -> bool {
     if std.os.target() is .MacOs {
         if st.gpu_layer == 0 { return false }
+        // the layer goes on showing the last frame drawn: an unchanged panel is not drawn again
+        if st.editor.fresh == 0 { return true }
         provide { std.Unsafe } { provide { Mac } {
             let drawable = Mac.send(st.gpu_layer, Mac.sel(c"nextDrawable"))
             if drawable != 0 { gpu_draw(mut st, Mac.send(drawable, Mac.sel(c"texture")), drawable) }
@@ -479,6 +481,7 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
                 return code
             }
             st.editor.traced = if st.editor.can_shade() { 2 } else { 1 }
+            st.editor.seen = 0      // a frame asked for by name is always composed
             let pixels = spacelab.plugin.editor_frame(mut st)
             if pixels == 0 || dst == 0 {
                 st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.can_shade() { 2 } else { 1 }

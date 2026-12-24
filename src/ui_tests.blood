@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, seen: 0, fresh: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
