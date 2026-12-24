@@ -5,6 +5,6 @@ Package {
     caps: []
     test_caps: [.Fs]
     ffi: Ffi {
-        symbols: ["spl_*", "calloc", "free", "fopen", "fread", "fclose", "@indirect", "objc_*", "sel_registerName", "class_*", "ivar_getOffset", "object_getClass", "CG*", "MTLCreateSystemDefaultDevice"]
+        symbols: ["spl_*", "calloc", "free", "fopen", "fread", "fwrite", "fclose", "getenv", "mkdir", "@indirect", "objc_*", "sel_registerName", "class_*", "ivar_getOffset", "object_getClass", "CG*", "MTLCreateSystemDefaultDevice"]
     }
 }

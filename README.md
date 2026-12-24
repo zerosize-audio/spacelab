@@ -301,6 +301,23 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   - Audio with no cable in those jacks, and with the modulation oscillators as plain
     sines, is the same sample for sample as 0.1.2 in the host test. Four voices with every
     module patched run at the same speed as before to within the build machine's noise.
+- **Settings page and offline bounce oversampling.** A SETTINGS button on the case strip opens
+  a page; its first setting is the oversampling of an offline render: 2x, 4x, 8x or 16x,
+  16x unless changed. Live, the engine ticks at twice the host's rate whatever the setting.
+  When the host says it renders offline (`clap.render`), the whole engine is run at 2, 4 or 8
+  times the host's rate, so its ticks are at 4, 8 or 16 times, and its output is brought down
+  by a Kaiser-windowed sinc (`src/bounce.blood`) that passes to 20 kHz and stops from 28 kHz
+  at 48 kHz: 110 dB down at 8x and 16x, 80 dB at 4x (a test). The filter's length keeps the
+  delay at the 32 samples reported live. In the test host the same note comes out at the
+  same level (0.00 dB) and starts within two samples of the live render; one voice at 16x
+  takes about six times as long as live. Voices are reset when the mode changes. Settings
+  are the user's, not a project's: one text file, `~/Library/Application Support/SpaceLab/settings`
+  on a Mac and `~/.config/SpaceLab/settings` elsewhere, read by every instance at start and
+  again at each offline render. A host that does not announce offline rendering gets the
+  live rate; the VST3 wrapper is expected to pass the mode on but that has not been run in
+  a host. What 16x buys in stray content has not been measured yet.
+- The cable plugs are bodies of revolution in the shader: a knurled nut, a moulded barrel
+  with a grip groove and a strain relief, each shading the next.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
@@ -324,6 +341,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
 | `src/cbanalog.blood` | Port of CB-SPMP's analog VCO core: reset time, threshold jitter, thru-zero mismatch, windowed sync |
 | `src/cbinput.blood` | Port of CB-SPMP's band-limited sampled input and its control laws |
+| `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |

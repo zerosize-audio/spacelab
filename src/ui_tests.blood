@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, seen: 0, fresh: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, seen: 0, fresh: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -330,6 +330,14 @@ test "compose the unlit frame and its shape for a renderer that shades the panel
         let inside = ((LIST_Y0.to_u64() + 4) * FB_W + LIST_X0.to_u64() + 4) * 4
         assert fb.read_at(inside) < 40 && fb.read_at(inside + 3) > 240
         spill("build/editor_list.rgba", ed.fb, FB_BYTES)
+        // the settings page, open, with 16X chosen: drawn flat over the panel
+        ed.browser = 0
+        ed.settings = 1
+        ed.compose(s, live)
+        let chosen = ((CHOICE_Y0.to_u64() + 4) * FB_W + (CHOICE_X0 + 3.0 * CHOICE_W).to_u64() + 8) * 4
+        let other = ((CHOICE_Y0.to_u64() + 4) * FB_W + CHOICE_X0.to_u64() + 8) * 4
+        assert fb.read_at(chosen + 1) > fb.read_at(other + 1) + 40 && fb.read_at(chosen + 3) > 240
+        spill("build/editor_settings.rgba", ed.fb, FB_BYTES)
     } }
 }
 
@@ -356,4 +364,26 @@ test "the case strip's display is the preset browser: arrows step, the middle op
     ed.mouse_down((BROWSER_X0 + BROWSER_X1) / 2.0, 23.0, s)
     ed.mouse_down(300.0, 900.0, s)
     assert ed.browser == 0 && ed.nact == 0
+}
+
+test "the SETTINGS button opens the settings page, a choice sets the bounce oversampling, a click outside closes it" {
+    let ed = editor()
+    let s = patch()
+    assert ed.bounce == 16
+    ed.mouse_down((SET_X0 + SET_X1) / 2.0, 23.0, s)
+    assert ed.settings == 1 && ed.nact == 0
+    assert bounce_choice(CHOICE_X0 + 5.0, CHOICE_Y0 + 5.0) == 2
+    assert bounce_choice(CHOICE_X0 + 3.0 * CHOICE_W + 5.0, CHOICE_Y0 + 5.0) == 16
+    assert bounce_choice(CHOICE_X0 - 5.0, CHOICE_Y0 + 5.0) == 0
+    // 8X: the page stays open and the choice is handed on
+    ed.mouse_down(CHOICE_X0 + 2.0 * CHOICE_W + 5.0, CHOICE_Y0 + 5.0, s)
+    assert ed.settings == 1 && ed.bounce == 8 && ed.nact == 1
+    assert ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 0 && ed.act_v[0] == 8.0
+    // a click on the page beside the choices changes nothing
+    ed.nact = 0
+    ed.mouse_down(LIST_X0 + 40.0, CHOICE_Y0 + 5.0, s)
+    assert ed.settings == 1 && ed.nact == 0
+    // a click on the panel closes the page and reaches nothing under it
+    ed.mouse_down(300.0, 900.0, s)
+    assert ed.settings == 0 && ed.nact == 0 && ed.drag == 0
 }

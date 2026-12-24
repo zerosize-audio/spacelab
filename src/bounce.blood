@@ -1,0 +1,72 @@
+namespace spacelab.bounce
+
+// Offline bounce oversampling. Live, the engine ticks at twice the host's rate. For an offline
+// render it is run at 2, 4 or 8 times the host's rate instead (so its ticks are at 4, 8 or 16
+// times) and its output brought down here: a Kaiser-windowed sinc that passes to 0.417 of the
+// host's rate (20 kHz at 48 kHz) and stops from 0.583 (28 kHz), so nothing folds below the
+// passband's edge. Its length is chosen so the plugin's delay is the same 32 samples as live.
+
+pub const TAPS: u64 = 449
+const RING: u64 = 512
+
+@repr(C)
+@derive(Copy)
+pub struct Decimator {
+    factor: u64             // engine frames to one host frame: 1 (no filter), 2, 4 or 8
+    n: u64                  // taps in use
+    taps: [f64; 449]
+    hist: [f64; 1024]       // the last 512 engine frames, left and right side by side
+    pos: u64
+}
+
+/// The engine's rate over the host's for an oversampling setting of 2, 4, 8 or 16.
+pub fn factor_for(oversampling: u64) -> u64 {
+    if oversampling >= 16 { 8 } else if oversampling >= 8 { 4 } else if oversampling >= 4 { 2 } else { 1 }
+}
+
+/// The nearest setting there is to `v`.
+pub fn setting(v: u64) -> u64 { 2 * factor_for(v) }
+
+pub fn decimator(factor: u64) -> Decimator {
+    let d = Decimator { factor: factor, n: 1, taps: [0.0; 449], hist: [0.0; 1024], pos: 0 }
+    d.taps[0] = 1.0
+    if factor <= 1 { return d }
+    let n = 64 * (factor - 1) + 1
+    let half = (n - 1).to_f64() / 2.0
+    let fc = 0.5 / factor.to_f64()          // the cut, in cycles a frame: half the host's rate
+    // what this many taps can reach across the transition, a sixth of the host's rate wide
+    let reach = std.f64.min(8.0 + 2.285 * 2.0 * std.f64.PI / (6.0 * factor.to_f64()) * (n - 1).to_f64(), 130.0)
+    let beta = 0.1102 * (reach - 8.7)
+    let sum: f64 = 0.0
+    for k in 0..n {
+        let x = (k.to_f64() - half) / half
+        let window = spacelab.cbspmp.bessel_i0(beta * std.f64.sqrt(std.f64.max(1.0 - x * x, 0.0))) / spacelab.cbspmp.bessel_i0(beta)
+        let t = 2.0 * std.f64.PI * fc * (k.to_f64() - half)
+        let sinc: f64 = if std.f64.abs(t) < 1.0e-12 { 1.0 } else { std.f64.sin(t) / t }
+        d.taps[k] = sinc * window
+        sum = sum + d.taps[k]
+    }
+    for k in 0..n { d.taps[k] = d.taps[k] / sum }
+    d.n = n
+    d
+}
+
+/// Take one engine frame.
+@inline pub fn Decimator.push(mut d: Decimator, l: f64, r: f64) {
+    d.hist[2 * d.pos] = l
+    d.hist[2 * d.pos + 1] = r
+    d.pos = (d.pos + 1) % RING
+}
+
+/// The filtered pair for the frames taken so far.
+pub fn Decimator.out(d: Decimator) -> [f64; 2] {
+    let l: f64 = 0.0
+    let r: f64 = 0.0
+    let at = d.pos + RING - 1
+    for k in 0..d.n {
+        let i = (at - k) % RING
+        l = l + d.taps[k] * d.hist[2 * i]
+        r = r + d.taps[k] * d.hist[2 * i + 1]
+    }
+    [l, r]
+}

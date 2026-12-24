@@ -64,6 +64,10 @@ static clap_event_param_value_t param(uint32_t time, clap_id id, double v) {
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : "build/SpaceLab.clap";
     const char *wav = argc > 2 ? argv[2] : "build/render.wav";
+    /* settings are a file under the home folder: give the test a home of its own */
+    char home[] = "/tmp/spacelab-home-XXXXXX";
+    if (!mkdtemp(home)) { printf("FAIL mkdtemp\n"); return 1; }
+    setenv("HOME", home, 1);
     void *lib = dlopen(path, RTLD_NOW);
     if (!lib) { printf("FAIL dlopen: %s\n", dlerror()); return 1; }
     const clap_plugin_entry_t *entry = dlsym(lib, "clap_entry");
@@ -256,6 +260,56 @@ int main(int argc, char **argv) {
 #endif
     { typedef struct { uint32_t (*get)(const clap_plugin_t *); } lat_ext; const lat_ext *lt = p->get_extension(p, "clap.latency");
       printf("latency: %s\n", lt && lt->get(p) == 32 ? "32 samples reported" : "FAIL"); if (!lt || lt->get(p) != 32) return 1; }
+    /* clap.render: an offline render runs the engine at the bounce oversampling setting (16x by
+       default) and must give the same note at the same level, with the same delay. */
+    {
+        typedef struct { bool (*hard)(const clap_plugin_t *); bool (*set)(const clap_plugin_t *, int32_t); } render_ext;
+        const render_ext *rx = p->get_extension(p, "clap.render");
+        if (!rx || rx->hard(p) || rx->set(p, 7)) { printf("FAIL clap.render\n"); return 1; }
+        static float take[3][48000]; double secs[3] = {0, 0, 0};
+        for (int mode = 0; mode < 3; mode++) {
+            if (mode == 2) {
+                /* choose 4X on the settings page; the file is written and the next offline render uses it */
+                ed->mouse(p, 0, 1560.0, 23.0, false); ed->mouse(p, 2, 1560.0, 23.0, false);
+                ed->mouse(p, 0, 1870.0 + 78.0 + 20.0, 105.0, false); ed->mouse(p, 2, 1870.0 + 78.0 + 20.0, 105.0, false);
+                ed->mouse(p, 0, 300.0, 900.0, false); ed->mouse(p, 2, 300.0, 900.0, false);
+            }
+            if (!rx->set(p, mode == 0 ? 0 : 1)) { printf("FAIL clap.render set\n"); return 1; }
+            p->reset(p);
+            px->clear(p); px->connect(p, O_HELIX_MAIN_WAVE, I_DOCK_IN_1);
+            clap_event_param_value_t tv = param(0, K_HELIX_TIMBRE, 0.6);
+            clap_event_note_t on = note(CLAP_EVENT_NOTE_ON, 0, 81, 0.8);
+            struct timespec a, z; clock_gettime(CLOCK_MONOTONIC, &a);
+            for (uint32_t b = 0; b < 100; b++) {
+                list.n = 0;
+                if (b == 0) { list.ev[list.n++] = &tv.header; list.ev[list.n++] = &on.header; }
+                clap_process_t pr = {0, block, NULL, NULL, &out, 0, 1, &in, &oe};
+                if (p->process(p, &pr) == CLAP_PROCESS_ERROR) { printf("FAIL offline process\n"); return 1; }
+                memcpy(take[mode] + b * block, bl, sizeof bl);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &z); secs[mode] = (z.tv_sec - a.tv_sec) + (z.tv_nsec - a.tv_nsec) * 1e-9;
+            clap_event_note_t off = note(CLAP_EVENT_NOTE_OFF, 0, 81, 0.0); list.n = 0; list.ev[list.n++] = &off.header;
+            clap_process_t pr = {0, block, NULL, NULL, &out, 0, 1, &in, &oe}; p->process(p, &pr); list.n = 0;
+        }
+        rx->set(p, 0);
+        /* the note's fundamental (880 Hz) and its level over the last half second, and where it starts */
+        double mag[3], rms[3]; int first[3];
+        for (int m = 0; m < 3; m++) {
+            double c = 0, sn = 0, e = 0; first[m] = -1;
+            for (int i = 24000; i < 48000; i++) { c += take[m][i] * cos(2 * M_PI * 880.0 * i / sr); sn += take[m][i] * sin(2 * M_PI * 880.0 * i / sr); e += (double)take[m][i] * take[m][i]; }
+            mag[m] = sqrt(c * c + sn * sn) / 12000.0; rms[m] = sqrt(e / 24000.0);
+            for (int i = 0; i < 48000 && first[m] < 0; i++) if (fabs(take[m][i]) > 1e-4) first[m] = i;
+        }
+        char sp[1100]; snprintf(sp, sizeof sp, "%s/Library/Application Support/SpaceLab/settings", home);
+        FILE *sf = fopen(sp, "rb"); if (!sf) { snprintf(sp, sizeof sp, "%s/.config/SpaceLab/settings", home); sf = fopen(sp, "rb"); }
+        char line[32] = {0}; if (sf) { if (!fgets(line, sizeof line, sf)) line[0] = 0; fclose(sf); }
+        bool same = fabs(20 * log10(mag[1] / mag[0])) < 0.5 && fabs(20 * log10(rms[1] / rms[0])) < 1.0 && fabs(20 * log10(mag[2] / mag[0])) < 0.5 && abs(first[1] - first[0]) <= 2 && abs(first[2] - first[0]) <= 2;
+        bool saved = strcmp(line, "bounce=4\n") == 0 && secs[2] < 0.6 * secs[1];
+        printf("offline render: one second live in %.2f s, at 16x in %.2f s, at 4x (chosen on the settings page) in %.2f s; fundamental %+.2f and %+.2f dB against live, level %+.2f dB, first sound at sample %d, %d and %d; settings file: %s\n",
+               secs[0], secs[1], secs[2], 20 * log10(mag[1] / mag[0]), 20 * log10(mag[2] / mag[0]), 20 * log10(rms[1] / rms[0]), first[0], first[1], first[2], line[0] ? "written" : "MISSING");
+        if (!same || !saved) { printf("FAIL offline render\n"); return 1; }
+        remove(sp);
+    }
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
 
     FILE *f = fopen(wav, "wb"); uint32_t n = block * blocks, bytes = n * 2 * 4, u; uint16_t s;

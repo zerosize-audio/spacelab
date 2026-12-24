@@ -1,0 +1,34 @@
+namespace spacelab.bounce
+
+/// The size of a sine of `f` (in host rates) after the decimator, against the sine put in.
+fn through(factor: u64, f: f64) -> f64 {
+    let d = decimator(factor)
+    let peak: f64 = 0.0
+    let w = 2.0 * std.f64.PI * f / factor.to_f64()
+    for n in 0..6000u64 {
+        d.push(std.f64.sin(w * n.to_f64()), std.f64.cos(w * n.to_f64()))
+        if n > 1000 {
+            let o = d.out()
+            peak = std.f64.max(peak, std.f64.sqrt(o[0] * o[0] + o[1] * o[1]))
+        }
+    }
+    peak
+}
+
+test "the bounce decimators pass the band and stop what would fold into it" {
+    for q in 0..3u64 {
+        let factor: u64 = 2 << q
+        // 20 kHz of 48 kHz passes within 0.01 dB
+        assert std.f64.abs(through(factor, 0.4167) - 1.0) < 0.0012
+        // from 28 kHz up nothing is left: 80 dB down at 4x, 110 dB at 8x and 16x
+        let floor: f64 = if factor == 2 { 1.0e-4 } else { 3.2e-6 }
+        assert through(factor, 0.5834) < floor
+        assert through(factor, 0.81) < floor
+        assert through(factor, 1.37 * factor.to_f64() / 2.0 * 0.7 + 0.3) < floor
+        // and the delay is 32 (factor - 1) engine frames: with the engine's own 32, 32 host samples
+        let d = decimator(factor)
+        assert d.n == 64 * (factor - 1) + 1
+    }
+    assert factor_for(16) == 8 && factor_for(8) == 4 && factor_for(4) == 2 && factor_for(2) == 1
+    assert setting(16) == 16 && setting(5) == 4 && setting(0) == 2
+}

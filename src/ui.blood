@@ -25,6 +25,7 @@ pub const ACT_CONNECT: u64 = 2      // a = output, b = input
 pub const ACT_DISCONNECT: u64 = 3
 pub const ACT_BEGIN: u64 = 4        // a = control: a drag starts
 pub const ACT_END: u64 = 5
+pub const ACT_SETTING: u64 = 6      // a = which setting, v = its new value
 
 @repr(C)
 pub struct Editor {
@@ -63,6 +64,9 @@ pub struct Editor {
     small_s: u64
     shape: u64          // the frame's shape, FB_BYTES
     browser: u8         // 1 while the preset list is open under the case strip's display
+    settings: u8        // 1 while the settings page is open
+    unsaved: u8         // 1 when the settings file could not be written
+    bounce: u64         // the offline bounce oversampling setting, as the page shows it
     seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
 }
@@ -102,6 +106,9 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.drag_id = 0
     ed.nact = 0
     ed.browser = 0
+    ed.settings = 0
+    ed.unsaved = 0
+    ed.bounce = 16
     ed.mx = 0.0
     ed.my = 0.0
 }
@@ -130,6 +137,24 @@ pub const LIST_Y0: f64 = 46.0
 pub const LIST_ROW: f64 = 27.0
 pub const LIST_COL: f64 = 185.0
 pub const LIST_Y1: f64 = 46.0 + 12.0 + 16.0 * 27.0 + 12.0
+
+/// The SETTINGS button on the case strip, and the page it opens: one row for each setting, its
+/// choices at the right.
+pub const SET_X0: f64 = 1500.0
+pub const SET_X1: f64 = 1624.0
+pub const PAGE_Y1: f64 = 176.0
+pub const CHOICE_X0: f64 = 1870.0
+pub const CHOICE_W: f64 = 78.0
+pub const CHOICE_Y0: f64 = 90.0
+pub const CHOICE_Y1: f64 = 120.0
+
+fn in_settings_button(x: f64, y: f64) -> bool { x >= SET_X0 && x <= SET_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
+
+/// The bounce oversampling choice at (x, y) on the settings page: 2, 4, 8 or 16, or 0 for none.
+pub fn bounce_choice(x: f64, y: f64) -> u64 {
+    if y < CHOICE_Y0 || y > CHOICE_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 4.0 * CHOICE_W { return 0 }
+    2 << ((x - CHOICE_X0) / CHOICE_W).to_u64()
+}
 
 fn in_display(x: f64, y: f64) -> bool { x >= BROWSER_X0 && x <= BROWSER_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
 
@@ -173,6 +198,22 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
     ed.mx = x
     ed.my = y
     // The preset list, while open, takes the click: a row loads its slot, anywhere else closes it.
+    // The settings page, while open, takes the click: a choice sets it, anywhere else closes the page.
+    if ed.settings == 1 {
+        let pick = bounce_choice(x, y)
+        if pick != 0 {
+            ed.bounce = pick
+            ed.push(ACT_SETTING, 0, 0, pick.to_f64())
+        } else if !(x >= LIST_X0 && x <= LIST_X1 && y >= LIST_Y0 && y <= PAGE_Y1) {
+            ed.settings = 0
+        }
+        return
+    }
+    if in_settings_button(x, y) {
+        ed.settings = 1
+        ed.browser = 0
+        return
+    }
     if ed.browser == 1 {
         ed.browser = 0
         let slot = list_slot(x, y)
@@ -624,6 +665,29 @@ fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f
 
 /// The open preset list: every slot with its number and name, the loaded one marked, the one
 /// under the pointer lit.
+fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
+    for y in LIST_Y0.to_u64()..PAGE_Y1.to_u64() {
+        for x in LIST_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
+    }
+    draw_text(fb, ed.font, LIST_X0 + 20.0, LIST_Y0 + 20.0, "SETTINGS", false, 69.0, 224.0, 216.0)
+    let mid = 0.5 * (CHOICE_Y0 + CHOICE_Y1)
+    draw_text(fb, ed.font, LIST_X0 + 20.0, mid, "OFFLINE BOUNCE OVERSAMPLING", false, 243.0, 237.0, 220.0)
+    for q in 0..4u64 {
+        let x0 = CHOICE_X0 + q.to_f64() * CHOICE_W
+        let chosen = ed.bounce == (2 << q)
+        let over = bounce_choice(ed.mx, ed.my) == (2 << q)
+        let fill: f64 = if chosen { 0.42 } else if over { 0.16 } else { 0.06 }
+        for py in CHOICE_Y0.to_u64()..CHOICE_Y1.to_u64() {
+            for px in (x0 + 3.0).to_u64()..(x0 + CHOICE_W - 3.0).to_u64() { blend(fb, px, py, 69.0, 224.0, 216.0, fill) }
+        }
+        let name: [u8] = if q == 0 { "2X" } else if q == 1 { "4X" } else if q == 2 { "8X" } else { "16X" }
+        let w = text_width(name).to_f64()
+        let lit: f64 = if chosen { 255.0 } else { 170.0 }
+        draw_text(fb, ed.font, x0 + 0.5 * (CHOICE_W - w), mid, name, false, lit, lit, lit)
+    }
+    draw_text(fb, ed.font, LIST_X0 + 20.0, PAGE_Y1 - 26.0, if ed.unsaved == 1 { "COULD NOT WRITE THE SETTINGS FILE: KEPT FOR THIS SESSION ONLY" } else { "USED WHEN THE HOST RENDERS OFFLINE. LIVE PLAYING STAYS AT 2X" }, false, 150.0, 154.0, 160.0)
+}
+
 fn preset_list(fb: std.ffi.MutPtr<u8>, ed: Editor, live: Live) needs { std.Unsafe } {
     for y in LIST_Y0.to_u64()..LIST_Y1.to_u64() {
         for x in LIST_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
@@ -748,6 +812,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
     }
     if ed.traced != 0 {
         if ed.browser == 1 { preset_list(fb, ed, live) }
+        if ed.settings == 1 { settings_page(fb, ed) }
         return
     }
     for c in 0..s.ncab {
@@ -762,6 +827,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
     if ed.drag == 2 { cable(fb, ed.mask, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0) }
     if ed.drag == 3 { cable(fb, ed.mask, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0) }
     if ed.browser == 1 { preset_list(fb, ed, live) }
+    if ed.settings == 1 { settings_page(fb, ed) }
 }
 
 /// The most cables the traced renderer is handed: every patched cable and the one in the hand.
@@ -791,7 +857,7 @@ pub fn Editor.cables_into(ed: Editor, s: spacelab.engine.Shared, buf: std.ffi.Mu
     let count: u64 = 0
     for c in 0..s.ncab {
         // the open preset list is read without cables hanging across it
-        if count >= TRACE_CABLES - 1 || ed.browser == 1 { break }
+        if count >= TRACE_CABLES - 1 || ed.browser == 1 || ed.settings == 1 { break }
         let o = s.src[c].to_u64()
         let i = s.dst[c].to_u64()
         let mine = (ed.hover == 3 && ed.hover_id == o) || (ed.hover == 2 && ed.hover_id == i)
@@ -943,6 +1009,13 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     let strip: [u8; 16] = [0; 16]
     let sn_at = put(mut strip, 0, "SLOT ")
     let sn = put_2(mut strip, sn_at, live.slot + 1)
+    // The SETTINGS button, drawn as a small display of its own.
+    let over_set = in_settings_button(ed.mx, ed.my) || ed.settings == 1
+    for py in (BROWSER_Y0 + 2.0).to_u64()..(BROWSER_Y1 - 2.0).to_u64() {
+        for px in SET_X0.to_u64()..SET_X1.to_u64() { blend(fb, px, py, 22.0, 24.0, 28.0, 1.0) }
+    }
+    let set_w = text_width("SETTINGS").to_f64()
+    draw_text(fb, ed.font, 0.5 * (SET_X0 + SET_X1 - set_w), 23.0, "SETTINGS", false, if over_set { 255.0 } else { 69.0 }, if over_set { 255.0 } else { 224.0 }, if over_set { 255.0 } else { 216.0 })
     // The preset browser: an arrow at each end, the slot's number and the preset's name between.
     let over = in_display(ed.mx, ed.my)
     let over_prev = over && ed.mx < BROWSER_X0 + BROWSER_ARROW

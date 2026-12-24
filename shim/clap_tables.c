@@ -25,7 +25,7 @@ F(spl_gui_set_scale); F(spl_gui_get_size); F(spl_gui_can_resize); F(spl_gui_get_
 F(spl_gui_adjust_size); F(spl_gui_set_size); F(spl_gui_set_parent); F(spl_gui_set_transient);
 F(spl_gui_suggest_title); F(spl_gui_show); F(spl_gui_hide);
 F(spl_editor_size); F(spl_editor_attach); F(spl_editor_mouse); F(spl_editor_frame); F(spl_editor_trace);
-F(spl_latency_get);
+F(spl_latency_get); F(spl_render_hard_rt); F(spl_render_set);
 
 typedef struct { unsigned major, minor, revision; } version_t;
 #define SPL_CLAP_VERSION {1, 2, 11}
@@ -71,12 +71,15 @@ static fn *const spl_editor[] = {spl_editor_size, spl_editor_attach, spl_editor_
 /* clap.latency */
 static fn *const spl_latency[] = {spl_latency_get};
 
+/* clap.render: has_hard_realtime_requirement, set */
+static fn *const spl_render[] = {spl_render_hard_rt, spl_render_set};
+
 /* The factory, extended with everything a new instance needs. Blood reads the extra fields. */
 typedef struct {
     fn *get_plugin_count, *get_plugin_descriptor, *create_plugin;
     const descriptor_t *desc;
     plugin_t tmpl;
-    const void *ext[8]; /* audio ports, note ports, params, state, patch, gui, editor, latency */
+    const void *ext[9]; /* audio ports, note ports, params, state, patch, gui, editor, latency, render */
     char path[1024];    /* where the host loaded the plugin from, set by init */
 } spl_factory_t;
 
@@ -86,7 +89,7 @@ static spl_factory_t spl_factory = {
     {&spl_descriptor, 0, spl_plugin_init, spl_plugin_destroy, spl_plugin_activate, spl_plugin_deactivate,
      spl_plugin_start, spl_plugin_stop, spl_plugin_reset, spl_plugin_process, spl_plugin_extension,
      spl_plugin_main_thread},
-    {spl_audio_ports, spl_note_ports, spl_params, spl_state, spl_patch, spl_gui, spl_editor, spl_latency},
+    {spl_audio_ports, spl_note_ports, spl_params, spl_state, spl_patch, spl_gui, spl_editor, spl_latency, spl_render},
     {0}};
 
 static _Bool spl_entry_init(const char *path) {

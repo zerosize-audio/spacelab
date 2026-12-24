@@ -19,7 +19,7 @@ pub struct Factory {
     fns: [u64; 3]
     desc: u64
     tmpl: PluginHead
-    ext: [u64; 8]
+    ext: [u64; 9]
     path: [u8; 1024]
 }
 
@@ -31,7 +31,7 @@ pub struct State {
     queue: u64          // address of the cable-edit queue (QUEUE_WORDS words); must stay at offset 96
     q_head: u64         // next slot the audio thread reads
     host: u64
-    ext: [u64; 8]
+    ext: [u64; 9]
     active: bool
     path: [u8; 1024]    // where the host loaded the plugin from
     self_addr: u64      // this record's own address, for views that call back
@@ -51,6 +51,10 @@ pub struct State {
     gpu_error: u64      // the system's own words for why the renderer could not start, a C string
     editor: spacelab.ui.Editor
     engine: spacelab.engine.Engine
+    offline: u32        // 1 while the host says it is rendering offline (clap.render)
+    bounce: u64         // the setting: oversampling of an offline render, 2, 4, 8 or 16
+    host_rate: f64      // the rate the host runs at
+    down: spacelab.bounce.Decimator     // brings the engine's output down when it runs above that rate
 }
 
 @repr(C)
@@ -269,6 +273,12 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     st.editor.reset()
     st.active = false
     st.engine.init(48000.0)
+    st.offline = 0
+    st.bounce = 16
+    st.host_rate = 48000.0
+    st.down = spacelab.bounce.decimator(1)
+    provide { std.Unsafe } { provide { Files } { load_settings(mut st) } }
+    st.editor.bounce = st.bounce
     provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
 
@@ -307,6 +317,8 @@ pub fn plugin_destroy(p: std.ffi.MutPtr<State>) {
 
 @export("spl_plugin_activate")
 pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_frames: u32) -> bool {
+    st.host_rate = sample_rate
+    st.down = spacelab.bounce.decimator(1)
     st.engine.set_rate(sample_rate)
     st.active = true
     true
@@ -340,6 +352,7 @@ pub fn plugin_extension(st: State, id: std.ffi.CStr) -> u64 {
     else if name == "clap.gui" { if spacelab.gui.available() { st.ext[5] } else { 0 } }
     else if name == "spacelab.editor/1" { st.ext[6] }
     else if name == "clap.latency" { st.ext[7] }
+    else if name == "clap.render" { st.ext[8] }
     else { 0 }
 }
 
@@ -390,23 +403,38 @@ fn apply_event(mut e: spacelab.engine.Engine, addr: u64) needs { std.Unsafe } {
 
 /// Render frames `from..to` into the first output bus: left, right, and left again for extras.
 /// The first input bus, if any, is summed to mono and fed to DOCK's external input.
-fn render_span(mut e: spacelab.engine.Engine, out: AudioBuffer, inp: AudioBuffer, from: u64, to: u64) needs { std.Unsafe } {
+fn render_span(mut st: State, out: AudioBuffer, inp: AudioBuffer, from: u64, to: u64) needs { std.Unsafe } {
     let left: [f32; 256] = [0.0; 256]
     let right: [f32; 256] = [0.0; 256]
     let ext: [f32; 256] = [0.0; 256]
     let chans = std.ffi.Ptr<u64>.from_raw(out.data32)
     let in_count = if inp.data32 != 0 { std.num.min(inp.channel_count.to_u64(), 2) } else { 0 }
+    // In an offline render the engine runs `f` times above the host's rate: it makes f frames
+    // for each of the host's, and the decimator brings them down.
+    let f = st.down.factor
     loop (pos: u64 = from) {
         if pos >= to { break }
-        let n = std.num.min(CHUNK, to - pos)
+        let n = std.num.min(CHUNK / f, to - pos)
+        let m = n * f
         if in_count > 0 {
             let ins = std.ffi.Ptr<u64>.from_raw(inp.data32)
             let a = std.ffi.Ptr<f32>.from_raw(ins.read_at(0))
             let b = std.ffi.Ptr<f32>.from_raw(ins.read_at(in_count - 1))
-            for i in 0..n { ext[i] = 0.5 * (a.read_at(pos + i) + b.read_at(pos + i)) }
-            e.render(mut left[0..n], mut right[0..n], ext[0..n])
+            for i in 0..n {
+                let x = 0.5 * (a.read_at(pos + i) + b.read_at(pos + i))
+                for j in 0..f { ext[i * f + j] = x }
+            }
+            st.engine.render(mut left[0..m], mut right[0..m], ext[0..m])
         } else {
-            e.render(mut left[0..n], mut right[0..n], [])
+            st.engine.render(mut left[0..m], mut right[0..m], [])
+        }
+        if f > 1 {
+            for i in 0..n {
+                for j in 0..f { st.down.push(left[i * f + j].to_f64(), right[i * f + j].to_f64()) }
+                let o = st.down.out()
+                left[i] = o[0].to_f32()
+                right[i] = o[1].to_f32()
+            }
         }
         for c in 0..out.channel_count.to_u64() {
             let ch = std.ffi.MutPtr<f32>.from_raw(chans.read_at(c))
@@ -485,6 +513,12 @@ fn queue_edit(p: std.ffi.MutPtr<State>, kind: u64, a: u64, b: u64) -> bool needs
 pub fn plugin_process(mut st: State, p: Process) -> i32 {
     provide { std.Unsafe } { provide { HostCall } {
         drain_edits(mut st, p.out_events)
+        // An offline render runs the engine above the host's rate, by the setting; live it does not.
+        let want = if st.offline == 1 { spacelab.bounce.factor_for(st.bounce) } else { 1 }
+        if want != st.down.factor {
+            st.down = spacelab.bounce.decimator(want)
+            st.engine.set_rate(st.host_rate * want.to_f64())
+        }
         if p.transport != 0 {
             let t = std.ffi.Ptr<Transport>.from_raw(p.transport).read()
             if t.flags & 1 == 1 { st.engine.set_tempo(t.tempo) }
@@ -504,13 +538,13 @@ pub fn plugin_process(mut st: State, p: Process) -> i32 {
             if addr != 0 {
                 let t = std.num.min(std.ffi.Ptr<EventHeader>.from_raw(addr).read().time.to_u64(), frames)
                 if t > done {
-                    if can_render { render_span(mut st.engine, out, inp, done, t) }
+                    if can_render { render_span(mut st, out, inp, done, t) }
                     done = t
                 }
                 apply_event(mut st.engine, addr)
             }
         }
-        if frames > done && can_render { render_span(mut st.engine, out, inp, done, frames) }
+        if frames > done && can_render { render_span(mut st, out, inp, done, frames) }
         1   // CLAP_PROCESS_CONTINUE
     } }
 }
@@ -635,6 +669,25 @@ pub fn params_flush(mut st: State, in_events: u64, out_events: u64) {
 /// samples at the host's rate; the host is told 32.
 @export("spl_latency_get")
 pub fn latency_get(st: State) -> u32 { 32 }
+
+// ---- clap.render --------------------------------------------------------------------------
+
+@export("spl_render_hard_rt")
+pub fn render_hard_rt(st: State) -> bool { false }
+
+/// The host says whether it renders live (0) or offline (1). The audio thread switches the
+/// engine's rate at its next block. The setting is read again here, so a change made in another
+/// instance's settings page counts for this one's next bounce.
+@export("spl_render_set")
+pub fn render_set(mut st: State, mode: u32) -> bool {
+    if mode > 1 { return false }
+    if mode == 1 {
+        provide { std.Unsafe } { provide { Files } { load_settings(mut st) } }
+        st.editor.bounce = st.bounce
+    }
+    st.offline = mode
+    true
+}
 
 // ---- State --------------------------------------------------------------------------------
 
@@ -866,6 +919,106 @@ pub extern service Files {
     fn fclose(file: u64) -> i32 = "fclose"
     fn alloc_bytes(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "calloc"
     fn free_bytes(p: std.ffi.MutPtr<u8>) = "free"
+    fn fwrite(@ptr data: [u8], size: std.ffi.CSize, n: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fwrite"
+    fn fread_into(@ptr mut data: [u8], size: std.ffi.CSize, n: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
+    fn getenv(name: std.ffi.CStr) -> u64 = "getenv"
+    fn mkdir(@ptr path: [u8], mode: u32) -> i32 = "mkdir"
+}
+
+// ---- Settings -----------------------------------------------------------------------------
+// Settings belong to the user, not to a project: they are kept in one small text file,
+// ~/Library/Application Support/SpaceLab/settings on a Mac and ~/.config/SpaceLab/settings
+// elsewhere, and every instance reads it.
+
+/// The settings file's path, NUL-terminated, in `path`: the Mac's place for `which` 0, the
+/// other for 1; with `dir`, the folder it is in. Returns false with no home folder.
+fn settings_path(mut path: [u8; 1280], which: u64, dir: bool) -> bool needs { std.Unsafe, Files } {
+    let home = Files.getenv(c"HOME")
+    if home == 0 { return false }
+    let hp = std.ffi.Ptr<u8>.from_raw(home)
+    let n: u64 = 0
+    loop {
+        let c = hp.read_at(n)
+        if c == 0 || n >= 1000 { break }
+        path[n] = c
+        n = n + 1
+    }
+    let tail: [u8] = if which == 0 { "/Library/Application Support/SpaceLab" } else { "/.config/SpaceLab" }
+    for i in 0..tail.len() { path[n + i] = tail[i] }
+    n = n + tail.len()
+    if !dir {
+        let name: [u8] = "/settings"
+        for i in 0..name.len() { path[n + i] = name[i] }
+        n = n + name.len()
+    }
+    path[n] = 0
+    true
+}
+
+/// Read the settings file, if there is one, over the defaults.
+fn load_settings(mut st: State) needs { std.Unsafe, Files } {
+    for which in 0..2 {
+        let path: [u8; 1280] = [0; 1280]
+        if !settings_path(mut path, which, false) { return }
+        let f = Files.fopen(path, c"rb")
+        if f == 0 { continue }
+        let text: [u8; 256] = [0; 256]
+        let got = Files.fread_into(mut text, std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(255), f).to_u64()
+        let _ = Files.fclose(f)
+        let key: [u8] = "bounce="
+        if got > key.len() {
+            for at in 0..(got - key.len()) {
+                let same = true
+                for i in 0..key.len() { if text[at + i] != key[i] { same = false } }
+                if !same { continue }
+                let v: u64 = 0
+                for i in 0..3 {
+                    let c = text[at + key.len() + i]
+                    if c < '0' || c > '9' { break }
+                    v = v * 10 + (c - '0').to_u64()
+                }
+                st.bounce = spacelab.bounce.setting(v)
+                break
+            }
+        }
+        return
+    }
+}
+
+/// Write the settings file. False when it could not be written; the setting then lasts for
+/// this session only.
+fn save_settings(st: State) -> bool needs { std.Unsafe, Files } {
+    let text: [u8; 16] = [0; 16]
+    let key: [u8] = "bounce="
+    for i in 0..key.len() { text[i] = key[i] }
+    let n: u64 = key.len()
+    if st.bounce >= 10 {
+        text[n] = '0' + (st.bounce / 10).to_u8()
+        n = n + 1
+    }
+    text[n] = '0' + (st.bounce % 10).to_u8()
+    text[n + 1] = 10
+    n = n + 2
+    for which in 0..2 {
+        let dir: [u8; 1280] = [0; 1280]
+        let path: [u8; 1280] = [0; 1280]
+        if !settings_path(mut dir, which, true) || !settings_path(mut path, which, false) { return false }
+        if which == 1 {
+            // ~/.config may not be there yet
+            let up: [u8; 1280] = dir
+            let cut: u64 = 0
+            for i in 0..1279 { if up[i] == '/' && up[i + 1] != 0 { cut = i } }
+            up[cut] = 0
+            let _ = Files.mkdir(up, 493)
+        }
+        let _ = Files.mkdir(dir, 493)   // 0755; it is fine for it to be there already
+        let f = Files.fopen(path, c"wb")
+        if f == 0 { continue }
+        let put = Files.fwrite(text[0..n], std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(n), f).to_u64()
+        let _ = Files.fclose(f)
+        if put == n { return true }
+    }
+    false
 }
 
 /// Free everything an instance owns besides itself and its queue. Called through C from destroy.
@@ -1033,6 +1186,13 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
                 let _ = queue_word(st.queue, EDIT_BEGIN, a, 0)
             } else if k == spacelab.ui.ACT_END {
                 let _ = queue_word(st.queue, EDIT_END, a, 0)
+            } else if k == spacelab.ui.ACT_SETTING {
+                // a = which setting (0: offline bounce oversampling), v = its new value
+                if a == 0 {
+                    st.bounce = spacelab.bounce.setting(st.editor.act_v[i].to_u64())
+                    st.editor.bounce = st.bounce
+                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                }
             }
         }
     }
@@ -1074,6 +1234,7 @@ pub fn editor_frame(mut st: State) -> u64 {
     let sig: u64 = 1469598103934665603
     for i in 0..spacelab.engine.NP { sig = fold(sig, (st.engine.shared.params[i] * 100000.0 + 0.5).to_u64()) }
     sig = fold(sig, st.engine.shared.ncab)
+    sig = fold(sig, st.editor.settings.to_u64() * 64 + st.editor.bounce * 2 + st.editor.unsaved.to_u64())
     for c in 0..st.engine.shared.ncab { sig = fold(sig, st.engine.shared.src[c].to_u64() * 256 + st.engine.shared.dst[c].to_u64()) }
     for q in 0..2 { sig = fold(sig, (std.f64.clamp(live.meter[q], 0.0, 2.0) * 64.0).to_u64()) }
     for q in 0..4 {
