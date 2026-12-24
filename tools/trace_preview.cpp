@@ -4,7 +4,7 @@
 //
 //   sed -E 's/\.(xy|zw|yzw|rgb)\b/.\1()/g' shaders/cables.metal > build/cables_cpu.h
 //   g++ -O2 -fopenmp -Ibuild tools/trace_preview.cpp -o build/trace_preview
-//   build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_traced.ppm
+//   build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts.f32 build/editor_traced.ppm
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +34,8 @@ static inline float2 min(float2 a, float2 b) { return float2(min(a.x, b.x), min(
 static inline float2 max(float2 a, float2 b) { return float2(max(a.x, b.x), max(a.y, b.y)); }
 static inline float2 abs(float2 a) { return float2(std::fabs(a.x), std::fabs(a.y)); }
 static inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+using std::abs;
 static inline float length(float3 a) { return std::sqrt(dot(a, a)); }
 static inline float distance(float3 a, float3 b) { return length(a - b); }
 static inline float3 normalize(float3 a) { return a / length(a); }
@@ -60,7 +62,7 @@ template <typename T> struct texture2d {
 #include "cables_cpu.h"
 
 int main(int argc, char **argv) {
-    if (argc < 4) return 2;
+    if (argc < 5) return 2;
     FILE *f = fopen(argv[1], "rb"); if (!f) { printf("FAIL no frame at %s: run the unit tests first\n", argv[1]); return 1; }
     int w, h; if (fscanf(f, "P6 %d %d 255", &w, &h) != 2) return 1; fgetc(f);
     std::vector<unsigned char> in(3 * w * h), out(3 * w * h);
@@ -69,14 +71,18 @@ int main(int argc, char **argv) {
     f = fopen(argv[2], "rb"); if (!f) return 1;
     size_t got = fread(&u, 1, sizeof u, f); fclose(f);
     printf("%d x %d, %zu bytes of cable list, %d cables\n", w, h, got, (int)u.head.x);
+    static Posts k; memset(&k, 0, sizeof k);
+    f = fopen(argv[3], "rb"); if (!f) return 1;
+    got = fread(&k, 1, sizeof k, f); fclose(f);
+    printf("%d knobs\n", (int)k.head.x);
     texture2d<float> panel{in.data(), w, h};
     #pragma omp parallel for schedule(dynamic, 8)
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         VOut v; v.uv = float2((x + 0.5f) / w, (y + 0.5f) / h);
-        float4 c = fmain(v, panel, u);
+        float4 c = fmain(v, panel, u, k);
         unsigned char *p = out.data() + 3 * (y * w + x);
         p[0] = (unsigned char)(clamp(c.x, 0.0f, 1.0f) * 255.0f + 0.5f); p[1] = (unsigned char)(clamp(c.y, 0.0f, 1.0f) * 255.0f + 0.5f); p[2] = (unsigned char)(clamp(c.z, 0.0f, 1.0f) * 255.0f + 0.5f);
     }
-    f = fopen(argv[3], "wb"); fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
+    f = fopen(argv[4], "wb"); fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
     return 0;
 }

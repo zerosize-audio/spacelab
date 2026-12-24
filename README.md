@@ -112,8 +112,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
   hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
   second ray toward the key light gives cables and plugs soft shadows on the panel and on each
-  other, four samples a pixel. The panel under them is the path-traced render, so its own
-  shadows are baked. Without Metal the window falls back to the software cables. CI runs the
+  other, four samples a pixel. The knobs are in the scene as geometry: a cable's shadow falls
+  on a knob's cap at the cap's height, and a knob shades a cable that passes it. The picture of
+  the panel under them is the path-traced render, so the panel's own shadows are baked. Without Metal the window falls back to the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
   frame without a window and compares it with the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
@@ -145,8 +146,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but
   its kinks are integrated by quadrature, which leaves an aliasing floor about 60 dB below the
   strongest harmonic at full fold. CB-SPMP's exact-event path would remove it.
-- Ray tracing of the panel itself in real time. Knobs, sockets and the plate are path traced
-  offline and composed as images; only the cables, which move, are traced every frame.
+- Lighting the panel itself in real time. Knobs, sockets and the plate are path traced offline
+  and composed as images; the knobs take part in the live scene only as shapes that catch and
+  cast shadows with the cables.
 - An editor window on Linux and Windows. Windows is not built at all.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.

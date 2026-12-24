@@ -594,6 +594,28 @@ pub fn Editor.cables_into(ed: Editor, s: spacelab.engine.Shared, buf: std.ffi.Mu
     buf.write_at(3, LIGHT_Z.to_f32())
 }
 
+/// Bytes of the list `posts_into` fills: a head and a row for each knob, four floats a row.
+pub const POSTS_BYTES: u64 = (1 + 128) * 16
+
+/// The knobs as the traced renderer wants them: how many, then each one's centre, the radius of
+/// its cap and its height above the panel, in frame pixels. They do not move.
+pub fn posts_into(buf: std.ffi.MutPtr<f32>) needs { std.Unsafe } {
+    let count: u64 = 0
+    for i in 0..spacelab.engine.NP {
+        let kind = spacelab.engine.PARAM_KIND[i]
+        if kind > 1 || count >= 128 { continue }
+        let at = 4 + count * 4
+        buf.write_at(at, spacelab.engine.PARAM_X[i].to_f32())
+        buf.write_at(at + 1, spacelab.engine.PARAM_Y[i].to_f32())
+        let radius: f64 = if kind == 0 { 36.0 } else { 26.0 }
+        let height: f64 = if kind == 0 { 34.0 } else { 26.0 }
+        buf.write_at(at + 2, radius.to_f32())
+        buf.write_at(at + 3, height.to_f32())
+        count = count + 1
+    }
+    buf.write_at(0, count.to_f64().to_f32())
+}
+
 pub const LIGHT_X: f64 = -0.36
 pub const LIGHT_Y: f64 = -0.52
 pub const LIGHT_Z: f64 = 0.78

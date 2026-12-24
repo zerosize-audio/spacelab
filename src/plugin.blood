@@ -43,6 +43,7 @@ pub struct State {
     gpu_pipeline: u64
     gpu_panel: u64      // the composed frame as a texture
     gpu_cables: u64     // the cable list as a buffer
+    gpu_posts: u64      // the knobs as a buffer
     gpu_layer: u64      // the view's Metal layer while the window is open on it
     gpu_scratch: u64    // eight words for out-parameters and regions
     gpu_error: u64      // the system's own words for why the renderer could not start, a C string

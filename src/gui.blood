@@ -362,7 +362,12 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
             PIXEL_RGBA, spacelab.ui.FB_W, spacelab.ui.FB_H, 0)
         st.gpu_panel = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
         st.gpu_cables = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.TRACE_BYTES, 0)       // shared with the CPU
-        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 {
+        st.gpu_posts = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.POSTS_BYTES, 0)
+        if st.gpu_posts != 0 {
+            let knobs = Mac.send(st.gpu_posts, Mac.sel(c"contents"))
+            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs)) }
+        }
+        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 {
             gpu_close(mut st)
             return 4
         }
@@ -374,6 +379,7 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
 fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
     if std.os.target() is .MacOs {
         if st.gpu_cables != 0 { let _ = Mac.send(st.gpu_cables, Mac.sel(c"release")) }
+        if st.gpu_posts != 0 { let _ = Mac.send(st.gpu_posts, Mac.sel(c"release")) }
         if st.gpu_panel != 0 { let _ = Mac.send(st.gpu_panel, Mac.sel(c"release")) }
         if st.gpu_queue != 0 { let _ = Mac.send(st.gpu_queue, Mac.sel(c"release")) }
         if st.gpu_pipeline != 0 { let _ = Mac.send(st.gpu_pipeline, Mac.sel(c"release")) }
@@ -381,6 +387,7 @@ fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
         if st.gpu_scratch != 0 { Mac.scratch_free(st.gpu_scratch) }
     }
     st.gpu_cables = 0
+    st.gpu_posts = 0
     st.gpu_panel = 0
     st.gpu_queue = 0
     st.gpu_pipeline = 0
@@ -411,6 +418,7 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         let _ = Mac.send_id(encoder, Mac.sel(c"setRenderPipelineState:"), st.gpu_pipeline)
         let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_panel, 0)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_cables, 0, 0)
+        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_posts, 0, 1)
         let _ = Mac.send3(encoder, Mac.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)       // one triangle
         let _ = Mac.send(encoder, Mac.sel(c"endEncoding"))
         if drawable != 0 { let _ = Mac.send_id(commands, Mac.sel(c"presentDrawable:"), drawable) }

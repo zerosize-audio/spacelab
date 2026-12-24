@@ -1,7 +1,8 @@
 // SpaceLab's cable renderer. The panel is a path-traced image; this shader ray traces the patch
-// cables over it every frame: primary rays straight down onto the panel, each cable a chain of
-// capsules lifted above it, and a shadow ray from every visible point toward the key light, so
-// cables cast soft shadows on the panel, on the knobs' image and on each other.
+// cables over it every frame: primary rays straight down onto the panel and its knobs, each
+// cable a chain of capsules lifted above them, and a shadow ray from every visible point toward
+// the key light. Cables cast soft shadows on the panel, on the knobs' caps at their height and
+// on each other, and the knobs shade the cables that pass them.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -18,6 +19,11 @@ vertex VOut vmain(uint vid [[vertex_id]]) {
 // head: x = number of cables, yzw = direction to the light.
 // c[2 i]: start xy, end xy.  c[2 i + 1]: control point xy, kind, opacity.
 struct Cables { float4 head; float4 c[514]; };
+
+// The panel's raised parts, as geometry: head.x = how many, then one row for each knob,
+// centre xy, radius and height. Their own shadows on the panel are in the rendered image; here
+// they catch the cables' shadows at their own height and shade the cables that pass them.
+struct Posts { float4 head; float4 p[128]; };
 
 constant int SEGMENTS = 14;
 constant float RADIUS = 4.6;
@@ -93,7 +99,7 @@ static float light_past(float3 ro, float3 rd, float3 a, float3 b, float r) {
 }
 
 // The colour of the panel point under `xy`, or of the cable over it, lit by the key light.
-static float3 shade(float2 xy, float3 base, constant Cables &u) {
+static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &k) {
     float3 light = normalize(u.head.yzw);
     int count = int(u.head.x);
     float3 up = float3(0.0, 0.0, PLUG_HEIGHT);
@@ -130,7 +136,16 @@ static float3 shade(float2 xy, float3 base, constant Cables &u) {
     }
 
     bool on_surface = best < 1.0e8;
-    float3 point = on_surface ? ro + best * rd : float3(xy, 0.0);
+    // Where no cable is in the way the ray lands on the panel, or on a knob's cap above it.
+    int posts = int(k.head.x);
+    float ground = 0.0;
+    if (!on_surface) {
+        for (int i = 0; i < posts; i++) {
+            float2 d = xy - k.p[i].xy;
+            if (dot(d, d) < k.p[i].z * k.p[i].z) { ground = k.p[i].w; break; }
+        }
+    }
+    float3 point = on_surface ? ro + best * rd : float3(xy, ground);
     float3 normal = on_surface ? capsule_normal(point, hit_a, hit_b) : float3(0.0, 0.0, 1.0);
 
     // Shadow ray from the visible point toward the light, against every cable and plug.
@@ -159,6 +174,17 @@ static float3 shade(float2 xy, float3 base, constant Cables &u) {
     }
 
     if (!on_surface) return base * mix(0.40, 1.0, lit);
+    // A knob beside the cable stands in its light.
+    for (int i = 0; i < posts; i++) {
+        float4 post = k.p[i];
+        float2 d = point.xy - post.xy;
+        float far = post.z + post.w * 1.2 + 8.0;
+        if (abs(d.x) > far || abs(d.y) > far) continue;
+        // a cable lying across the knob itself is on top of it, not behind it
+        if (dot(d, d) < (post.z + RADIUS) * (post.z + RADIUS)) continue;
+        float3 foot = float3(post.xy, 0.0);
+        lit = min(lit, mix(1.0, light_past(so, light, foot, foot + float3(0.0, 0.0, post.w - post.z * 0.3), post.z), 0.85));
+    }
     float3 tint = hit_kind < 0.5 ? float3(0.275, 0.286, 0.314) : (hit_kind < 1.5 ? float3(0.149, 0.557, 0.588) : float3(0.784, 0.196, 0.165));
     // A plug is the cable's colour at its skirt and dark at its crown.
     if (hit_plug > 0.5) tint = mix(tint, float3(0.10, 0.10, 0.11), smoothstep(0.35, 0.75, normal.z));
@@ -170,12 +196,12 @@ static float3 shade(float2 xy, float3 base, constant Cables &u) {
     return mix(base * 0.72, surface, hit_plug > 0.5 ? max(hit_alpha, 0.9) : hit_alpha);
 }
 
-fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]]) {
+fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]], constant Posts &k [[buffer(1)]]) {
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
     float3 base = panel.sample(smp, in.uv).rgb;
     float2 xy = in.uv * float2(2232.0, 1512.0);
     // Four rays a pixel on a rotated grid, so cable edges are smooth at any window size.
-    float3 sum = shade(xy + float2(-0.375, -0.125), base, u) + shade(xy + float2(0.125, -0.375), base, u)
-               + shade(xy + float2(0.375, 0.125), base, u) + shade(xy + float2(-0.125, 0.375), base, u);
+    float3 sum = shade(xy + float2(-0.375, -0.125), base, u, k) + shade(xy + float2(0.125, -0.375), base, u, k)
+               + shade(xy + float2(0.375, 0.125), base, u, k) + shade(xy + float2(-0.125, 0.375), base, u, k);
     return float4(sum * 0.25, 1.0);
 }

@@ -155,6 +155,13 @@ test "compose a frame from the real assets and write it out" {
         for i in 0..TRACE_BYTES { list.push_byte(pl.read_at(i)) }
         let _ = try { std.sys.Fs.write("build/editor_cables.f32", std.bytes.Bytes.into_vec(move list))? } catch { std.sys.IoError { .. } => () }
         Mem.free(pl)
+        let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
+        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()))
+        let posts = std.bytes.Bytes.with_capacity(POSTS_BYTES)
+        for i in 0..POSTS_BYTES { posts.push_byte(pk.read_at(i)) }
+        let _ = try { std.sys.Fs.write("build/editor_posts.f32", std.bytes.Bytes.into_vec(move posts))? } catch { std.sys.IoError { .. } => () }
+        assert std.ffi.Ptr<f32>.from_raw(pk.raw()).read_at(0).to_f64() == 102.0      // 38 large knobs and 64 small
+        Mem.free(pk)
         ed.traced = 0
         ed.compose(s, live)
         Mem.free(pf)

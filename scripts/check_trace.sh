@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the cable shader's own source on a CPU over the frame the unit tests wrote, and checks
 # what it drew: cables over the panel, shadows on it, nothing else touched. Test tooling.
-# Needs build/editor_bare.ppm and build/editor_cables.f32 (written by `blood test`).
+# Needs build/editor_bare.ppm, build/editor_cables.f32 and build/editor_posts.f32 (written by `blood test`).
 set -e
 cd "$(dirname "$0")/.."
 python3 scripts/gen_shader.py > /dev/null
@@ -10,7 +10,7 @@ if command -v git > /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 sed -E 's/\.(xy|zw|yzw|rgb)\b/.\1()/g' shaders/cables.metal | grep -v '#include <metal_stdlib>' | grep -v 'using namespace metal' > build/cables_cpu.h
 ${CXX:-c++} -O2 -Ibuild tools/trace_preview.cpp -o build/trace_preview
-build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_traced.ppm
+build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts.f32 build/editor_traced.ppm
 python3 - <<'PY'
 import numpy as np
 from PIL import Image
