@@ -555,3 +555,22 @@ test "the two-lane tanh gives what the one-at-a-time one gives, on both sides of
         assert std.f64.abs(std.simd.f64x2.lane(t, 1) - tanh(b)) < 1.0e-15
     }
 }
+
+test "two ladders stepped at once give what each gives alone" {
+    let c = default_circuit()
+    let a = blank()
+    let b = blank()
+    let a2 = blank()
+    let b2 = blank()
+    for n in 0..4000u64 {
+        let xa = 0.6 * std.f64.sin(0.031 * n.to_f64()) + 0.2 * std.f64.sin(0.4 * n.to_f64())
+        let xb = if n < 900 { 0.0 } else { 1.4 * std.f64.sin(0.11 * n.to_f64()) }
+        let wa = 0.05 + 0.04 * std.f64.sin(0.002 * n.to_f64())
+        let wb = 0.9 + 0.5 * std.f64.sin(0.0031 * n.to_f64())
+        let alone_a = a.step_open(c, 2, xa, wa)
+        let alone_b = b.step_open(c, 2, xb, wb)
+        let both = step_open2(mut a2, mut b2, c, 2, xa, xb, wa, wb)
+        assert std.f64.abs(std.simd.f64x2.lane(both, 0) - alone_a) < 1.0e-9
+        assert std.f64.abs(std.simd.f64x2.lane(both, 1) - alone_b) < 1.0e-9
+    }
+}

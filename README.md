@@ -232,10 +232,19 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   only adds one indexed value to another, cable by cable, and there is no arithmetic to put in
   lanes. The voices are not lanes of one because each takes its own branches through every
   module.
-- Planned, not started: restructuring the engine so that the four voices run as lanes of one.
-  Every module would first need a form without per-voice branches; the gain is at best about
-  one and a half times on a four-voice patch, and running the voices on separate cores is to
-  be weighed against it first.
+- Voices as lanes, first step: the engine's tick now runs each module across the voices, in
+  the patch's order, where it used to run each voice through all its modules. A voice hears
+  only itself within a tick, so the result is the same, and a module can then work two voices
+  as the two lanes of one solve. APERTURE does: where two voices both have the same gate's
+  filter to step, the two ladders are stepped together (`exco.step_open2`), every number of
+  the solve a pair. Its result is within 1e-9 of stepping each alone. With that and the
+  gates' attack and release steps worked out once instead of every tick, the four-voice test
+  runs about 16% faster than before on the x86-64 build machine (3% fewer instructions; the
+  gain is in divisions shared between the lanes). The other modules still take one voice at a
+  time: their heavy arithmetic is already in lanes inside a voice (two quadrature points, two
+  filters, two chains), and two lanes can be used once. Putting voices in those lanes instead
+  would move the work, not halve it; four voices at once needs four-lane vectors, which on
+  Apple Silicon are two two-lane ones.
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.

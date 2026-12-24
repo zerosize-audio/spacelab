@@ -77,6 +77,8 @@ pub struct Voice {
 @repr(C)
 pub struct Shared {
     sr2: f64                // oversampled rate
+    gate_up: f64            // APERTURE's attack and release steps at that rate (1 ms and 30 ms)
+    gate_down: f64
     params: [f64; 204]
     src: [u8; 256]
     dst: [u8; 256]
@@ -207,6 +209,8 @@ fn next_noise(mut v: Voice) -> f64 {
 pub fn Engine.init(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
+    e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.counter = 0
     e.rotate = 0
     e.ring_pos = 0
@@ -388,6 +392,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
 pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
+    e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.reset_voices()
 }
 
@@ -1347,45 +1353,102 @@ fn sideband(mut v: Voice, s: Shared) {
     v.out[O_SIDEBAND_BLEND_2] = mixed
 }
 
-/// APERTURE: four gates. Fast to open, slow to close (1 ms and 30 ms time constants).
-@inline
-fn aperture(mut v: Voice, s: Shared) {
-    let up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * s.sr2))
-    let down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * s.sr2))
+// ---- APERTURE: four gates. Fast to open, slow to close (1 ms and 30 ms time constants). ----
+
+/// What a gate needs done this tick. `kind` 0: nothing, its output is already written. `kind` 1:
+/// its filter is to be stepped with input `x` at angle `w`, and `gate_close` finishes it.
+@derive(Copy)
+struct GateWork {
+    kind: u8
+    x: f64
+    w: f64
+}
+
+/// Everything about gate `c` that is decided for a voice by itself: its level's attack and
+/// release, and, where no filter is involved, its output.
+fn gate_open(mut v: Voice, s: Shared, c: u64) -> GateWork {
+    let up = s.gate_up
+    let down = s.gate_down
     let note_vel = s.params[B_APERTURE_NOTE_VEL] > 0.5
-    let mix: f64 = 0.0
     let all = s.used[O_APERTURE_MIX] > 0
-    for c in 0..4 {
-        // A gate nobody listens to and nothing feeds is left alone.
-        if !all && s.used[O_APERTURE_OUT_A + c] == 0 && s.patched[I_APERTURE_IN_A + c] == 0 {
-            v.out[O_APERTURE_OUT_A + c] = 0.0
-            continue
-        }
-        let vel = if s.patched[I_APERTURE_VEL_A + c] > 0 { clamp01(v.inp[I_APERTURE_VEL_A + c] / 10.0) } else if note_vel { 0.25 + 0.75 * v.vel } else { 1.0 }
-        let target = clamp01(s.params[K_APERTURE_LEVEL_A + c] + v.inp[I_APERTURE_CV_A + c] / 10.0) * vel
-        let coef = if target > v.ap_g[c] { up } else { down }
-        v.ap_g[c] = v.ap_g[c] + (target - v.ap_g[c]) * coef
-        let mode = s.params[S_APERTURE_MODE_A + c].to_u64()
-        let x = v.inp[I_APERTURE_IN_A + c]
-        let y = if mode == 0 {
-            x * v.ap_g[c]
-        } else {
-            // The gate opens fast and, fully open, sits above the audio band: eleven octaves from
-            // 20 Hz, along the three-quarter power of the level, so that 0.85 is already at 18 kHz
-            // and a half-open gate is near 2 kHz. (Ten octaves straight left a fully open gate
-            // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
-            let root = std.f64.sqrt(std.f64.max(v.ap_g[c], 0.0))
-            let hz = std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * s.sr2)
-            // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
-            // so a full-level signal sits well inside the cells' range. Nothing runs while no
-            // cable feeds the gate.
-            let lp = if s.patched[I_APERTURE_IN_A + c] > 0 { 20.0 * v.ap_f[c].step_open(s.circuit, 2, x / 20.0, TAU * hz / s.sr2) } else { 0.0 }
-            if mode == 1 { lp * v.ap_g[c] } else { lp }
-        }
-        v.out[O_APERTURE_OUT_A + c] = y
-        mix = mix + y
+    // A gate nobody listens to and nothing feeds is left alone.
+    if !all && s.used[O_APERTURE_OUT_A + c] == 0 && s.patched[I_APERTURE_IN_A + c] == 0 {
+        v.out[O_APERTURE_OUT_A + c] = 0.0
+        return GateWork { kind: 0, x: 0.0, w: 0.0 }
     }
-    v.out[O_APERTURE_MIX] = mix
+    let vel = if s.patched[I_APERTURE_VEL_A + c] > 0 { clamp01(v.inp[I_APERTURE_VEL_A + c] / 10.0) } else if note_vel { 0.25 + 0.75 * v.vel } else { 1.0 }
+    let target = clamp01(s.params[K_APERTURE_LEVEL_A + c] + v.inp[I_APERTURE_CV_A + c] / 10.0) * vel
+    let coef = if target > v.ap_g[c] { up } else { down }
+    v.ap_g[c] = v.ap_g[c] + (target - v.ap_g[c]) * coef
+    let mode = s.params[S_APERTURE_MODE_A + c].to_u64()
+    let x = v.inp[I_APERTURE_IN_A + c]
+    if mode == 0 {
+        let y = x * v.ap_g[c]
+        v.out[O_APERTURE_OUT_A + c] = y
+        v.out[O_APERTURE_MIX] = v.out[O_APERTURE_MIX] + y
+        return GateWork { kind: 0, x: 0.0, w: 0.0 }
+    }
+    // Nothing runs while no cable feeds the gate.
+    if s.patched[I_APERTURE_IN_A + c] == 0 {
+        v.out[O_APERTURE_OUT_A + c] = 0.0
+        return GateWork { kind: 0, x: 0.0, w: 0.0 }
+    }
+    // The gate opens fast and, fully open, sits above the audio band: eleven octaves from
+    // 20 Hz, along the three-quarter power of the level, so that 0.85 is already at 18 kHz
+    // and a half-open gate is near 2 kHz. (Ten octaves straight left a fully open gate
+    // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
+    let root = std.f64.sqrt(std.f64.max(v.ap_g[c], 0.0))
+    let hz = std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * s.sr2)
+    // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
+    // so a full-level signal sits well inside the cells' range.
+    GateWork { kind: 1, x: x / 20.0, w: TAU * hz / s.sr2 }
+}
+
+/// Gate `c`'s output from its filter's, `lp` in the circuit's units.
+fn gate_close(mut v: Voice, s: Shared, c: u64, lp: f64) {
+    let y = if s.params[S_APERTURE_MODE_A + c].to_u64() == 1 { 20.0 * lp * v.ap_g[c] } else { 20.0 * lp }
+    v.out[O_APERTURE_OUT_A + c] = y
+    v.out[O_APERTURE_MIX] = v.out[O_APERTURE_MIX] + y
+}
+
+fn aperture(mut v: Voice, s: Shared) {
+    v.out[O_APERTURE_MIX] = 0.0
+    for c in 0..4 {
+        let work = gate_open(mut v, s, c)
+        if work.kind == 1 {
+            let lp = v.ap_f[c].step_open(s.circuit, 2, work.x, work.w)
+            gate_close(mut v, s, c, lp)
+        }
+    }
+}
+
+/// APERTURE for two voices at once: where both have the same gate's filter to step, the two
+/// are stepped as the two lanes of one solve.
+fn Engine.aperture_pair(mut e: Engine, a: u64, b: u64) {
+    e.voices[a].out[O_APERTURE_MIX] = 0.0
+    e.voices[b].out[O_APERTURE_MIX] = 0.0
+    for c in 0..4 {
+        let wa = gate_open(mut e.voices[a], e.shared, c)
+        let wb = gate_open(mut e.voices[b], e.shared, c)
+        if wa.kind == 1 && wb.kind == 1 {
+            let la = e.voices[a].ap_f[c]
+            let lb = e.voices[b].ap_f[c]
+            let both = spacelab.exco.step_open2(mut la, mut lb, e.shared.circuit, 2, wa.x, wb.x, wa.w, wb.w)
+            e.voices[a].ap_f[c] = la
+            e.voices[b].ap_f[c] = lb
+            gate_close(mut e.voices[a], e.shared, c, std.simd.f64x2.lane(both, 0))
+            gate_close(mut e.voices[b], e.shared, c, std.simd.f64x2.lane(both, 1))
+        } else {
+            if wa.kind == 1 {
+                let lp = e.voices[a].ap_f[c].step_open(e.shared.circuit, 2, wa.x, wa.w)
+                gate_close(mut e.voices[a], e.shared, c, lp)
+            }
+            if wb.kind == 1 {
+                let lp = e.voices[b].ap_f[c].step_open(e.shared.circuit, 2, wb.x, wb.w)
+                gate_close(mut e.voices[b], e.shared, c, lp)
+            }
+        }
+    }
 }
 
 /// DOCK, per voice: six inputs with level and pan. Returns this voice's left and right volts.
@@ -1405,30 +1468,42 @@ fn dock(mut v: Voice, s: Shared) -> (f64, f64) {
     (std.simd.f64x2.lane(both, 0), std.simd.f64x2.lane(both, 1))
 }
 
-/// One oversampled tick of one voice: gather inputs from last tick's outputs, then run modules.
+/// Bring module `m`'s inputs up to date from the cables into it. Modules run in the order the
+/// patch implies, each reading its cables just before it runs: a cable from a module that has
+/// already run this tick carries this tick's value, so a chain of modules has no delay. Only a
+/// cable that closes a loop carries the last tick's.
+fn Voice.gather(mut v: Voice, s: Shared, m: u64) {
+    for i in MOD_IN_FIRST[m]..MOD_IN_FIRST[m + 1] { v.inp[i] = 0.0 }
+    for q in s.cab_at[m]..s.cab_at[m + 1] {
+        let c = s.cab_idx[q].to_u64()
+        v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()]
+    }
+}
+
+/// Run module `m` of one voice for one oversampled tick. DOCK gives the voice's left and right
+/// volts; every other module gives nothing back.
+fn Voice.module(mut v: Voice, s: Shared, m: u64) -> (f64, f64) {
+    if m == 0 { helix(mut v, s) }
+    else if m == 1 { if s.need[0] == 1 { prism(mut v, s) } }
+    else if m == 2 { if s.need[1] == 1 { flux(mut v, s) } }
+    else if m == 3 { if s.need[2] == 1 { sideband(mut v, s) } }
+    else if m == 4 { aperture(mut v, s) }
+    else if m == 5 { relay(mut v, s) }
+    else if m == 6 { for i in 0..8 { v.out[O_CADENCE_PULSE_A + i] = s.cad_out[i] } }
+    else if m == 7 { arc(mut v, s) }
+    else if m == 8 { return dock(mut v, s) }
+    (0.0, 0.0)
+}
+
+/// One oversampled tick of one voice by itself: every module in the patch's order.
 fn Voice.tick(mut v: Voice, s: Shared) -> (f64, f64) {
-    // Modules run in the order the patch implies, each reading its cables just before it runs.
-    // A cable from a module that has already run this tick carries this tick's value, so a
-    // chain of modules has no delay. Only a cable that closes a loop carries the last tick's.
     let l: f64 = 0.0
     let r: f64 = 0.0
     for k in 0..10 {
         let m = s.order[k].to_u64()
-        for i in MOD_IN_FIRST[m]..MOD_IN_FIRST[m + 1] { v.inp[i] = 0.0 }
-        for q in s.cab_at[m]..s.cab_at[m + 1] {
-            let c = s.cab_idx[q].to_u64()
-            v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()]
-        }
-        if m == 0 { helix(mut v, s) }
-        else if m == 1 { if s.need[0] == 1 { prism(mut v, s) } }
-        else if m == 2 { if s.need[1] == 1 { flux(mut v, s) } }
-        else if m == 3 { if s.need[2] == 1 { sideband(mut v, s) } }
-        else if m == 4 { aperture(mut v, s) }
-        else if m == 5 { relay(mut v, s) }
-        else if m == 6 { for i in 0..8 { v.out[O_CADENCE_PULSE_A + i] = s.cad_out[i] } }
-        else if m == 7 { arc(mut v, s) }
-        else if m == 8 {
-            let (dl, dr) = dock(mut v, s)
+        v.gather(s, m)
+        let (dl, dr) = v.module(s, m)
+        if m == 8 {
             l = dl
             r = dr
         }
@@ -1891,15 +1966,46 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
             e.arpeggiate()
             let l: f64 = 0.0
             let r: f64 = 0.0
+            // The modules go across the voices, each in the patch's order: a voice hears only
+            // itself within a tick, so the order between voices is free, and two voices can
+            // then share one solve where a module has a form for two (the gates' filters).
+            let vl: [f64; 4] = [0.0; 4]
+            let vr: [f64; 4] = [0.0; 4]
+            for k in 0..10 {
+                let m = e.shared.order[k].to_u64()
+                for vi in 0..limit_v {
+                    if e.voices[vi].live == 1 { e.voices[vi].gather(e.shared, m) }
+                }
+                if m == 4 {
+                    for pair in 0..2 {
+                        let a = 2 * pair
+                        let b = a + 1
+                        let live_a = a < limit_v && e.voices[a].live == 1
+                        let live_b = b < limit_v && e.voices[b].live == 1
+                        if live_a && live_b { e.aperture_pair(a, b) }
+                        else if live_a { aperture(mut e.voices[a], e.shared) }
+                        else if live_b { aperture(mut e.voices[b], e.shared) }
+                    }
+                } else {
+                    for vi in 0..limit_v {
+                        if e.voices[vi].live == 1 {
+                            let (dl, dr) = e.voices[vi].module(e.shared, m)
+                            if m == 8 {
+                                vl[vi] = dl
+                                vr[vi] = dr
+                            }
+                        }
+                    }
+                }
+            }
             for vi in 0..limit_v {
                 if e.voices[vi].live == 1 {
-                    let (vl, vr) = e.voices[vi].tick(e.shared)
-                    l = l + vl
-                    r = r + vr
-                    e.voices[vi].out[O_DOCK_OUT_L] = vl
-                    e.voices[vi].out[O_DOCK_OUT_R] = vr
-                    e.voices[vi].out[O_DOCK_MON_L] = vl * monitor
-                    e.voices[vi].out[O_DOCK_MON_R] = vr * monitor
+                    l = l + vl[vi]
+                    r = r + vr[vi]
+                    e.voices[vi].out[O_DOCK_OUT_L] = vl[vi]
+                    e.voices[vi].out[O_DOCK_OUT_R] = vr[vi]
+                    e.voices[vi].out[O_DOCK_MON_L] = vl[vi] * monitor
+                    e.voices[vi].out[O_DOCK_MON_R] = vr[vi] * monitor
                 }
             }
             // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter

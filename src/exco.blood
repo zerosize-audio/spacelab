@@ -167,6 +167,154 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
     c.output_ceiling * tanh(l.v[n - 1] / c.output_ceiling)
 }
 
+/// `step_open` for two ladders at once, one in each lane: the same poles of two voices' gates.
+/// Every number of the solve is a pair; the passes go on until both have settled, so a lane
+/// that settles first is polished a little further than it would be alone. Two ladders at
+/// rest are left to the one-at-a-time step, which does nothing for them.
+pub fn step_open2(mut la: Ladder, mut lb: Ladder, c: Circuit, n: u64, xa: f64, xb: f64, wa: f64, wb: f64) -> simd<f64, 2> {
+    let rest_a = xa == 0.0 && la.x_prev == 0.0 && std.f64.abs(la.v[0]) + std.f64.abs(la.v[1]) + std.f64.abs(la.v[2]) + std.f64.abs(la.v[3]) < 1.0e-12
+    let rest_b = xb == 0.0 && lb.x_prev == 0.0 && std.f64.abs(lb.v[0]) + std.f64.abs(lb.v[1]) + std.f64.abs(lb.v[2]) + std.f64.abs(lb.v[3]) < 1.0e-12
+    if rest_a || rest_b {
+        let ya = la.step_open(c, n, xa, wa)
+        let yb = lb.step_open(c, n, xb, wb)
+        return std.simd.f64x2.from_array([ya, yb])
+    }
+    let h = c.headroom
+    let per_h = 1.0 / h
+    let x0 = std.simd.f64x2.from_array([la.x_prev, lb.x_prev])
+    let dx = std.simd.f64x2.sub(std.simd.f64x2.from_array([xa, xb]), x0)
+    let w0 = std.simd.f64x2.from_array([la.w_prev, lb.w_prev])
+    let dw = std.simd.f64x2.sub(std.simd.f64x2.from_array([wa, wb]), w0)
+    let u0 = std.simd.f64x2.mul(std.simd.f64x2.splat(c.input_ceiling), tanh2(std.simd.f64x2.mul(std.simd.f64x2.add(x0, std.simd.f64x2.mul(dx, std.simd.f64x2.splat(C[0]))), std.simd.f64x2.splat(1.0 / c.input_ceiling))))
+    let wn0 = std.simd.f64x2.add(w0, std.simd.f64x2.mul(dw, std.simd.f64x2.splat(C[0])))
+    let u1 = std.simd.f64x2.mul(std.simd.f64x2.splat(c.input_ceiling), tanh2(std.simd.f64x2.mul(std.simd.f64x2.add(x0, std.simd.f64x2.mul(dx, std.simd.f64x2.splat(C[1]))), std.simd.f64x2.splat(1.0 / c.input_ceiling))))
+    let wn1 = std.simd.f64x2.add(w0, std.simd.f64x2.mul(dw, std.simd.f64x2.splat(C[1])))
+    let u2 = std.simd.f64x2.mul(std.simd.f64x2.splat(c.input_ceiling), tanh2(std.simd.f64x2.mul(std.simd.f64x2.add(x0, std.simd.f64x2.mul(dx, std.simd.f64x2.splat(C[2]))), std.simd.f64x2.splat(1.0 / c.input_ceiling))))
+    let wn2 = std.simd.f64x2.add(w0, std.simd.f64x2.mul(dw, std.simd.f64x2.splat(C[2])))
+    let u3 = std.simd.f64x2.mul(std.simd.f64x2.splat(c.input_ceiling), tanh2(std.simd.f64x2.mul(std.simd.f64x2.add(x0, std.simd.f64x2.mul(dx, std.simd.f64x2.splat(C[3]))), std.simd.f64x2.splat(1.0 / c.input_ceiling))))
+    let wn3 = std.simd.f64x2.add(w0, std.simd.f64x2.mul(dw, std.simd.f64x2.splat(C[3])))
+    la.x_prev = xa
+    lb.x_prev = xb
+    la.w_prev = wa
+    lb.w_prev = wb
+    let last = std.simd.f64x2.splat(0.0)
+    for p in 0..n {
+        let v0 = std.simd.f64x2.from_array([la.v[p], lb.v[p]])
+        let vv0 = v0
+        let vv1 = v0
+        let vv2 = v0
+        let vv3 = v0
+        let lu00 = std.simd.f64x2.splat(0.0)
+        let lu01 = std.simd.f64x2.splat(0.0)
+        let lu02 = std.simd.f64x2.splat(0.0)
+        let lu03 = std.simd.f64x2.splat(0.0)
+        let lu10 = std.simd.f64x2.splat(0.0)
+        let lu11 = std.simd.f64x2.splat(0.0)
+        let lu12 = std.simd.f64x2.splat(0.0)
+        let lu13 = std.simd.f64x2.splat(0.0)
+        let lu20 = std.simd.f64x2.splat(0.0)
+        let lu21 = std.simd.f64x2.splat(0.0)
+        let lu22 = std.simd.f64x2.splat(0.0)
+        let lu23 = std.simd.f64x2.splat(0.0)
+        let lu30 = std.simd.f64x2.splat(0.0)
+        let lu31 = std.simd.f64x2.splat(0.0)
+        let lu32 = std.simd.f64x2.splat(0.0)
+        let lu33 = std.simd.f64x2.splat(0.0)
+        let inv0 = std.simd.f64x2.splat(1.0)
+        let inv1 = std.simd.f64x2.splat(1.0)
+        let inv2 = std.simd.f64x2.splat(1.0)
+        let inv3 = std.simd.f64x2.splat(1.0)
+        let before: f64 = 1.0e300
+        for pass in 0..12 {
+            let th0 = tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(u0, vv0), std.simd.f64x2.splat(per_h)))
+            let f0 = std.simd.f64x2.mul(std.simd.f64x2.mul(wn0, std.simd.f64x2.splat(h)), th0)
+            let th1 = tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(u1, vv1), std.simd.f64x2.splat(per_h)))
+            let f1 = std.simd.f64x2.mul(std.simd.f64x2.mul(wn1, std.simd.f64x2.splat(h)), th1)
+            let th2 = tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(u2, vv2), std.simd.f64x2.splat(per_h)))
+            let f2 = std.simd.f64x2.mul(std.simd.f64x2.mul(wn2, std.simd.f64x2.splat(h)), th2)
+            let th3 = tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(u3, vv3), std.simd.f64x2.splat(per_h)))
+            let f3 = std.simd.f64x2.mul(std.simd.f64x2.mul(wn3, std.simd.f64x2.splat(h)), th3)
+            let r0 = std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.sub(v0, vv0), std.simd.f64x2.mul(std.simd.f64x2.splat(A[0]), f0)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[1]), f1)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[2]), f2)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[3]), f3))
+            let r1 = std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.sub(v0, vv1), std.simd.f64x2.mul(std.simd.f64x2.splat(A[4]), f0)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[5]), f1)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[6]), f2)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[7]), f3))
+            let r2 = std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.sub(v0, vv2), std.simd.f64x2.mul(std.simd.f64x2.splat(A[8]), f0)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[9]), f1)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[10]), f2)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[11]), f3))
+            let r3 = std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.sub(v0, vv3), std.simd.f64x2.mul(std.simd.f64x2.splat(A[12]), f0)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[13]), f1)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[14]), f2)), std.simd.f64x2.mul(std.simd.f64x2.splat(A[15]), f3))
+            if pass == 0 {
+                let s0 = std.simd.f64x2.mul(wn0, std.simd.f64x2.sub(std.simd.f64x2.splat(1.0), std.simd.f64x2.mul(th0, th0)))
+                let s1 = std.simd.f64x2.mul(wn1, std.simd.f64x2.sub(std.simd.f64x2.splat(1.0), std.simd.f64x2.mul(th1, th1)))
+                let s2 = std.simd.f64x2.mul(wn2, std.simd.f64x2.sub(std.simd.f64x2.splat(1.0), std.simd.f64x2.mul(th2, th2)))
+                let s3 = std.simd.f64x2.mul(wn3, std.simd.f64x2.sub(std.simd.f64x2.splat(1.0), std.simd.f64x2.mul(th3, th3)))
+                lu00 = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(A[0]), s0), std.simd.f64x2.splat(1.0))
+                lu01 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[1]), s1)
+                lu02 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[2]), s2)
+                lu03 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[3]), s3)
+                lu10 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[4]), s0)
+                lu11 = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(A[5]), s1), std.simd.f64x2.splat(1.0))
+                lu12 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[6]), s2)
+                lu13 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[7]), s3)
+                lu20 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[8]), s0)
+                lu21 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[9]), s1)
+                lu22 = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(A[10]), s2), std.simd.f64x2.splat(1.0))
+                lu23 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[11]), s3)
+                lu30 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[12]), s0)
+                lu31 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[13]), s1)
+                lu32 = std.simd.f64x2.mul(std.simd.f64x2.splat(A[14]), s2)
+                lu33 = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(A[15]), s3), std.simd.f64x2.splat(1.0))
+                let piv0 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu00)
+                lu10 = std.simd.f64x2.mul(lu10, piv0)
+                lu11 = std.simd.f64x2.sub(lu11, std.simd.f64x2.mul(lu10, lu01))
+                lu12 = std.simd.f64x2.sub(lu12, std.simd.f64x2.mul(lu10, lu02))
+                lu13 = std.simd.f64x2.sub(lu13, std.simd.f64x2.mul(lu10, lu03))
+                lu20 = std.simd.f64x2.mul(lu20, piv0)
+                lu21 = std.simd.f64x2.sub(lu21, std.simd.f64x2.mul(lu20, lu01))
+                lu22 = std.simd.f64x2.sub(lu22, std.simd.f64x2.mul(lu20, lu02))
+                lu23 = std.simd.f64x2.sub(lu23, std.simd.f64x2.mul(lu20, lu03))
+                lu30 = std.simd.f64x2.mul(lu30, piv0)
+                lu31 = std.simd.f64x2.sub(lu31, std.simd.f64x2.mul(lu30, lu01))
+                lu32 = std.simd.f64x2.sub(lu32, std.simd.f64x2.mul(lu30, lu02))
+                lu33 = std.simd.f64x2.sub(lu33, std.simd.f64x2.mul(lu30, lu03))
+                let piv1 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu11)
+                lu21 = std.simd.f64x2.mul(lu21, piv1)
+                lu22 = std.simd.f64x2.sub(lu22, std.simd.f64x2.mul(lu21, lu12))
+                lu23 = std.simd.f64x2.sub(lu23, std.simd.f64x2.mul(lu21, lu13))
+                lu31 = std.simd.f64x2.mul(lu31, piv1)
+                lu32 = std.simd.f64x2.sub(lu32, std.simd.f64x2.mul(lu31, lu12))
+                lu33 = std.simd.f64x2.sub(lu33, std.simd.f64x2.mul(lu31, lu13))
+                let piv2 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu22)
+                lu32 = std.simd.f64x2.mul(lu32, piv2)
+                lu33 = std.simd.f64x2.sub(lu33, std.simd.f64x2.mul(lu32, lu23))
+                inv0 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu00)
+                inv1 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu11)
+                inv2 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu22)
+                inv3 = std.simd.f64x2.div(std.simd.f64x2.splat(1.0), lu33)
+            }
+            let y1 = std.simd.f64x2.sub(r1, std.simd.f64x2.mul(lu10, r0))
+            let y2 = std.simd.f64x2.sub(std.simd.f64x2.sub(r2, std.simd.f64x2.mul(lu20, r0)), std.simd.f64x2.mul(lu21, y1))
+            let y3 = std.simd.f64x2.sub(std.simd.f64x2.sub(std.simd.f64x2.sub(r3, std.simd.f64x2.mul(lu30, r0)), std.simd.f64x2.mul(lu31, y1)), std.simd.f64x2.mul(lu32, y2))
+            let d3 = std.simd.f64x2.mul(y3, inv3)
+            let d2 = std.simd.f64x2.mul(std.simd.f64x2.sub(y2, std.simd.f64x2.mul(lu23, d3)), inv2)
+            let d1 = std.simd.f64x2.mul(std.simd.f64x2.sub(std.simd.f64x2.sub(y1, std.simd.f64x2.mul(lu12, d2)), std.simd.f64x2.mul(lu13, d3)), inv1)
+            let d0 = std.simd.f64x2.mul(std.simd.f64x2.sub(std.simd.f64x2.sub(std.simd.f64x2.sub(r0, std.simd.f64x2.mul(lu01, d1)), std.simd.f64x2.mul(lu02, d2)), std.simd.f64x2.mul(lu03, d3)), inv0)
+            vv0 = std.simd.f64x2.add(vv0, d0)
+            vv1 = std.simd.f64x2.add(vv1, d1)
+            vv2 = std.simd.f64x2.add(vv2, d2)
+            vv3 = std.simd.f64x2.add(vv3, d3)
+            let biggest = std.simd.f64x2.reduce_max(std.simd.f64x2.max(std.simd.f64x2.max(std.simd.f64x2.abs(d0), std.simd.f64x2.abs(d1)), std.simd.f64x2.max(std.simd.f64x2.abs(d2), std.simd.f64x2.abs(d3))))
+            if biggest < 1.0e-11 { break }
+            let rho = biggest / before
+            if pass >= 1 && rho < 0.25 && biggest * rho / (1.0 - rho) < 1.0e-11 { break }
+            before = biggest
+        }
+        last = std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(std.simd.f64x2.add(v0, std.simd.f64x2.mul(std.simd.f64x2.splat(END[0]), vv0)), std.simd.f64x2.mul(std.simd.f64x2.splat(END[1]), vv1)), std.simd.f64x2.mul(std.simd.f64x2.splat(END[2]), vv2)), std.simd.f64x2.mul(std.simd.f64x2.splat(END[3]), vv3))
+        la.v[p] = std.simd.f64x2.lane(last, 0)
+        lb.v[p] = std.simd.f64x2.lane(last, 1)
+        u0 = vv0
+        u1 = vv1
+        u2 = vv2
+        u3 = vv3
+    }
+    std.simd.f64x2.mul(std.simd.f64x2.splat(c.output_ceiling), tanh2(std.simd.f64x2.mul(last, std.simd.f64x2.splat(1.0 / c.output_ceiling))))
+}
+
 /// Inverse of a 4 x 4 matrix by Gauss-Jordan elimination with row pivoting.
 fn invert(m: [f64; 16]) -> [f64; 16] {
     let a: [f64; 16] = m
