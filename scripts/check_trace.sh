@@ -36,3 +36,27 @@ print('%s traced scene on a CPU: %d lamps lit, %d cables, %.1f%% of the frame ch
 Image.open('build/editor_traced.ppm').save('build/editor_traced.png')
 raise SystemExit(0 if ok else 1)
 PY
+
+# The panel shaded live: the same shader over the unlit frame and its shape, where the unit tests
+# wrote them (they do when the unlit assets are there).
+if [ -f build/editor_unlit.rgba ] && [ -f build/editor_shape.rgba ]; then
+    ./build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts_live.f32 build/editor_lamps_live.f32 build/editor_live.ppm build/editor_unlit.rgba build/editor_shape.rgba > /dev/null
+    python3 - <<'PY'
+import numpy as np
+from PIL import Image
+w, h = 2232, 1512
+lit = np.asarray(Image.open('build/editor_live.ppm')).astype(int)
+unlit = np.frombuffer(open('build/editor_unlit.rgba', 'rb').read(), dtype=np.uint8).reshape(h, w, 4).astype(int)
+old = np.asarray(Image.open('build/editor_traced.ppm')).astype(int)
+plate = lit[20:40, 1000:1400].mean(); before = old[20:40, 1000:1400].mean()
+clipped = (lit.min(2) >= 254).mean()
+flat = unlit[..., 3] == 255                      # drawn flat over the panel: its colour is kept, or shadowed
+kept = (np.abs(lit[flat] - unlit[flat][:, :3]).max(1) <= 2).mean()
+shadow = (lit.sum(2) < 0.72 * unlit[..., :3].sum(2))[~flat].sum()
+ok = plate > before + 4 and plate < 236 and clipped < 0.03 and kept > 0.6 and shadow > 5000
+print('%s panel shaded live on a CPU: aluminium at level %.0f (pre-lit frame: %.0f), %.1f%% of pixels at full white, %.0f%% of flat-drawn pixels keep their colour, %d shadowed pixels'
+      % ('PASS' if ok else 'FAIL', plate, before, 100 * clipped, 100 * kept, shadow))
+Image.open('build/editor_live.ppm').save('build/editor_live.png')
+raise SystemExit(0 if ok else 1)
+PY
+fi

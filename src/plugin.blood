@@ -42,6 +42,7 @@ pub struct State {
     gpu_queue: u64
     gpu_pipeline: u64
     gpu_panel: u64      // the composed frame as a texture
+    gpu_shape: u64      // the frame's shape as a texture, when the panel is shaded live
     gpu_cables: u64     // the cable list as a buffer
     gpu_posts: u64      // the knobs as a buffer
     gpu_lamps: u64      // the lit lamps as a buffer
@@ -886,6 +887,20 @@ fn release_editor(mut st: State) needs { std.Unsafe, Files } {
     if st.editor.small_a != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small_a)) }
     if st.editor.lamps != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.lamps)) }
     st.editor.lamps = 0
+    if st.editor.plate_albedo != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.plate_albedo)) }
+    if st.editor.plate_shape != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.plate_shape)) }
+    if st.editor.big_g != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big_g)) }
+    if st.editor.big_s != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big_s)) }
+    if st.editor.small_g != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small_g)) }
+    if st.editor.small_s != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small_s)) }
+    if st.editor.shape != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.shape)) }
+    st.editor.plate_albedo = 0
+    st.editor.plate_shape = 0
+    st.editor.big_g = 0
+    st.editor.big_s = 0
+    st.editor.small_g = 0
+    st.editor.small_s = 0
+    st.editor.shape = 0
     st.editor.big_a = 0
     st.editor.small_a = 0
     st.editor.font = 0
@@ -935,6 +950,22 @@ fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
     st.editor.font = load_file(dir, "font.a8", spacelab.ui.FONT_BYTES)
     let lamps = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.LAMPS_BYTES), std.ffi.CSize.from_u64(1))
     st.editor.lamps = lamps.raw()
+    // optional: every surface unlit, for a renderer that shades the panel
+    st.editor.plate_albedo = load_file(dir, "plate_albedo.rgb", spacelab.ui.PLATE_BYTES)
+    st.editor.plate_shape = load_file(dir, "plate_shape.rgba", spacelab.ui.FB_BYTES)
+    st.editor.big_g = load_file(dir, "knob_big_g.rgba", spacelab.ui.BIG_A_BYTES)
+    st.editor.big_s = load_file(dir, "knob_big_s.rgba", spacelab.ui.BIG_A_BYTES)
+    st.editor.small_g = load_file(dir, "knob_small_g.rgba", spacelab.ui.SMALL_A_BYTES)
+    st.editor.small_s = load_file(dir, "knob_small_s.rgba", spacelab.ui.SMALL_A_BYTES)
+    if st.editor.plate_shape != 0 {
+        // the frame's shape starts as the plate's; composing changes only the knobs' cells
+        let shape = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.FB_BYTES), std.ffi.CSize.from_u64(1))
+        st.editor.shape = shape.raw()
+        if st.editor.shape != 0 {
+            let from = std.ffi.Ptr<u8>.from_raw(st.editor.plate_shape)
+            for i in 0..spacelab.ui.FB_BYTES { shape.write_at(i, from.read_at(i)) }
+        }
+    }
     // optional: the knobs alone, for the traced renderer
     st.editor.big_a = load_file(dir, "knob_big_a.rgba", spacelab.ui.BIG_A_BYTES)
     st.editor.small_a = load_file(dir, "knob_small_a.rgba", spacelab.ui.SMALL_A_BYTES)

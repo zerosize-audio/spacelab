@@ -14,7 +14,7 @@ typedef unsigned int uint;
 struct float2 { float x, y; float2() : x(0), y(0) {} float2(float a) : x(a), y(a) {} float2(float a, float b) : x(a), y(b) {} };
 struct float3 { float x, y, z; float3() : x(0), y(0), z(0) {} float3(float a) : x(a), y(a), z(a) {} float3(float a, float b, float c) : x(a), y(b), z(c) {}
     float3(float2 a, float c) : x(a.x), y(a.y), z(c) {} float2 xy() const { return float2(x, y); } float3 rgb() const { return *this; } };
-struct float4 { float x, y, z, w; float4() : x(0), y(0), z(0), w(0) {} float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
+struct float4 { float x, y, z, w; float4(float3 a_, double d_) : x(a_.x), y(a_.y), z(a_.z), w((float)d_) {} float4() : x(0), y(0), z(0), w(0) {} float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
     float4(float2 a, float c, float d) : x(a.x), y(a.y), z(c), w(d) {} float4(float3 a, float d) : x(a.x), y(a.y), z(a.z), w(d) {}
     float2 xy() const { return float2(x, y); } float2 zw() const { return float2(z, w); } float3 yzw() const { return float3(y, z, w); } float3 rgb() const { return float3(x, y, z); } };
 #define OPS(T, EXPR_A, EXPR_S) \
@@ -44,16 +44,19 @@ static inline float3 normalize(float3 a) { return a / length(a); }
 static inline float clamp(float v, float lo, float hi) { return min(max(v, lo), hi); }
 static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
 static inline float3 mix(float3 a, float3 b, float t) { return a + (b - a) * t; }
+static inline float3 max(float3 a, float3 b) { return float3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)); }
+static inline float3 pow(float3 a, float3 b) { return float3(std::pow(a.x, b.x), std::pow(a.y, b.y), std::pow(a.z, b.z)); }
+static inline float3 operator*(float3 a, double b) { return a * (float)b; }
 static inline float smoothstep(float e0, float e1, float v) { float t = clamp((v - e0) / (e1 - e0), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
 using std::sqrt; using std::pow;
 enum class filter { linear }; enum class address { clamp_to_edge };
 struct sampler { constexpr sampler(filter, address) {} };
 template <typename T> struct texture2d {
-    const unsigned char *px; int w, h;
-    float4 sample(sampler, float2 uv) const {       // nearest is exact here: one texel per pixel
+    const unsigned char *px; int w, h, ch;      // ch bytes a pixel: 3, or 4 with the flat-drawn share last
+    float4 sample(sampler, float2 uv) const {   // nearest is exact here: one texel per pixel
         int x = (int)clamp(uv.x * w, 0.0f, w - 1.0f), y = (int)clamp(uv.y * h, 0.0f, h - 1.0f);
-        const unsigned char *p = px + 3 * (y * w + x);
-        return float4(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, 1.0f);
+        const unsigned char *p = px + ch * (y * w + x);
+        return float4(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, ch == 4 ? p[3] / 255.0f : 1.0f);
     }
 };
 #define constant const
@@ -81,11 +84,20 @@ int main(int argc, char **argv) {
     f = fopen(argv[4], "rb"); if (!f) return 1;
     got = fread(&lm, 1, sizeof lm, f); fclose(f);
     printf("%d lamps lit\n", (int)lm.head.x);
-    texture2d<float> panel{in.data(), w, h};
+    // With two more arguments the panel is shaded live: the unlit frame and its shape, raw RGBA.
+    std::vector<unsigned char> flat4, shape4(4 * (size_t)w * h, 128);
+    texture2d<float> panel{in.data(), w, h, 3};
+    texture2d<float> facing{shape4.data(), w, h, 4};
+    if (argc >= 8) {
+        flat4.resize(4 * (size_t)w * h);
+        f = fopen(argv[6], "rb"); if (!f || fread(flat4.data(), 1, flat4.size(), f) != flat4.size()) return 1; fclose(f);
+        f = fopen(argv[7], "rb"); if (!f || fread(shape4.data(), 1, shape4.size(), f) != shape4.size()) return 1; fclose(f);
+        panel = texture2d<float>{flat4.data(), w, h, 4};
+    }
     #pragma omp parallel for schedule(dynamic, 8)
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         VOut v; v.uv = float2((x + 0.5f) / w, (y + 0.5f) / h);
-        float4 c = fmain(v, panel, u, k, lm);
+        float4 c = fmain(v, panel, facing, u, k, lm);
         unsigned char *p = out.data() + 3 * (y * w + x);
         p[0] = (unsigned char)(clamp(c.x, 0.0f, 1.0f) * 255.0f + 0.5f); p[1] = (unsigned char)(clamp(c.y, 0.0f, 1.0f) * 255.0f + 0.5f); p[2] = (unsigned char)(clamp(c.z, 0.0f, 1.0f) * 255.0f + 0.5f);
     }

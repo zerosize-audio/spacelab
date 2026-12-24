@@ -2,9 +2,11 @@
 
 [![build](https://github.com/zerosize-audio/spacelab/actions/workflows/build.yml/badge.svg)](https://github.com/zerosize-audio/spacelab/actions/workflows/build.yml)
 
-A patchable modular synthesizer plugin, written in [Blood](https://github.com/anomalyco/blood).
-Ten modules, 176 sockets, cables you drag between them, four voices. CLAP first; VST3 through a
-wrapper.
+A software model of the Buchla Skylab system: a patchable modular synthesizer plugin, written in
+[Blood](https://github.com/anomalyco/blood). Ten modules, 176 sockets, cables you drag between
+them, four voices. CLAP first; VST3 through a wrapper. It builds for Apple Silicon Macs and for
+Linux, the two targets Blood has; Blood does not build for Windows, so there is no Windows
+version.
 
 ![The SpaceLab panel with a patch, cables and their shadows ray traced by the plugin's shader](docs/editor.jpg)
 
@@ -13,9 +15,10 @@ that on Linux and macOS. The sound engine is partly scaffolding, the editor wind
 macOS only and has not been tried in a DAW, and the sound will change. Read [What works and what does not](#what-works-and-what-does-not)
 before relying on it.
 
-SpaceLab is an independent project in the tradition of West Coast modular synthesis. It is not
-affiliated with or endorsed by any hardware maker. Its panel artwork, names and legends are its
-own.
+SpaceLab models what the modules of the Buchla Skylab system do, worked out from open
+documentation only (`docs/module-specs.md` lists the sources). It is an independent project,
+not affiliated with or endorsed by Buchla. Its panel artwork, module names and legends are its
+own. Buchla and Skylab are trademarks of their owner.
 
 ## Modules
 
@@ -119,17 +122,26 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
   hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
   second ray toward the key light gives cables and plugs soft shadows on the panel and on each
-  other, four samples a pixel. The knobs are in the scene as geometry. Their pictures are the
+  other, four samples a pixel. The knobs are in the scene as geometry. Where the unlit pictures are missing, theirs are the
   path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
   are cast by the shader: a ray from the panel toward the light against every knob nearby, plus
   the dimming of the sky close under a knob's edge. A cable's shadow falls on a knob's cap at
   the cap's height, and a knob shades a cable that passes it. The lamps that are lit, the
   buttons and the route and activity lamps, are lights in the scene: each lights the panel, the
   knobs' sides and the cables near it in its own colour, and what stands between a lamp and a
-  surface shades it. Sockets, switches and the plate itself are still one path-traced picture
-  with their shadows in it. Without Metal the window falls back to the software cables. CI runs the
+  surface shades it. The panel's surfaces are shaded by the same shader, every frame: the plate
+  and each knob come as unlit pictures of what they are (`assets/plate_albedo.png`,
+  `plate_shape.png`, `knob_*_g.png`, `knob_*_s.png`: colour, which way the surface faces, how
+  rough and how metallic, rendered once by `tools/render_panel.py` and put together by
+  `tools/assemble_unlit.py`), and the shader lights them with the key light, a soft room and
+  the lamps, under the traced shadows of knobs, sockets, cables and plugs. Legends, displays
+  and the levers are drawn flat over that. The brightness of the aluminium is one constant in
+  the shader (`BRIGHT`). This look is plainer than the path-traced picture it replaces, which
+  the software frame still shows: a shader's room light is one soft dome, and the sockets and
+  levers have less depth. Without Metal the window falls back to that path-traced picture with
+  the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
-  frame without a window and compares it with the software frame.
+  frame without a window and checks it against the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
   CI runs the validator on every push. It has not been loaded in a DAW.
 
@@ -160,12 +172,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- Shading the panel's surfaces under the key light in real time. The key light and the view
-  never move, so that shading is the same in every frame, and the offline path tracer does it
-  better than a shader can: the look of a knob's cap or the brushed plate comes from there, as
-  do the sockets' and switches' shadows. What changes from frame to frame is traced live:
-  cables, plugs, the knobs' shadows and the lamps' light.
-- An editor window on Linux and Windows. Windows is not built at all.
+- Light bouncing between the panel's parts. The live shading has a key light, a room and the
+  lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
+- An editor window on Linux. There is no Windows build: Blood does not target Windows.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.

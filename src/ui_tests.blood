@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -175,7 +175,7 @@ test "compose a frame from the real assets and write it out" {
         let _ = try { std.sys.Fs.write("build/editor_lamps.f32", std.bytes.Bytes.into_vec(move lit))? } catch { std.sys.IoError { .. } => () }
         assert std.ffi.Ptr<f32>.from_raw(plamps.raw()).read_at(0).to_f64() >= 5.0
         let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
-        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), alone)
+        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), alone, false)
         let posts = std.bytes.Bytes.with_capacity(POSTS_BYTES)
         for i in 0..POSTS_BYTES { posts.push_byte(pk.read_at(i)) }
         let _ = try { std.sys.Fs.write("build/editor_posts.f32", std.bytes.Bytes.into_vec(move posts))? } catch { std.sys.IoError { .. } => () }
@@ -256,5 +256,71 @@ test "the traced renderer is handed every cable and the one in the hand" {
         assert rd.read_at(14).to_f64() == 900.0                                 // the held end follows the pointer
         assert rd.read_at(19).to_f64() == 1.0                                   // and is solid
         Mem.free(raw)
+    } }
+}
+
+/// A file's bytes in memory of the test's own, or 0 when it is missing or not `bytes` long.
+fn slurp(path: str, bytes: u64) -> u64 needs { std.Unsafe, std.sys.Fs, Mem } {
+    let data = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] }
+    if data.len() != bytes { return 0 }
+    let p = Mem.calloc(std.ffi.CSize.from_u64(bytes), std.ffi.CSize.from_u64(1))
+    for i in 0..bytes { p.write_at(i, data[i]) }
+    p.raw()
+}
+
+fn spill(path: str, from: u64, bytes: u64) needs { std.Unsafe, std.sys.Fs } {
+    let p = std.ffi.Ptr<u8>.from_raw(from)
+    let out = std.bytes.Bytes.with_capacity(bytes)
+    for i in 0..bytes { out.push_byte(p.read_at(i)) }
+    let _ = try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => () }
+}
+
+test "compose the unlit frame and its shape for a renderer that shades the panel" {
+    provide { std.Unsafe, std.sys.Host } { provide { Mem } {
+        let ed = editor()
+        ed.plate_albedo = slurp("assets/plate_albedo.rgb", PLATE_BYTES)
+        ed.plate_shape = slurp("assets/plate_shape.rgba", FB_BYTES)
+        ed.shape = slurp("assets/plate_shape.rgba", FB_BYTES)
+        ed.big_g = slurp("assets/knob_big_g.rgba", BIG_A_BYTES)
+        ed.big_s = slurp("assets/knob_big_s.rgba", BIG_A_BYTES)
+        ed.small_g = slurp("assets/knob_small_g.rgba", SMALL_A_BYTES)
+        ed.small_s = slurp("assets/knob_small_s.rgba", SMALL_A_BYTES)
+        ed.font = slurp("assets/font.a8", FONT_BYTES)
+        assert ed.can_shade() && ed.font != 0
+        ed.fb = Mem.calloc(std.ffi.CSize.from_u64(FB_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        ed.mask = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        ed.lamps = Mem.calloc(std.ffi.CSize.from_u64(LAMPS_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        let s = patch()
+        s.params[spacelab.engine.B_HELIX_TO_TIMBRE] = 1.0
+        s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
+        let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
+            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, voices: 4 }
+        ed.traced = 2
+        ed.compose(s, live)
+        let fb = std.ffi.Ptr<u8>.from_raw(ed.fb)
+        let shape = std.ffi.Ptr<u8>.from_raw(ed.shape)
+        let under = std.ffi.Ptr<u8>.from_raw(ed.plate_shape)
+        // Bare plate is left to be shaded; a knob changes the shape under it but is shaded too;
+        // what is drawn flat over the panel is marked, somewhere, as not to be shaded.
+        assert fb.read_at(3) == 0
+        let k = spacelab.engine.K_HELIX_MAIN_PITCH
+        let at = (spacelab.engine.PARAM_Y[k].to_u64() * FB_W + spacelab.engine.PARAM_X[k].to_u64()) * 4
+        assert fb.read_at(at + 3) == 0
+        let changed: u64 = 0
+        for d in 0..FB_BYTES { if shape.read_at(d) != under.read_at(d) { changed += 1 } }
+        assert changed > 100000
+        let _ = at
+        let flat: u64 = 0
+        for i in 0..FB_W * FB_H { if fb.read_at(i * 4 + 3) > 200 { flat += 1 } }
+        assert flat > 2000 && flat < FB_W * FB_H / 4
+        spill("build/editor_unlit.rgba", ed.fb, FB_BYTES)
+        spill("build/editor_shape.rgba", ed.shape, FB_BYTES)
+        spill("build/editor_lamps_live.f32", ed.lamps, LAMPS_BYTES)
+        let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
+        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), true, true)
+        let posts = std.ffi.Ptr<f32>.from_raw(pk.raw())
+        assert posts.read_at(0).to_f64() > 102.0 && posts.read_at(2).to_f64() == 1.0
+        spill("build/editor_posts_live.f32", pk.raw(), POSTS_BYTES)
+        Mem.free(pk)
     } }
 }

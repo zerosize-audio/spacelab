@@ -20,10 +20,11 @@ vertex VOut vmain(uint vid [[vertex_id]]) {
 // c[2 i]: start xy, end xy.  c[2 i + 1]: control point xy, kind, opacity.
 struct Cables { float4 head; float4 c[514]; };
 
-// The panel's raised parts, as geometry: head.x = how many, then one row for each knob,
+// The panel's raised parts, as geometry: head.x = how many, head.y whether their shadows are
+// cast here, head.z whether the panel is shaded here; then one row for each knob or socket,
 // centre xy, radius and height. Their own shadows on the panel are in the rendered image; here
 // they catch the cables' shadows at their own height and shade the cables that pass them.
-struct Posts { float4 head; float4 p[128]; };
+struct Posts { float4 head; float4 p[320]; };
 
 // The lamps that are lit: head.x = how many, then two rows each, xy and brightness, and colour.
 // They are small lights just above the panel: what they reach is lit in their colour, and what
@@ -154,8 +155,50 @@ static float3 lamp_light(float3 point, float3 normal, constant Cables &u, consta
     return sum;
 }
 
+// The aluminium's brightness.
+constant float BRIGHT = 1.27;
+// How much of the fine grain's lean is kept.
+constant float GRAIN = 0.5;
+
+// The brightness of the room in a direction: a soft dome, brightest overhead and on the side the
+// key light stands, so that a domed cap or a sloped wall shows a gradient across it.
+static float sky(float3 dir, float3 light) {
+    float side = dot(dir.xy, light.xy) * (1.0 / length(light.xy));
+    return mix(0.30, 1.0, smoothstep(-0.25, 0.95, dir.z)) * (1.0 + 0.42 * side);
+}
+
+// A surface shaded here and now from what it is: its colour, which way it faces, how rough and
+// how metallic. `sun` is how much of the key light reaches it, `open` how much of the room.
+// Colours come in and go out as the screen shows them.
+static float3 lit_surface(float3 colour, float4 shape, float3 light, float sun, float open, float3 lamps) {
+    float3 albedo = pow(max(colour, float3(0.0)), float3(2.2));
+    float2 lean = shape.xy * 2.0 - 1.0;
+    // the fine grain of a brushed or matte face leans a little every way: keep it a texture
+    lean = lean * mix(GRAIN, 1.0, smoothstep(0.04, 0.14, length(lean)));
+    float3 n = normalize(float3(lean.x, -lean.y, sqrt(max(1.0 - dot(lean, lean), 0.02))));
+    float rough = shape.z;
+    float metal = shape.w;
+    float3 view = float3(0.0, 0.0, 1.0);
+    float3 back = 2.0 * n.z * n - view;                     // what the surface shows of the room
+    float edge = pow(1.0 - clamp(n.z, 0.0, 1.0), 5.0) * (1.0 - 0.6 * rough);
+    float3 mirror = mix(float3(0.04), albedo, metal);
+    mirror = mirror + (float3(1.0) - mirror) * edge * 0.2;  // every surface mirrors a little at a glance
+    float3 matte = albedo * (1.0 - metal);
+    float facing = max(dot(n, light), 0.0);
+    float3 half_way = normalize(light + view);
+    float gloss = pow(max(dot(n, half_way), 0.0), mix(180.0, 5.0, rough)) * mix(1.6, 0.22, rough);
+    float sheen = (0.012 + 0.085 * facing * facing * sun) * (1.0 - metal);   // the soft light a dark matte cap gives back
+    float3 lin = matte * (0.46 * open * sky(n, light) + 0.80 * facing * sun)
+               + mirror * (open * sky(back, light) * mix(1.05, 0.80, rough) + gloss * sun)
+               + float3(sheen * mix(0.5, 1.0, open))
+               + albedo * lamps;
+    // brushed aluminium, neither bare polished metal nor paint, is shown brighter by BRIGHT
+    lin = lin * mix(1.0, BRIGHT, clamp(1.0 - abs(metal - 0.45) * 5.0, 0.0, 1.0));
+    return pow(max(lin, float3(0.0)), float3(1.0 / 2.2));
+}
+
 // The colour of the panel point under `xy`, or of the cable over it, lit by the key light.
-static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &k, constant Lamps &m) {
+static float3 shade(float2 xy, float3 base, float flat, float4 shape, constant Cables &u, constant Posts &k, constant Lamps &m) {
     float3 light = normalize(u.head.yzw);
     int count = int(u.head.x);
     float3 up = float3(0.0, 0.0, PLUG_HEIGHT);
@@ -230,6 +273,28 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
         lit = min(lit, mix(1.0, through, mid.w));
     }
 
+    if (!on_surface && k.head.z > 0.5) {
+        // The panel shaded live: the key light where no knob, socket or cable stands in it, the
+        // room dimmed close under their edges, and the lamps.
+        float sun = 1.0;
+        float open = 1.0;
+        for (int i = 0; i < posts; i++) {
+            if (i == standing) continue;
+            float4 post = k.p[i];
+            float2 d = xy - post.xy;
+            float far = post.z + post.w * 1.3 + 10.0;
+            if (abs(d.x) > far || abs(d.y) > far) continue;
+            float3 foot = float3(post.xy, 0.0);
+            float top = max(post.w - post.z * 0.55, post.w * 0.4);
+            if (ground < post.w) sun = min(sun, light_past(so, light, foot, foot + float3(0.0, 0.0, top), post.z * 0.93));
+            if (standing < 0) open = min(open, mix(0.72, 1.0, smoothstep(0.0, 8.0, length(d) - post.z)));
+        }
+        sun *= lit;
+        open *= mix(0.70, 1.0, lit);
+        float3 shaded = lit_surface(base, shape, light, sun, open, lamp_light(point, normal, u, k, m));
+        // what is drawn flat over the panel keeps its colour, under the cables' shadows
+        return mix(shaded, base * mix(0.55, 1.0, lit), flat);
+    }
     if (!on_surface) {
         // Where the frame shows the knobs alone, their shadows on the panel are cast here: a ray
         // from the panel toward the light against every knob near enough, and the dimming of
@@ -273,12 +338,15 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
     return mix(base * 0.72, surface, hit_plug > 0.5 ? max(hit_alpha, 0.9) : hit_alpha);
 }
 
-fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]], constant Posts &k [[buffer(1)]], constant Lamps &m [[buffer(2)]]) {
+fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], texture2d<float> facing [[texture(1)]], constant Cables &u [[buffer(0)]], constant Posts &k [[buffer(1)]], constant Lamps &m [[buffer(2)]]) {
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
-    float3 base = panel.sample(smp, in.uv).rgb;
+    float4 drawn = panel.sample(smp, in.uv);
+    float3 base = drawn.rgb;
+    float flat = drawn.w;
+    float4 shape = facing.sample(smp, in.uv);
     float2 xy = in.uv * float2(2232.0, 1512.0);
     // Four rays a pixel on a rotated grid, so cable edges are smooth at any window size.
-    float3 sum = shade(xy + float2(-0.375, -0.125), base, u, k, m) + shade(xy + float2(0.125, -0.375), base, u, k, m)
-               + shade(xy + float2(0.375, 0.125), base, u, k, m) + shade(xy + float2(-0.125, 0.375), base, u, k, m);
+    float3 sum = shade(xy + float2(-0.375, -0.125), base, flat, shape, u, k, m) + shade(xy + float2(0.125, -0.375), base, flat, shape, u, k, m)
+               + shade(xy + float2(0.375, 0.125), base, flat, shape, u, k, m) + shade(xy + float2(-0.125, 0.375), base, flat, shape, u, k, m);
     return float4(sum * 0.25, 1.0);
 }

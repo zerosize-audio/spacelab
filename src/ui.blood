@@ -51,6 +51,22 @@ pub struct Editor {
     big_a: u64          // RGBA strips of the knobs alone, without their shadows, for that renderer; 0 if not there
     small_a: u64
     lamps: u64          // the lamps that are lit in the frame just composed, LAMPS_BYTES, for that renderer; 0 if not kept
+    // For a renderer that shades the panel itself (`traced` = 2): every surface unlit. The frame
+    // then holds colour, with its fourth byte saying how much of a pixel is drawn flat over the
+    // panel (legends, displays, lamps) and is not to be shaded; `shape` holds, pixel for pixel,
+    // which way the surface faces (two bytes), how rough and how metallic it is.
+    plate_albedo: u64   // RGB, PLATE_BYTES
+    plate_shape: u64    // RGBA, FB_BYTES
+    big_g: u64          // the knobs' colour with coverage, and their shape: RGBA strips as `big_a`
+    big_s: u64
+    small_g: u64
+    small_s: u64
+    shape: u64          // the frame's shape, FB_BYTES
+}
+
+/// Whether everything a renderer that shades the panel needs is there.
+pub fn Editor.can_shade(ed: Editor) -> bool {
+    ed.plate_albedo != 0 && ed.plate_shape != 0 && ed.big_g != 0 && ed.big_s != 0 && ed.small_g != 0 && ed.small_s != 0 && ed.shape != 0
 }
 
 /// What the engine is doing right now, for lamps, meters and displays.
@@ -204,6 +220,10 @@ fn blend(fb: std.ffi.MutPtr<u8>, x: u64, y: u64, r: f64, g: f64, b: f64, a: f64)
     fb.write_at(o, (fb.read_at(o).to_f64() * (1.0 - k) + r * k).to_u8())
     fb.write_at(o + 1, (fb.read_at(o + 1).to_f64() * (1.0 - k) + g * k).to_u8())
     fb.write_at(o + 2, (fb.read_at(o + 2).to_f64() * (1.0 - k) + b * k).to_u8())
+    // the fourth byte: how much of the pixel is drawn over the panel. It is full already unless
+    // the frame is being composed for a renderer that shades the panel.
+    let flat = fb.read_at(o + 3).to_f64()
+    if flat < 255.0 { fb.write_at(o + 3, (flat + (255.0 - flat) * k).to_u8()) }
 }
 
 fn disc(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, rad: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
@@ -488,6 +508,34 @@ fn knob_alone(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, cx: f64, cy: f64, v
     }
 }
 
+/// Lay one frame of a knob's colour and shape over the two frames a shading renderer takes, by
+/// the knob's coverage. The cell of the shape frame is first put back to the plate's.
+fn knob_unlit(fb: std.ffi.MutPtr<u8>, shape: std.ffi.MutPtr<u8>, plate_shape: u64, colour: u64, facing: u64, cell: u64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
+    let col = std.ffi.Ptr<u8>.from_raw(colour)
+    let shp = std.ffi.Ptr<u8>.from_raw(facing)
+    let under = std.ffi.Ptr<u8>.from_raw(plate_shape)
+    let frame = std.num.min((std.f64.clamp(value, 0.0, 1.0) * 63.0 + 0.5).to_u64(), 63)
+    let fx = (frame % 8) * cell
+    let fy = (frame / 8) * cell
+    let half = cell / 2
+    let left = (cx + 0.5).to_u64()
+    let top = (cy + 0.5).to_u64()
+    if left < half || top < half || left + half > FB_W || top + half > FB_H { return }
+    for y in 0..cell {
+        for x in 0..cell {
+            let o = ((fy + y) * cell * 8 + fx + x) * 4
+            let at = ((top - half + y) * FB_W + left - half + x) * 4
+            let a = col.read_at(o + 3).to_u64()
+            if a == 0 {
+                for q in 0..4 { shape.write_at(at + q, under.read_at(at + q)) }
+            } else {
+                for q in 0..3 { fb.write_at(at + q, ((fb.read_at(at + q).to_u64() * (255 - a) + col.read_at(o + q).to_u64() * a) / 255).to_u8()) }
+                for q in 0..4 { shape.write_at(at + q, ((under.read_at(at + q).to_u64() * (255 - a) + shp.read_at(o + q).to_u64() * a) / 255).to_u8()) }
+            }
+        }
+    }
+}
+
 /// Copy one knob frame onto the frame buffer through a soft circular mask.
 fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
     let src = std.ffi.Ptr<u8>.from_raw(strip)
@@ -512,18 +560,20 @@ fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f
 
 /// Compose the whole frame for the patch `s`.
 pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {
-    if ed.fb == 0 || ed.plate == 0 { return }
+    let unlit = ed.traced == 2 && ed.can_shade()
+    if ed.fb == 0 || (ed.plate == 0 && !unlit) { return }
     let fb = std.ffi.MutPtr<u8>.from_raw(ed.fb)
     if ed.lamps != 0 {
         let none: f64 = 0.0
         std.ffi.MutPtr<f32>.from_raw(ed.lamps).write_at(0, none.to_f32())
     }
-    let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
+    let plate = std.ffi.Ptr<u8>.from_raw(if unlit { ed.plate_albedo } else { ed.plate })
+    let none: u8 = if unlit { 0 } else { 255 }
     for i in 0..FB_W * FB_H {
         fb.write_at(i * 4, plate.read_at(i * 3))
         fb.write_at(i * 4 + 1, plate.read_at(i * 3 + 1))
         fb.write_at(i * 4 + 2, plate.read_at(i * 3 + 2))
-        fb.write_at(i * 4 + 3, 255)
+        fb.write_at(i * 4 + 3, none)
     }
     for i in 0..spacelab.engine.NP {
         let k = spacelab.engine.PARAM_KIND[i]
@@ -533,6 +583,14 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         // The cap's colour says what the knob is for; each colour has its own strip.
         let role = spacelab.engine.PARAM_ROLE[i].to_u64()
         let alone = ed.traced != 0 && ed.big_a != 0 && ed.small_a != 0
+        if unlit && k == 0 {
+            knob_unlit(fb, std.ffi.MutPtr<u8>.from_raw(ed.shape), ed.plate_shape, ed.big_g + std.num.min(role, 2) * BIG_A_ONE, ed.big_s + std.num.min(role, 2) * BIG_A_ONE, BIG_CELL, x, y, v)
+            continue
+        }
+        if unlit && k == 1 {
+            knob_unlit(fb, std.ffi.MutPtr<u8>.from_raw(ed.shape), ed.plate_shape, ed.small_g + role * SMALL_A_ONE, ed.small_s + role * SMALL_A_ONE, SMALL_CELL, x, y, v)
+            continue
+        }
         if k == 0 && alone { knob_alone(fb, ed.big_a + std.num.min(role, 2) * BIG_A_ONE, BIG_CELL, x, y, v) }
         else if k == 1 && alone { knob_alone(fb, ed.small_a + role * SMALL_A_ONE, SMALL_CELL, x, y, v) }
         else if k == 0 && ed.big != 0 { knob(fb, ed.big + std.num.min(role, 2) * BIG_ONE, BIG_CELL, 41.0, x, y, v) }
@@ -655,11 +713,11 @@ pub fn Editor.cables_into(ed: Editor, s: spacelab.engine.Shared, buf: std.ffi.Mu
 }
 
 /// Bytes of the list `posts_into` fills: a head and a row for each knob, four floats a row.
-pub const POSTS_BYTES: u64 = (1 + 128) * 16
+pub const POSTS_BYTES: u64 = (1 + 320) * 16
 
 /// The knobs as the traced renderer wants them: how many, then each one's centre, the radius of
 /// its cap and its height above the panel, in frame pixels. They do not move.
-pub fn posts_into(buf: std.ffi.MutPtr<f32>, cast: bool) needs { std.Unsafe } {
+pub fn posts_into(buf: std.ffi.MutPtr<f32>, cast: bool, sockets: bool) needs { std.Unsafe } {
     let count: u64 = 0
     for i in 0..spacelab.engine.NP {
         let kind = spacelab.engine.PARAM_KIND[i]
@@ -673,7 +731,25 @@ pub fn posts_into(buf: std.ffi.MutPtr<f32>, cast: bool) needs { std.Unsafe } {
         buf.write_at(at + 3, height.to_f32())
         count = count + 1
     }
+    if sockets {
+        // A renderer that shades the panel casts the sockets' shadows too: low collars.
+        for i in 0..(spacelab.engine.NIN + spacelab.engine.NOUT) {
+            if count >= 320 { break }
+            let at = 4 + count * 4
+            let sx = if i < spacelab.engine.NIN { spacelab.engine.IN_X[i] } else { spacelab.engine.OUT_X[i - spacelab.engine.NIN] }
+            let sy = if i < spacelab.engine.NIN { spacelab.engine.IN_Y[i] } else { spacelab.engine.OUT_Y[i - spacelab.engine.NIN] }
+            let radius: f64 = 19.0
+            let height: f64 = 8.0
+            buf.write_at(at, sx.to_f32())
+            buf.write_at(at + 1, sy.to_f32())
+            buf.write_at(at + 2, radius.to_f32())
+            buf.write_at(at + 3, height.to_f32())
+            count = count + 1
+        }
+    }
     buf.write_at(0, count.to_f64().to_f32())
+    let shading: f64 = if sockets { 1.0 } else { 0.0 }
+    buf.write_at(2, shading.to_f32())
     // whether the knobs' shadows on the panel are the renderer's to cast: they are when the
     // frame shows the knobs alone
     let casting: f64 = if cast { 1.0 } else { 0.0 }

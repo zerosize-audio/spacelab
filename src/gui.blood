@@ -251,7 +251,7 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
                     let _ = Mac.send_size(layer, Mac.sel(c"setDrawableSize:"), Point { x: spacelab.ui.FB_W.to_f64(), y: spacelab.ui.FB_H.to_f64() })
                     let _ = Mac.send_id(view, Mac.sel(c"setLayer:"), layer)
                     st.gpu_layer = layer
-                    st.editor.traced = 1
+                    st.editor.traced = if st.editor.can_shade() { 2 } else { 1 }
                 }
             }
             let _ = Mac.send_bool(view, Mac.sel(c"setWantsLayer:"), true)
@@ -361,14 +361,15 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
         let frame = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
             PIXEL_RGBA, spacelab.ui.FB_W, spacelab.ui.FB_H, 0)
         st.gpu_panel = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
+        st.gpu_shape = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
         st.gpu_cables = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.TRACE_BYTES, 0)       // shared with the CPU
         st.gpu_posts = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.POSTS_BYTES, 0)
         if st.gpu_posts != 0 {
             let knobs = Mac.send(st.gpu_posts, Mac.sel(c"contents"))
-            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs), st.editor.big_a != 0 && st.editor.small_a != 0) }
+            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs), st.editor.can_shade() || (st.editor.big_a != 0 && st.editor.small_a != 0), st.editor.can_shade()) }
         }
         st.gpu_lamps = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.LAMPS_BYTES, 0)
-        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 || st.gpu_lamps == 0 {
+        if st.gpu_shape == 0 || st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 || st.gpu_lamps == 0 {
             gpu_close(mut st)
             return 4
         }
@@ -383,6 +384,7 @@ fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
         if st.gpu_posts != 0 { let _ = Mac.send(st.gpu_posts, Mac.sel(c"release")) }
         if st.gpu_lamps != 0 { let _ = Mac.send(st.gpu_lamps, Mac.sel(c"release")) }
         if st.gpu_panel != 0 { let _ = Mac.send(st.gpu_panel, Mac.sel(c"release")) }
+        if st.gpu_shape != 0 { let _ = Mac.send(st.gpu_shape, Mac.sel(c"release")) }
         if st.gpu_queue != 0 { let _ = Mac.send(st.gpu_queue, Mac.sel(c"release")) }
         if st.gpu_pipeline != 0 { let _ = Mac.send(st.gpu_pipeline, Mac.sel(c"release")) }
         if st.gpu_device != 0 { let _ = Mac.send(st.gpu_device, Mac.sel(c"release")) }
@@ -392,6 +394,7 @@ fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
     st.gpu_posts = 0
     st.gpu_lamps = 0
     st.gpu_panel = 0
+    st.gpu_shape = 0
     st.gpu_queue = 0
     st.gpu_pipeline = 0
     st.gpu_device = 0
@@ -407,6 +410,9 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         let whole = st.gpu_scratch + 8
         whole_frame(whole)
         let _ = Mac.send4(st.gpu_panel, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, st.editor.fb, spacelab.ui.FB_W * 4)
+        if st.editor.traced == 2 && st.editor.shape != 0 {
+            let _ = Mac.send4(st.gpu_shape, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, st.editor.shape, spacelab.ui.FB_W * 4)
+        }
         let list = Mac.send(st.gpu_cables, Mac.sel(c"contents"))
         if list == 0 { return }
         st.editor.cables_into(st.engine.shared, std.ffi.MutPtr<f32>.from_raw(list))
@@ -432,6 +438,7 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         if encoder == 0 { return }
         let _ = Mac.send_id(encoder, Mac.sel(c"setRenderPipelineState:"), st.gpu_pipeline)
         let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_panel, 0)
+        let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_shape, 1)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_cables, 0, 0)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_posts, 0, 1)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_lamps, 0, 2)
@@ -471,10 +478,10 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
                 if !error.is_null() { error.write(st.gpu_error) }
                 return code
             }
-            st.editor.traced = 1
+            st.editor.traced = if st.editor.can_shade() { 2 } else { 1 }
             let pixels = spacelab.plugin.editor_frame(mut st)
             if pixels == 0 || dst == 0 {
-                st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+                st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.can_shade() { 2 } else { 1 }
                 return 5
             }
             let wanted = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
@@ -483,7 +490,7 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
             let _ = Mac.send_u64(wanted, Mac.sel(c"setStorageMode:"), 0)    // shared with the CPU
             let target = Mac.send_id(st.gpu_device, Mac.sel(c"newTextureWithDescriptor:"), wanted)
             if target == 0 {
-                st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+                st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.can_shade() { 2 } else { 1 }
                 return 4
             }
             gpu_draw(mut st, target, 0)
@@ -491,7 +498,7 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
             whole_frame(whole)
             let _ = Mac.send4(target, Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"), dst, spacelab.ui.FB_W * 4, whole, 0)
             let _ = Mac.send(target, Mac.sel(c"release"))
-            st.editor.traced = if st.gpu_layer != 0 { 1 } else { 0 }
+            st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.can_shade() { 2 } else { 1 }
             if st.view == 0 { gpu_close(mut st) }       // no window is using the renderer
             0
         } }
