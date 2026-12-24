@@ -979,7 +979,9 @@ fn helix(mut v: Voice, s: Shared) {
             let g = spacelab.cbexact.glide(v.hx_mod.phi_end, v.hx_w, w_mod)
             let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
             if sync != 0 && !to_note {
-                events = spacelab.cbexact.sync_events([spacelab.cbexact.leader(v.hx_prev, v.hx_p); 8], 1, 0.0, true)
+                // led by the main oscillator's phase as it truly ran over its last tick, not a straight
+                // line between where it stood: under FM its wrap falls elsewhere in the tick
+                events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.hx_osc.course()); 8], 1, 0.0, true)
                 if sync == 1 { events = spacelab.cbexact.soft(events, g) }
             }
             let mu: [f64; 16] = [0.0; 16]
@@ -1158,7 +1160,7 @@ fn prism(mut v: Voice, s: Shared) {
         let g = spacelab.cbexact.glide(v.pr_mod.phi_end, v.pr_w, w_mod)
         let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
         if (hard || soft) && !to_note {
-            events = spacelab.cbexact.sync_events([spacelab.cbexact.leader(v.pr_prev, v.pr_p); 8], 1, 0.0, true)
+            events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.pr_osc.course()); 8], 1, 0.0, true)
             if !hard { events = spacelab.cbexact.soft(events, g) }
         }
         let wave = if shape == 0 { spacelab.cbexact.saw() } else if shape == 2 { spacelab.cbexact.triangle(spacelab.cbexact.level(0.5)) }
@@ -1268,7 +1270,11 @@ fn flux(mut v: Voice, s: Shared) {
     let v2 = std.simd.f64x2.add(ic2, std.simd.f64x2.mul(g, v1))
     let n1 = std.simd.f64x2.sub(std.simd.f64x2.mul(std.simd.f64x2.splat(2.0), v1), ic1)
     let n2 = std.simd.f64x2.sub(std.simd.f64x2.mul(std.simd.f64x2.splat(2.0), v2), ic2)
-    let outs = std.simd.f64x2.clamp(std.simd.f64x2.mul(std.simd.f64x2.mul(v1, k), std.simd.f64x2.from_array(ams)), -10.0, 10.0)
+    // Linear to 8 V, then a smooth knee that never passes 10 V: a hard stop there would put
+    // corners in a resonating filter's output.
+    let raw = std.simd.f64x2.mul(std.simd.f64x2.mul(v1, k), std.simd.f64x2.from_array(ams))
+    let held = std.simd.f64x2.clamp(raw, -8.0, 8.0)
+    let outs = std.simd.f64x2.add(held, std.simd.f64x2.mul(std.simd.f64x2.splat(2.0), spacelab.exco.tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(raw, held), std.simd.f64x2.splat(0.5)))))
     for q in 0..2 {
         v.svf[2 * q] = std.simd.f64x2.lane(n1, q)
         v.svf[2 * q + 1] = std.simd.f64x2.lane(n2, q)
@@ -1895,8 +1901,11 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                     e.voices[vi].out[O_DOCK_MON_R] = vr * monitor
                 }
             }
-            e.ring_lr[2 * e.ring_pos] = l
-            e.ring_lr[2 * e.ring_pos + 1] = r
+            // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter
+            // works here, before the decimator, so that what its knee adds above the band is
+            // filtered out with everything else up there instead of folding into the output.
+            e.ring_lr[2 * e.ring_pos] = limit(l * 0.1)
+            e.ring_lr[2 * e.ring_pos + 1] = limit(r * 0.1)
             e.ring_pos = (e.ring_pos + 1) % 128
             if half == 1 {
                 // Only the centre tap and the even-indexed taps are non-zero. Left and right are
@@ -1910,9 +1919,9 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                 }
                 let al = std.simd.f64x2.lane(both, 0)
                 let ar = std.simd.f64x2.lane(both, 1)
-                // 5 V is full scale; leave 6 dB of headroom for four voices, then limit.
-                let ol = limit(al * 0.1)
-                let or_ = limit(ar * 0.1)
+                // the decimator can ring a little past the limiter's ceiling: hold it there
+                let ol = std.f64.clamp(al, -1.0, 1.0)
+                let or_ = std.f64.clamp(ar, -1.0, 1.0)
                 left[i] = ol.to_f32()
                 right[i] = or_.to_f32()
                 // Peak hold with a 300 ms fall, read by the editor's meter.

@@ -86,6 +86,23 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   same note was 10 dB down there, which sounded like a low-pass at 10 kHz on everything.)
   With NOTE VEL on, velocity still sets how far a gate opens, so softer notes are darker; turn
   it off, or set a gate's MODE to its plain-gain position, for no filtering.
+- From a code review of 24 December 2026, the points that held up:
+  - A synced modulation oscillator (HELIX, PRISM) is led by the main oscillator's phase as it
+    truly ran over its tick, the stencil's own polynomial, not by a straight line between
+    where it stood. The lead is still one tick old: the main oscillator's frequency can depend
+    on the modulator within the same tick. Its effect on the sound has not been measured.
+  - The folded wave's corners are found in ticks where the phase turns round (through-zero
+    FM), on each one-way arc. A test at full fold with the frequency swinging to three times
+    the carrier either way puts what lands between the harmonics 104 dB down; it was 89 dB
+    down.
+  - The output limiter works before the decimator, and FLUX's filters end in a soft knee in
+    place of a hard stop at 10 V. Not measured.
+  Not taken up: delaying HELIX's main wave to line up with its modulator (a fixed 83 µs
+  between a carrier and what modulates it is a phase offset, and it would add latency); an
+  anti-derivative form of the limiter (at the output rate it costs about 1 dB at 10 kHz).
+  Left as plans: the main oscillators on the exact-event path, the coupled solver for sync
+  with FM in the same tick, band-limiting what feeds SIDEBAND's multiplier, and redesigning
+  its all-pass pair for the doubled rate (its 90 degrees now starts near 170 Hz, not 85).
 - Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all sixty-four slots, and

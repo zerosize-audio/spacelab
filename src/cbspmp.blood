@@ -64,6 +64,21 @@ pub struct Osc {
     w_0: f64
     ring_sine: [f64; 16]
     ring_wave: [f64; 16]
+    last: [f64; 5]      // the phase stencil of the tick just made: phase at its middle, then w_mid, a1, a2, a3
+}
+
+/// The phase over the tick just made, as it truly ran: the stencil's polynomial in powers of the
+/// place in the tick, 0 at its start and 1 at its end. It starts from the wrapped phase the tick
+/// began at, so it passes a whole number where the oscillator wrapped. This is what a follower
+/// synced to this oscillator is led by.
+pub fn Osc.course(o: Osc) -> [f64; 8] {
+    let pm = o.last[0]
+    let wm = o.last[1]
+    let a = o.last[2] / 2.0
+    let b = o.last[3] / 6.0
+    let c = o.last[4] / 24.0
+    // (u - 1/2) raised to each power, gathered by powers of u
+    [pm - wm / 2.0 + a / 4.0 - b / 8.0 + c / 16.0, wm - a + 0.75 * b - c / 2.0, a - 1.5 * b + 1.5 * c, b - 2.0 * c, c, 0.0, 0.0, 0.0]
 }
 
 /// The two 2x-rate samples one tick produces.
@@ -74,7 +89,7 @@ pub struct Pair {
 }
 
 pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], few_v: [0.0; 6], few_proj: [0.0; 48], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
-pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
+pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, last: [0.0; 5], ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
 
 pub fn legendre_p8(x: f64) -> [f64; 8] {
     let p0 = 1.0
@@ -393,6 +408,58 @@ fn saw_moments(t: Tables, phi_start: f64, phi_mid: f64, phi_end: f64, w_mid: f64
     std.simd.f64x2.add(folded, std.simd.f64x2.mul(std.simd.f64x2.sub(thin, folded), std.simd.f64x2.splat(order)))
 }
 
+/// The instants at which the folder's input passes a corner while the phase runs one way, from
+/// `va` to `vb` (the tick is -0.5..0.5): added to `cuts`, which holds `nc` already. The phase is
+/// the tick's cubic stencil; on a one-way arc each corner is passed at most once a cycle, and
+/// its instant is found by halving, which cannot leave the arc.
+fn arc_cuts(phi_mid: f64, w_mid: f64, a1: f64, a2: f64, a3: f64, va: f64, vb: f64, drive: f64, bias: f64, mut cuts: [f64; 34], nc: u64) -> u64 {
+    let count: u64 = nc
+    let pa = phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0))))
+    let pb = phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0))))
+    let p_lo = std.f64.min(pa, pb)
+    let p_hi = std.f64.max(pa, pb)
+    if !(p_hi - p_lo > 1.0e-12) { return count }
+    let rising = pb > pa
+    let sa = fast_sin_cycles(pa)
+    let sb = fast_sin_cycles(pb)
+    let s_hi: f64 = std.f64.max(sa, sb)
+    let s_lo: f64 = std.f64.min(sa, sb)
+    if std.f64.floor(p_hi - 0.25) != std.f64.floor(p_lo - 0.25) { s_hi = 1.0 }
+    if std.f64.floor(p_hi - 0.75) != std.f64.floor(p_lo - 0.75) { s_lo = -1.0 }
+    let x_lo = drive * s_lo + bias
+    let x_hi = drive * s_hi + bias
+    for q in 0..20 {
+        let level = if q < 10 { spacelab.dsp.HELIX_KINKS[q] } else { -spacelab.dsp.HELIX_KINKS[q - 10] }
+        if !(level > x_lo && level < x_hi) { continue }
+        let sn = (level - bias) / drive
+        if !(sn > -1.0 && sn < 1.0) { continue }
+        let alpha = std.f64.asin(sn) / (2.0 * std.f64.PI)
+        for side in 0..2 {
+            let base = if side == 0 { alpha } else { 0.5 - alpha }
+            let target: f64 = base + std.f64.ceil(p_lo - base)
+            loop {
+                if !(target < p_hi) || count >= 32 { break }
+                if target > p_lo {
+                    let lo: f64 = va
+                    let hi: f64 = vb
+                    for it in 0..40 {
+                        let v = 0.5 * (lo + hi)
+                        let ph = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+                        if (ph < target) == rising { lo = v } else { hi = v }
+                    }
+                    let v = 0.5 * (lo + hi)
+                    if v > -0.5 + 1.0e-9 && v < 0.5 - 1.0e-9 {
+                        cuts[count] = v + 0.5
+                        count = count + 1
+                    }
+                }
+                target = target + 1.0
+            }
+        }
+    }
+    count
+}
+
 /// One 2x tick at signed frequency `w`. The pulse is +1 for the first `duty` of each cycle.
 /// Both outputs are band-limited and eight ticks late.
 pub fn Saw.tick(mut o: Saw, t: Tables, w: f64, duty: f64) -> Edges {
@@ -459,6 +526,7 @@ pub fn Osc.phases(mut o: Osc, t: Tables, w: f64) -> [f64; 12] {
     let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
     let phi_end = phi_start + dphi
     o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.last = [phi_mid, w_mid, a1, a2, a3]
     o.w_m2 = wm1
     o.w_m1 = w0
     o.w_0 = w
@@ -517,6 +585,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
     let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
     let phi_end = phi_start + dphi
     o.phi_end = phi_end - std.f64.floor(phi_end)
+    o.last = [phi_mid, w_mid, a1, a2, a3]
     o.w_m2 = wm1
     o.w_m1 = w0
     o.w_0 = w
@@ -572,6 +641,36 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
                 }
             }
         }
+    }
+    if want_wave && drive > 1.0e-9 && !(r_lo * r_hi > 0.0) && eff <= 4.0 && rate > 1.0e-9 {
+        // The phase turns round inside this tick (through-zero FM). Between its turning points
+        // it runs one way: find them on the stencil's rate, a cubic, by sign over sixteen equal
+        // parts and halving, then the corners on each one-way arc. A turning point is an edge
+        // of the integration too.
+        let from: f64 = -0.5
+        let r_from: f64 = r_lo
+        for i in 1..17 {
+            let to = -0.5 + i.to_f64() / 16.0
+            let r_to = w_mid + to * (a1 + to * (0.5 * a2 + to * (a3 / 6.0)))
+            if r_from * r_to < 0.0 {
+                let lo: f64 = to - 1.0 / 16.0
+                let hi: f64 = to
+                for it in 0..40 {
+                    let v = 0.5 * (lo + hi)
+                    let r = w_mid + v * (a1 + v * (0.5 * a2 + v * (a3 / 6.0)))
+                    if (r < 0.0) == (r_from < 0.0) { lo = v } else { hi = v }
+                }
+                let turn = 0.5 * (lo + hi)
+                nc = arc_cuts(phi_mid, w_mid, a1, a2, a3, from, turn, drive, bias, mut cuts, nc)
+                if nc < 32 && turn > -0.5 + 1.0e-9 && turn < 0.5 - 1.0e-9 {
+                    cuts[nc] = turn + 0.5
+                    nc = nc + 1
+                }
+                from = turn
+            }
+            r_from = if r_to == 0.0 { r_from } else { r_to }
+        }
+        nc = arc_cuts(phi_mid, w_mid, a1, a2, a3, from, 0.5, drive, bias, mut cuts, nc)
     }
     if nc > 0 {
         // the tick's own equal parts, and the corners, in order

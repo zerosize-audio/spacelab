@@ -191,3 +191,61 @@ test "the two-lane sine, folder and shaper give what the one-at-a-time ones give
         assert std.f64.abs(std.simd.f64x2.lane(w, 1) - shape(fast_sin_cycles(b), drive, 0.3, 0.8, 0.4, 0.1)) < 1.0e-13
     }
 }
+
+/// Full fold under through-zero FM: carrier and modulator both at 37 cycles in 1024 ticks, the
+/// frequency swinging to three times the carrier either way, so it reverses twice a cycle.
+/// Returns what lands between the harmonics against the strongest harmonic.
+fn thru_zero_stray(t: Tables) -> f64 {
+    let o = blank_osc()
+    let wc = 37.0 / 1024.0
+    o.seed(0.0, wc * 4.0)
+    let y: [f64; 1024] = [0.0; 1024]
+    for n in 0..3072u64 {
+        let w = wc * (1.0 + 3.0 * std.f64.cos(2.0 * std.f64.PI * (37 * n % 1024).to_f64() / 1024.0))
+        let p = o.tick(t, w, spacelab.dsp.HELIX_DRIVE, spacelab.dsp.HELIX_OFFSET, 1.0, 0.0, 0.0, true)
+        if n >= 2048 { y[n - 2048] = p.wave }
+    }
+    let harmonic: f64 = 0.0
+    let between: f64 = 0.0
+    for bin in 1..214u64 {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for n in 0..1024 {
+            let a = 2.0 * std.f64.PI * (bin * n % 1024).to_f64() / 1024.0
+            re += y[n] * std.f64.cos(a)
+            im += y[n] * std.f64.sin(a)
+        }
+        let size = std.f64.hypot(re, im) / 512.0
+        if bin % 37 == 0 { harmonic = std.f64.max(harmonic, size) } else { between = std.f64.max(between, size) }
+    }
+    assert harmonic > 0.02
+    between / harmonic
+}
+
+test "full fold under through-zero FM: the corners are found in ticks where the phase turns round" {
+    let t = blank_tables()
+    t.build()
+    let stray = thru_zero_stray(t)
+    // 6.0e-6 (104 dB down) with the corners found on each one-way arc; 3.6e-5 (89 dB down)
+    // when ticks in which the phase turns round were integrated straight across
+    assert stray < 1.5e-5
+}
+
+test "an oscillator's course over its last tick is the phase it ran, under a moving frequency" {
+    let t = blank_tables()
+    t.build()
+    let o = blank_osc()
+    o.seed(0.2, 0.11)
+    for n in 0..40u64 {
+        let before = o.phi_end
+        let w = 0.11 + 0.3 * std.f64.sin(0.9 * n.to_f64())
+        let at = o.phases(t, w)
+        let g = spacelab.cbexact.unit(o.course())
+        // it starts where the tick started, ends where the tick ended (before wrapping), and
+        // agrees with the phases the tick was made from
+        assert std.f64.abs(g.eval(0.0) - before) < 1.0e-12
+        let end = g.eval(1.0)
+        assert std.f64.abs(end - std.f64.floor(end) - o.phi_end) < 1.0e-12
+        for q in 0..12 { assert std.f64.abs(g.eval(t.gl_v[q] + 0.5) - at[q]) < 1.0e-12 }
+    }
+}
