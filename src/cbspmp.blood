@@ -117,6 +117,22 @@ pub fn bessel_i0(x: f64) -> f64 {
     x * poly
 }
 
+/// `fast_sin_cycles` at two phases at once, one in each lane.
+@inline pub fn fast_sin_cycles2(a: f64, b: f64) -> simd<f64, 2> {
+    let p = std.simd.f64x2.from_array([a - std.f64.floor(a + 0.5), b - std.f64.floor(b + 0.5)])
+    // fold the half cycle onto the quarter the polynomial covers: p, or a half less p beyond it
+    let q = std.simd.f64x2.max(std.simd.f64x2.min(p, std.simd.f64x2.sub(std.simd.f64x2.splat(0.5), p)), std.simd.f64x2.sub(std.simd.f64x2.splat(-0.5), p))
+    let x = std.simd.f64x2.mul(std.simd.f64x2.splat(TAU), q)
+    let x2 = std.simd.f64x2.mul(x, x)
+    let poly = std.simd.f64x2.splat(-2.505210838544172e-8)
+    poly = std.simd.f64x2.add(std.simd.f64x2.mul(poly, x2), std.simd.f64x2.splat(2.755731922398589e-6))
+    poly = std.simd.f64x2.sub(std.simd.f64x2.mul(poly, x2), std.simd.f64x2.splat(1.984126984126984e-4))
+    poly = std.simd.f64x2.add(std.simd.f64x2.mul(poly, x2), std.simd.f64x2.splat(8.333333333333333e-3))
+    poly = std.simd.f64x2.sub(std.simd.f64x2.mul(poly, x2), std.simd.f64x2.splat(1.6666666666666666e-1))
+    poly = std.simd.f64x2.add(std.simd.f64x2.mul(poly, x2), std.simd.f64x2.splat(1.0))
+    std.simd.f64x2.mul(x, poly)
+}
+
 @inline fn cell_clip(u: f64) -> f64 {
     let uc = std.f64.clamp(u, -3.0, 3.0)
     let u2 = uc * uc
@@ -363,6 +379,13 @@ fn saw_moments(t: Tables, phi_start: f64, phi_mid: f64, phi_end: f64, w_mid: f64
     mu
 }
 
+/// `shape` on two sine values at once, one in each lane.
+@inline fn shape2(sv: simd<f64, 2>, drive: f64, bias: f64, comp: f64, order: f64, dc: f64) -> simd<f64, 2> {
+    let folded = std.simd.f64x2.mul(std.simd.f64x2.sub(spacelab.dsp.helix_fold2(std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(drive), sv), std.simd.f64x2.splat(bias))), std.simd.f64x2.splat(dc)), std.simd.f64x2.splat(comp))
+    let thin = std.simd.f64x2.clamp(std.simd.f64x2.mul(std.simd.f64x2.mul(std.simd.f64x2.mul(folded, folded), folded), std.simd.f64x2.splat(4.0)), -1.0, 1.0)
+    std.simd.f64x2.add(folded, std.simd.f64x2.mul(std.simd.f64x2.sub(thin, folded), std.simd.f64x2.splat(order)))
+}
+
 /// One 2x tick at signed frequency `w`. The pulse is +1 for the first `duty` of each cycle.
 /// Both outputs are band-limited and eight ticks late.
 pub fn Saw.tick(mut o: Saw, t: Tables, w: f64, duty: f64) -> Edges {
@@ -393,34 +416,14 @@ pub fn Saw.tick(mut o: Saw, t: Tables, w: f64, duty: f64) -> Edges {
 
 /// Add one tick's moments to the ring and take the sample that is now complete.
 @inline fn push(mut ring: [f64; 16], t: Tables, mu: [f64; 8]) -> f64 {
-    // sixteen ring places, two lanes at a time
-    let r0 = std.simd.f64x2.load_slice(ring, 0)
-    let r1 = std.simd.f64x2.load_slice(ring, 2)
-    let r2 = std.simd.f64x2.load_slice(ring, 4)
-    let r3 = std.simd.f64x2.load_slice(ring, 6)
-    let r4 = std.simd.f64x2.load_slice(ring, 8)
-    let r5 = std.simd.f64x2.load_slice(ring, 10)
-    let r6 = std.simd.f64x2.load_slice(ring, 12)
-    let r7 = std.simd.f64x2.load_slice(ring, 14)
+    // (a plain loop: the compiler turns it into vector code itself, and does it better than
+    // explicit two-lane loads and stores did when measured)
     for d in 0..8 {
-        let m = std.simd.f64x2.splat(mu[d])
-        r0 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 0), m, r0)
-        r1 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 2), m, r1)
-        r2 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 4), m, r2)
-        r3 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 6), m, r3)
-        r4 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 8), m, r4)
-        r5 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 10), m, r5)
-        r6 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 12), m, r6)
-        r7 = spacelab.cbspmp.madd(std.simd.f64x2.load_slice(t.a_t, d * 16 + 14), m, r7)
+        let m = mu[d]
+        for i in 0..16 {
+            ring[i] += t.a_t[d * 16 + i] * m
+        }
     }
-    std.simd.f64x2.store_slice(r0, mut ring, 0)
-    std.simd.f64x2.store_slice(r1, mut ring, 2)
-    std.simd.f64x2.store_slice(r2, mut ring, 4)
-    std.simd.f64x2.store_slice(r3, mut ring, 6)
-    std.simd.f64x2.store_slice(r4, mut ring, 8)
-    std.simd.f64x2.store_slice(r5, mut ring, 10)
-    std.simd.f64x2.store_slice(r6, mut ring, 12)
-    std.simd.f64x2.store_slice(r7, mut ring, 14)
     let out = ring[0]
     for i in 0..15 { ring[i] = ring[i + 1] }
     ring[15] = 0.0
@@ -616,25 +619,29 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
         let f1 = std.simd.f64x2.load_slice(mu_w, 2)
         let f2 = std.simd.f64x2.load_slice(mu_w, 4)
         let f3 = std.simd.f64x2.load_slice(mu_w, 6)
-        for q in 0..6 {
-            let v = t.few_v[q]
-            let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
-            let s = fast_sin_cycles(phi)
-            let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
-            let sv = std.simd.f64x2.splat(s)
-            let fv = std.simd.f64x2.splat(f)
-            let p0 = std.simd.f64x2.load_slice(t.few_proj, q * 8)
-            let p1 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 2)
-            let p2 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 4)
-            let p3 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 6)
-            s0 = spacelab.cbspmp.madd(p0, sv, s0)
-            s1 = spacelab.cbspmp.madd(p1, sv, s1)
-            s2 = spacelab.cbspmp.madd(p2, sv, s2)
-            s3 = spacelab.cbspmp.madd(p3, sv, s3)
-            f0 = spacelab.cbspmp.madd(p0, fv, f0)
-            f1 = spacelab.cbspmp.madd(p1, fv, f1)
-            f2 = spacelab.cbspmp.madd(p2, fv, f2)
-            f3 = spacelab.cbspmp.madd(p3, fv, f3)
+        // the sine and the folder are worked at two quadrature points at a time
+        for pair in 0..3 {
+            let va = t.few_v[2 * pair]
+            let vb = t.few_v[2 * pair + 1]
+            let sines = fast_sin_cycles2(phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0)))), phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0)))))
+            let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
+            for lane in 0..2 {
+                let q = 2 * pair + lane
+                let sv = std.simd.f64x2.splat(std.simd.f64x2.lane(sines, lane))
+                let fv = std.simd.f64x2.splat(std.simd.f64x2.lane(waves, lane))
+                let p0 = std.simd.f64x2.load_slice(t.few_proj, q * 8)
+                let p1 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 2)
+                let p2 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 4)
+                let p3 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 6)
+                s0 = spacelab.cbspmp.madd(p0, sv, s0)
+                s1 = spacelab.cbspmp.madd(p1, sv, s1)
+                s2 = spacelab.cbspmp.madd(p2, sv, s2)
+                s3 = spacelab.cbspmp.madd(p3, sv, s3)
+                f0 = spacelab.cbspmp.madd(p0, fv, f0)
+                f1 = spacelab.cbspmp.madd(p1, fv, f1)
+                f2 = spacelab.cbspmp.madd(p2, fv, f2)
+                f3 = spacelab.cbspmp.madd(p3, fv, f3)
+            }
         }
         std.simd.f64x2.store_slice(s0, mut mu_s, 0)
         std.simd.f64x2.store_slice(s1, mut mu_s, 2)
@@ -654,25 +661,29 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
         let f1 = std.simd.f64x2.load_slice(mu_w, 2)
         let f2 = std.simd.f64x2.load_slice(mu_w, 4)
         let f3 = std.simd.f64x2.load_slice(mu_w, 6)
-        for q in 0..12 {
-            let v = t.gl_v[q]
-            let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
-            let s = fast_sin_cycles(phi)
-            let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
-            let sv = std.simd.f64x2.splat(s)
-            let fv = std.simd.f64x2.splat(f)
-            let p0 = std.simd.f64x2.load_slice(t.gl_proj, q * 8)
-            let p1 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 2)
-            let p2 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 4)
-            let p3 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 6)
-            s0 = spacelab.cbspmp.madd(p0, sv, s0)
-            s1 = spacelab.cbspmp.madd(p1, sv, s1)
-            s2 = spacelab.cbspmp.madd(p2, sv, s2)
-            s3 = spacelab.cbspmp.madd(p3, sv, s3)
-            f0 = spacelab.cbspmp.madd(p0, fv, f0)
-            f1 = spacelab.cbspmp.madd(p1, fv, f1)
-            f2 = spacelab.cbspmp.madd(p2, fv, f2)
-            f3 = spacelab.cbspmp.madd(p3, fv, f3)
+        // the sine and the folder are worked at two quadrature points at a time
+        for pair in 0..6 {
+            let va = t.gl_v[2 * pair]
+            let vb = t.gl_v[2 * pair + 1]
+            let sines = fast_sin_cycles2(phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0)))), phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0)))))
+            let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
+            for lane in 0..2 {
+                let q = 2 * pair + lane
+                let sv = std.simd.f64x2.splat(std.simd.f64x2.lane(sines, lane))
+                let fv = std.simd.f64x2.splat(std.simd.f64x2.lane(waves, lane))
+                let p0 = std.simd.f64x2.load_slice(t.gl_proj, q * 8)
+                let p1 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 2)
+                let p2 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 4)
+                let p3 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 6)
+                s0 = spacelab.cbspmp.madd(p0, sv, s0)
+                s1 = spacelab.cbspmp.madd(p1, sv, s1)
+                s2 = spacelab.cbspmp.madd(p2, sv, s2)
+                s3 = spacelab.cbspmp.madd(p3, sv, s3)
+                f0 = spacelab.cbspmp.madd(p0, fv, f0)
+                f1 = spacelab.cbspmp.madd(p1, fv, f1)
+                f2 = spacelab.cbspmp.madd(p2, fv, f2)
+                f3 = spacelab.cbspmp.madd(p3, fv, f3)
+            }
         }
         std.simd.f64x2.store_slice(s0, mut mu_s, 0)
         std.simd.f64x2.store_slice(s1, mut mu_s, 2)

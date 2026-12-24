@@ -90,3 +90,31 @@ pub fn helix_fold(x: f64) -> f64 {
         + cell(x, 7.4870, 1.0246, -1.6203)
     cell_clip(0.8317 * acc)
 }
+
+/// `cell_clip` on two values at once, one in each lane.
+@inline pub fn cell_clip2(u: simd<f64, 2>) -> simd<f64, 2> {
+    let uc = std.simd.f64x2.clamp(u, -3.0, 3.0)
+    let u2 = std.simd.f64x2.mul(uc, uc)
+    std.simd.f64x2.div(std.simd.f64x2.mul(uc, std.simd.f64x2.add(std.simd.f64x2.splat(27.0), u2)), std.simd.f64x2.add(std.simd.f64x2.splat(27.0), std.simd.f64x2.mul(std.simd.f64x2.splat(9.0), u2)))
+}
+
+/// A cell on two values at once. Only one side of a cell is active, and `cell_clip` is odd, so
+/// the two sides share one division.
+@inline fn cell2(x: simd<f64, 2>, threshold: f64, slope: f64, weight: f64) -> simd<f64, 2> {
+    let zero = std.simd.f64x2.splat(0.0)
+    let past = std.simd.f64x2.add(std.simd.f64x2.max(std.simd.f64x2.sub(x, std.simd.f64x2.splat(threshold)), zero), std.simd.f64x2.min(std.simd.f64x2.add(x, std.simd.f64x2.splat(threshold)), zero))
+    std.simd.f64x2.mul(std.simd.f64x2.splat(weight), cell_clip2(std.simd.f64x2.mul(past, std.simd.f64x2.splat(slope))))
+}
+
+/// `helix_fold` on two values at once, one in each lane: the same cells in the same order. A
+/// cell neither value reaches adds nothing and is not worked.
+pub fn helix_fold2(x: simd<f64, 2>) -> simd<f64, 2> {
+    let reach = std.simd.f64x2.reduce_max(std.simd.f64x2.abs(x))
+    let acc = std.simd.f64x2.mul(std.simd.f64x2.splat(0.4480), x)
+    if reach > 1.5542 { acc = std.simd.f64x2.add(acc, cell2(x, 1.5542, 3.2703, -1.1617)) }
+    if reach > 3.0604 { acc = std.simd.f64x2.add(acc, cell2(x, 3.0604, 1.5338, -1.3576)) }
+    if reach > 4.2406 { acc = std.simd.f64x2.add(acc, cell2(x, 4.2406, 2.2341, -1.6695)) }
+    if reach > 5.4623 { acc = std.simd.f64x2.add(acc, cell2(x, 5.4623, 1.5227, 1.5154)) }
+    if reach > 7.4870 { acc = std.simd.f64x2.add(acc, cell2(x, 7.4870, 1.0246, -1.6203)) }
+    cell_clip2(std.simd.f64x2.mul(std.simd.f64x2.splat(0.8317), acc))
+}

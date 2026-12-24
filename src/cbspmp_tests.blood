@@ -173,3 +173,21 @@ test "the folded wave's corners are found: nothing audible lands between its har
     // 5e-8 with the corners found; 2e-3 with the quadrature laid across them
     assert between / harmonic < 1.0e-6
 }
+
+test "the two-lane sine, folder and shaper give what the one-at-a-time ones give" {
+    for i in 0..400 {
+        let a = -3.7 + 0.0193 * i.to_f64()
+        let b = 5.1 - 0.0271 * i.to_f64()
+        let s = fast_sin_cycles2(a, b)
+        assert std.f64.abs(std.simd.f64x2.lane(s, 0) - fast_sin_cycles(a)) < 1.0e-14
+        assert std.f64.abs(std.simd.f64x2.lane(s, 1) - fast_sin_cycles(b)) < 1.0e-14
+        let x = std.simd.f64x2.from_array([4.0 * a, 2.0 * b])
+        let f = spacelab.dsp.helix_fold2(x)
+        assert std.f64.abs(std.simd.f64x2.lane(f, 0) - spacelab.dsp.helix_fold(4.0 * a)) < 1.0e-13
+        assert std.f64.abs(std.simd.f64x2.lane(f, 1) - spacelab.dsp.helix_fold(2.0 * b)) < 1.0e-13
+        let drive = 0.02 * i.to_f64()
+        let w = shape2(s, drive, 0.3, 0.8, 0.4, 0.1)
+        assert std.f64.abs(std.simd.f64x2.lane(w, 0) - shape(fast_sin_cycles(a), drive, 0.3, 0.8, 0.4, 0.1)) < 1.0e-13
+        assert std.f64.abs(std.simd.f64x2.lane(w, 1) - shape(fast_sin_cycles(b), drive, 0.3, 0.8, 0.4, 0.1)) < 1.0e-13
+    }
+}

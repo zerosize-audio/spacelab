@@ -74,6 +74,16 @@ pub fn blank() -> Ladder { Ladder { v: [0.0; 4], x_prev: 0.0, w_prev: 0.0 } }
     x * top / bottom
 }
 
+/// `tanh` of two values at once, one in each lane.
+@inline pub fn tanh2(x: simd<f64, 2>) -> simd<f64, 2> {
+    if std.simd.f64x2.reduce_max(std.simd.f64x2.abs(x)) > 2.5 { return std.simd.f64x2.from_array([tanh(std.simd.f64x2.lane(x, 0)), tanh(std.simd.f64x2.lane(x, 1))]) }
+    let s = std.simd.f64x2.mul(x, x)
+    let s2 = std.simd.f64x2.mul(s, s)
+    let top = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(6.678188100829844e-6), s), std.simd.f64x2.splat(2.716237038208381e-3)), s2), std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(0.1274675852821254), s), std.simd.f64x2.splat(0.9999999999605367)))
+    let bottom = std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(1.9587586012510193e-4), s), std.simd.f64x2.splat(2.2983212922197003e-2)), s2), std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(0.46080091772305006), s), std.simd.f64x2.splat(1.0)))
+    std.simd.f64x2.div(std.simd.f64x2.mul(x, top), bottom)
+}
+
 /// One tick with no resonance. Without a loop the poles do not act back on each other, so each is
 /// solved to the end before the next one starts: four unknowns at a time. The matrix of the first
 /// pass is factored once and reused in later passes, which only correct for the bend of `tanh`.
@@ -105,10 +115,12 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
             let r: [f64; 4] = [0.0; 4]
             let f: [f64; 4] = [0.0; 4]
             let s: [f64; 4] = [0.0; 4]
-            for j in 0..4 {
-                let th = tanh((u[j] - vv[j]) * per_h)
-                f[j] = wn[j] * h * th
-                s[j] = wn[j] * (1.0 - th * th)
+            // the four nodes of the step, two lanes at a time
+            for pair in 0..2 {
+                let w2 = std.simd.f64x2.load_slice(wn, 2 * pair)
+                let th = tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(std.simd.f64x2.load_slice(u, 2 * pair), std.simd.f64x2.load_slice(vv, 2 * pair)), std.simd.f64x2.splat(per_h)))
+                std.simd.f64x2.store_slice(std.simd.f64x2.mul(std.simd.f64x2.mul(w2, std.simd.f64x2.splat(h)), th), mut f, 2 * pair)
+                std.simd.f64x2.store_slice(std.simd.f64x2.mul(w2, std.simd.f64x2.sub(std.simd.f64x2.splat(1.0), std.simd.f64x2.mul(th, th))), mut s, 2 * pair)
             }
             for i in 0..4 {
                 r[i] = v0 - vv[i] + A[i * 4] * f[0] + A[i * 4 + 1] * f[1] + A[i * 4 + 2] * f[2] + A[i * 4 + 3] * f[3]

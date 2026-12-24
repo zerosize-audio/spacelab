@@ -177,12 +177,16 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- SIMD beyond four inner loops. The moment ring's weighted sum, the oscillator's ring and its
-  gathering of moments, and the projection of a smooth stretch of wave run two lanes at a time
-  (`std.simd.f64x2`: NEON on Apple Silicon, SSE2 on x86-64), which takes a quarter off the
-  instructions the four-voice test executes. The sine and the folder at each quadrature point
-  are still worked one point at a time, the filters are not vectorised, and the four voices
-  are not run as lanes of one.
+- The four voices as lanes of one. SIMD (`std.simd.f64x2`: NEON on Apple Silicon, SSE2 on
+  x86-64) is used inside a voice, two lanes at a time: the sine and the folder at pairs of the
+  oscillator's quadrature points and its gathering of moments, the projection of a smooth
+  stretch of wave across pairs of points, the moment ring's weighted sum, the `tanh` at the
+  four nodes of the gate filter's step, and DOCK's left and right pan gains. Measured against
+  the build before it on the same x86-64 machine, the four-voice test executes 10% fewer
+  instructions and runs about 5% faster; the compiler was already turning the plain loops into
+  vector code, and one loop (the oscillator's ring) went back to plain because the explicit
+  form was slower. On CI's M1 virtual machine the change is inside the noise. PRISM, FLUX, ARC
+  and the patch routing are not vectorised.
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.

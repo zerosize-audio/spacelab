@@ -1285,18 +1285,18 @@ fn aperture(mut v: Voice, s: Shared) {
 /// DOCK, per voice: six inputs with level and pan. Returns this voice's left and right volts.
 @inline
 fn dock(mut v: Voice, s: Shared) -> (f64, f64) {
-    let l: f64 = 0.0
-    let r: f64 = 0.0
+    // left and right are the two lanes: one pan law, a quarter cycle apart
+    let both = std.simd.f64x2.splat(0.0)
     for c in 0..6 {
         let x = v.inp[I_DOCK_IN_1 + c] * s.params[K_DOCK_LEVEL_1 + c]
+        if x == 0.0 { continue }
         let pan = if c == 0 { 0.5 + v.inp[I_DOCK_PAN_1] / 20.0 }
             else if c == 5 { 0.5 + v.inp[I_DOCK_PAN_6] / 20.0 }
             else { s.params[K_DOCK_PAN_2 + c - 1] }
         let p = clamp01(pan)
-        l = l + x * spacelab.cbspmp.fast_sin_cycles(0.25 * p + 0.25)
-        r = r + x * spacelab.cbspmp.fast_sin_cycles(0.25 * p)
+        both = std.simd.f64x2.add(both, std.simd.f64x2.mul(std.simd.f64x2.splat(x), spacelab.cbspmp.fast_sin_cycles2(0.25 * p + 0.25, 0.25 * p)))
     }
-    (l, r)
+    (std.simd.f64x2.lane(both, 0), std.simd.f64x2.lane(both, 1))
 }
 
 /// One oversampled tick of one voice: gather inputs from last tick's outputs, then run modules.
