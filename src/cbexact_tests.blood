@@ -135,3 +135,50 @@ test "a pulse whose width moves inside the tick stays free of DC" {
     assert std.f64.abs(sum / 4096.0) < 1.0e-6
     assert peak > 1.0 && peak < 2.2
 }
+
+test "the phase clock integrates a polynomial frequency law exactly" {
+    // w(t) = 0.1 + 0.3 t^2 - 0.2 t^5 over one tick: phi(1) = 0.25 + 0.1 + 0.1 - 0.2 / 6.
+    let k = clock(0.25)
+    let w: [f64; 7] = [0.0; 7]
+    for j in 0..7 {
+        let t = STAGE[j]
+        w[j] = 0.1 + 0.3 * t * t - 0.2 * t * t * t * t * t
+    }
+    let g = k.piece(0.0, 1.0, w)
+    assert std.f64.abs(g.eval(1.0) - (0.25 + 0.1 + 0.1 - 0.2 / 6.0)) < 1.0e-14
+    assert std.f64.abs(g.eval(0.5) - (0.25 + 0.05 + 0.1 * 0.125 - 0.2 / 6.0 / 64.0)) < 1.0e-13
+    assert std.f64.abs(g.rate(0.3) - (0.1 + 0.3 * 0.09 - 0.2 * 0.00243)) < 1.0e-12
+    k.wrap()
+    assert k.phi >= 0.0 && k.phi < 1.0
+}
+
+test "a law that jumps at a breakpoint is integrated exactly on both sides" {
+    // 0.1 cycles a tick until 0.4, then 0.6: a sequencer step inside the tick.
+    let k = clock(0.0)
+    let cuts = spans(1, [0.4, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 2)
+    assert cuts.n == 3 && cuts.u[1] == 0.4
+    let a = k.piece(0.0, 0.4, [0.1; 7])
+    let b = k.piece(0.4, 1.0, [0.6; 7])
+    assert std.f64.abs(a.eval(0.4) - 0.04) < 1.0e-15
+    assert std.f64.abs(b.eval(1.0) - 0.4) < 1.0e-15
+    // and the saw on those two pieces has the mean of the true waveform:
+    // the integral of 2 phi - 1 is 2 * 0.1 * 0.08 - 0.4 on the first, 2 * (0.04 * 0.6 + 0.6 * 0.18) - 0.6 on the second
+    let pieces: [PhasePoly; 8] = [a, b, b, b, b, b, b, b]
+    let mu: [f64; 16] = [0.0; 16]
+    let _ = project_tick(pieces, 2, saw(), no_sync(), mut mu)
+    assert std.f64.abs(mu[0] - (0.016 - 0.4 + 2.0 * (0.024 + 0.108) - 0.6)) < 1.0e-14
+}
+
+test "a clock run for a million ticks keeps its pitch" {
+    let k = clock(0.0)
+    let w = 0.123456789
+    let turns: f64 = 0.0
+    for n in 0..1000000u64 {
+        let _ = k.piece(0.0, 1.0, [w; 7])
+        turns += std.f64.floor(k.phi)
+        k.wrap()
+    }
+    // 123456.789 cycles in all
+    assert std.f64.abs(turns - 123456.0) < 0.5
+    assert std.f64.abs(k.phi - 0.789) < 1.0e-9
+}

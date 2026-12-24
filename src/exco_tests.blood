@@ -231,11 +231,15 @@ test "a ramp with a bend is followed exactly" {
     assert std.f64.abs(y - 2.0 * (s - (1.0 - std.f64.exp(-0.8 * s)) / 0.8)) < 2.0e-9
 }
 
-test "without edges hearing a line is the plain tick" {
+test "without edges hearing a line is the plain tick, taken in shorter steps" {
+    // The plain tick is one step; hearing paces its steps by the poles, here two a tick. Both are
+    // of order eight, so they agree closely.
     let c = default_circuit()
     let a = filter([LOW, LOW, HIGH, LOW])
     let b = filter([LOW, LOW, HIGH, LOW])
     let ctl = Controls { pole: [0.3, 0.2, 0.1, 0.4], resonance: 2.5, mix: BAND_PASS_12 }
+    a.mix_prev = ctl.mix
+    b.mix_prev = ctl.mix
     let e = excitation()
     let last: f64 = 0.0
     for n in 0..300 {
@@ -243,7 +247,53 @@ test "without edges hearing a line is the plain tick" {
         e.clear()
         e.add_line(last, x)
         last = x
-        assert std.f64.abs(a.tick(c, x, ctl) - b.hear(c, e, ctl)) < 1.0e-9
+        assert std.f64.abs(a.tick(c, x, ctl) - b.hear(c, e, ctl)) < 1.0e-5
+        if n > 0 { assert b.steps == 2 }
+    }
+}
+
+test "a fast pole is followed in as many steps as it needs" {
+    // A pole at 2 radians a tick turns eight allowances of a quarter radian: nine steps, and the
+    // step response is exact; one step for the whole tick is off in the fourth place.
+    let c = linear_circuit()
+    let f = filter([LOW, THROUGH, THROUGH, THROUGH])
+    let ctl = Controls { pole: [2.0; 4], resonance: 0.0, mix: LOW_PASS_24 }
+    f.w_prev = ctl.pole
+    let coarse = filter([LOW, THROUGH, THROUGH, THROUGH])
+    coarse.w_prev = ctl.pole
+    coarse.x_prev = 1.0
+    let e = excitation()
+    e.add_line(1.0, 1.0)
+    let y = f.hear(c, e, ctl)
+    assert f.steps == 9
+    assert std.f64.abs(y - (1.0 - std.f64.exp(-2.0))) < 2.0e-9
+    let rough = std.f64.abs(coarse.tick(c, 1.0, ctl) - (1.0 - std.f64.exp(-2.0)))
+    assert rough > 1.0e-7
+    // a wider allowance takes fewer steps
+    f.set_max_angle(1.0)
+    let _ = f.hear(c, e, ctl)
+    assert f.steps == 3
+}
+
+test "a hot, fast, resonant filter stays finite however hard the steps are" {
+    let c = default_circuit()
+    let wirings: [[u8; 4]; 3] = [[LOW; 4], [HIGH; 4], [LOW, HIGH, HIGH, HIGH]]
+    for q in 0..3 {
+        let f = filter(wirings[q])
+        let ctl = Controls { pole: [2.5; 4], resonance: 12.0, mix: mix_toward(LOW_PASS_24, HIGH_PASS_24, 0.5) }
+        let e = excitation()
+        let m: [f64; 16] = [0.0; 16]
+        let most: u64 = 0
+        for n in 0..400 {
+            e.clear()
+            e.add_line(0.0, 0.0)
+            e.add_edge(0.31, if n % 2 == 0 { 9.0 } else { -9.0 }, 0.0)
+            f.walk(c, e, ctl, mut m)
+            for d in 0..16 { assert m[d] == m[d] }
+            assert std.f64.abs(m[0]) < 2.2
+            most = std.num.max(most, f.steps)
+        }
+        assert most <= 128
     }
 }
 

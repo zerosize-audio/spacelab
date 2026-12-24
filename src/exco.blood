@@ -11,7 +11,9 @@
 /// cubic plus edges at their exact times, with the tick cut at every edge), sampled input, and
 /// the way back to samples (each step's output as sixteen Legendre moments against a 32-tick
 /// kernel).
-/// What is not: step-size control and the per-step error check, the eigenvector form of the
+/// Step-size control is ported as far as it does not need the error bound: steps are paced by
+/// the poles' speed and the input's slope, and a step that does not settle is halved.
+/// What is not: the per-step error bound and what it does to the pace, the eigenvector form of the
 /// linear solve (this one inverts a 4 x 4 matrix per pole and one for the loop), the tables
 /// that shorten the moments of equal steps, the exponential form of `tanh` (the library's is
 /// used past 2.5), capacitor offsets, pitch hold, a stage behind the filter, and the SIMD lanes.
@@ -360,9 +362,12 @@ pub struct Filter {
     w_prev: [f64; 4]
     mix_prev: [f64; 5]
     loop_in: f64        // the loop's input at the end of the last tick, a starting guess
+    max_angle: f64      // steps are cut so that no pole turns further than this, in radians
+    ok: bool            // whether the last step's iteration settled
+    steps: u64          // steps the last tick took
 }
 
-pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], mix_prev: LOW_PASS_24, loop_in: 0.0 } }
+pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], mix_prev: LOW_PASS_24, loop_in: 0.0, max_angle: 0.25, ok: true, steps: 0 } }
 
 /// Whether the loop's input reaches the last pole's output with no capacitor in the way.
 fn direct(poles: [u8; 4]) -> bool {
@@ -513,6 +518,7 @@ fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f6
     let h = c.headroom
     let cf = c.feedback_ceiling
     let poles = f.poles
+    f.ok = false
     let vv: [f64; 16] = [0.0; 16]
     for p in 0..4 { for j in 0..4 { vv[p * 4 + j] = f.v[p] } }
     let gm: [f64; 64] = [0.0; 64]           // per pole: I - (I + A S)^-1
@@ -605,7 +611,10 @@ fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f6
                 du[i] = if poles[p] == HIGH { du[i] - d[i] } else { d[i] }
             }
         }
-        if biggest < 1.0e-10 { break }
+        if biggest < 1.0e-10 {
+            f.ok = true
+            break
+        }
     }
     for p in 0..4 {
         if poles[p] == THROUGH { continue }
@@ -670,30 +679,105 @@ pub fn Filter.hear(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls) -> f
     f.output(c, e.value(1.0), feedback_sign(f.poles) * ctl.resonance, ctl.mix)
 }
 
+/// Most steps a tick's piece between two edges is cut into.
+pub const MAX_STEPS: u64 = 64
+
+/// Sets how far a pole may turn in one step, in radians (0.05 to 1; 0.25 to begin with). Smaller
+/// is more accurate at high cutoffs and costs more steps.
+pub fn Filter.set_max_angle(mut f: Filter, radians: f64) { f.max_angle = std.f64.clamp(radians, 0.05, 1.0) }
+
+/// How many of the largest steps the poles need for a whole tick: the fastest pole's turn over
+/// the allowance, or the runaway a lone low-pass among high-passes can make of the resonance.
+fn Filter.pace(f: Filter, ctl: Controls) -> f64 {
+    let fastest: f64 = 0.0
+    let lows: u64 = 0
+    let highs: u64 = 0
+    let low: f64 = 0.0
+    for p in 0..4 {
+        if f.poles[p] == THROUGH { continue }
+        let w = std.f64.max(f.w_prev[p], ctl.pole[p])
+        fastest = std.f64.max(fastest, w)
+        if f.poles[p] == LOW {
+            lows = lows + 1
+            low = w
+        } else { highs = highs + 1 }
+    }
+    let lone = lows == 1 && highs >= 1
+    let k = ctl.resonance
+    let runaway = std.f64.min((k - (if lone { highs.to_f64() } else { 1.0e300 })) * fastest, (k - 1.0) * (if lone { low } else { 0.0 }))
+    std.f64.max(fastest, runaway) / f.max_angle
+}
+
+/// The same for each unit of the input's slope: the input goes through its own stage and into
+/// the first cell, and where it reaches the loop's amplifier or the output directly, through
+/// those; the steps have to be small enough for the lowest of their levels.
+fn Filter.hurry(f: Filter, c: Circuit, ctl: Controls) -> f64 {
+    let through = if direct(f.poles) { 1.0 } else { 0.0 }
+    let inside: f64 = std.f64.max(1.0 / c.headroom, std.f64.abs(through - c.compensation) / c.feedback_ceiling)
+    if ctl.mix[0] != 0.0 || f.mix_prev[0] != 0.0 { inside = std.f64.max(inside, 1.0 / c.output_ceiling) }
+    std.f64.max(1.0 / c.input_ceiling, inside) / (1.6 * f.max_angle)
+}
+
 /// The same tick, with the output handed over as its Legendre moments `m[d]`, the integral of
 /// `P_d(2t - 1)` times the output over the tick: what a `Projector` turns into samples.
+///
+/// Each piece between two edges is cut into equal steps, short enough that no pole turns
+/// further than the allowance in one. A step whose iteration does not settle is taken again in
+/// two halves, down to a sixty-fourth of the piece.
 pub fn Filter.walk(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut m: [f64; 16]) {
     let g = feedback_sign(f.poles) * ctl.resonance
     for d in 0..16 { m[d] = 0.0 }
-    let from: f64 = 0.0
+    let pace = f.pace(ctl)
+    let per_slope = f.hurry(c, ctl)
+    let wave: [f64; 4] = e.smooth
+    let begin: f64 = 0.0
+    f.steps = 0
     for cut in 0..(e.len + 1) {
-        let to = if cut < e.len { e.edges_t[cut] } else { 1.0 }
-        let len = to - from
+        let end = if cut < e.len { e.edges_t[cut] } else { 1.0 }
+        let span = end - begin
         // Two edges at one instant, or one within rounding of it, need no step between them.
-        if len > 1.0e-12 {
-            let xin: [f64; 4] = [0.0; 4]
-            let wn: [f64; 16] = [0.0; 16]
-            let mix: [f64; 20] = [0.0; 20]
-            for j in 0..4 {
-                let t = from + len * C[j]
-                xin[j] = c.input_ceiling * tanh(e.value_before(t, cut) / c.input_ceiling)
-                for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len } }
-                for i in 0..5 { mix[j * 5 + i] = f.mix_prev[i] + (ctl.mix[i] - f.mix_prev[i]) * t }
+        if span > 1.0e-12 {
+            let slope = std.f64.abs(wave[1]) + 2.0 * std.f64.abs(wave[2]) + 3.0 * std.f64.abs(wave[3])
+            let whole = std.f64.min(std.f64.max(pace, per_slope * slope) * span, 64.0).to_u64()
+            // Many steps get a number that comes close to the most when it is doubled.
+            let first = std.num.min(whole + 1, MAX_STEPS)
+            let n: u64 = if first > MAX_STEPS / 2 { MAX_STEPS } else if first > MAX_STEPS / 4 { std.num.max(first, MAX_STEPS / 8 * 3) } else { first }
+            let i: u64 = 0
+            loop {
+                if i >= n { break }
+                let len = span / n.to_f64()
+                let from = begin + i.to_f64() * len
+                let xin: [f64; 4] = [0.0; 4]
+                let wn: [f64; 16] = [0.0; 16]
+                let mix: [f64; 20] = [0.0; 20]
+                for j in 0..4 {
+                    let t = from + len * C[j]
+                    let x = wave[0] + t * (wave[1] + t * (wave[2] + t * wave[3]))
+                    xin[j] = c.input_ceiling * tanh(x / c.input_ceiling)
+                    for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len } }
+                    for q in 0..5 { mix[j * 5 + q] = f.mix_prev[q] + (ctl.mix[q] - f.mix_prev[q]) * t }
+                }
+                let v_was = f.v
+                let loop_was = f.loop_in
+                let y = f.advance(c, xin, wn, g, mix)
+                if f.ok || n > MAX_STEPS / 2 {
+                    // settled, or as short as a step gets: it has to do as it is
+                    add_moments(mut m, from, len, y)
+                    f.steps = f.steps + 1
+                    i = i + 1
+                } else {
+                    f.v = v_was
+                    f.loop_in = loop_was
+                    i = 2 * i
+                    n = 2 * n
+                }
             }
-            let y = f.advance(c, xin, wn, g, mix)
-            add_moments(mut m, from, len, y)
         }
-        from = to
+        if cut < e.len {
+            wave[0] += e.edges_jump[cut] - e.edges_bend[cut] * e.edges_t[cut]
+            wave[1] += e.edges_bend[cut]
+        }
+        begin = end
     }
     f.x_prev = e.value(1.0)
     f.w_prev = ctl.pole

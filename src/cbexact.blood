@@ -10,8 +10,8 @@
 /// `spacelab.exco.Projector` turns into samples.
 ///
 /// Ported: phase polynomials, event location, saw, triangle, pulse and sine, hard sync inside
-/// the tick. Not ported: the folder shape (SpaceLab's fold is its own curve), the collocation
-/// clocks and coupled-operator solver, the weighted and mixed saw projections, and the SIMD
+/// the tick, the phase clock and the cutting of a tick at control breakpoints. Not ported: the
+/// folder shape (SpaceLab's fold is its own curve), the coupled-operator solver, the weighted and mixed saw projections, and the SIMD
 /// kernels; here nothing allocates and the event lists are fixed arrays.
 namespace spacelab.cbexact
 
@@ -107,14 +107,14 @@ pub struct Cuts {
     n: u64
 }
 
-fn Cuts.push(mut k: Cuts, u: f64) {
+pub fn Cuts.push(mut k: Cuts, u: f64) {
     if k.n < 64 {
         k.u[k.n] = u
         k.n = k.n + 1
     }
 }
 
-fn Cuts.sort(mut k: Cuts) {
+pub fn Cuts.sort(mut k: Cuts) {
     for i in 1..k.n {
         let v = k.u[i]
         let j: u64 = i
@@ -496,4 +496,75 @@ pub fn leader(from: f64, to: f64) -> PhasePoly {
     let d = to - from
     let step = d - std.f64.floor(d + 0.5)
     unit([from, step, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+}
+
+// ---- phase clocks ----------------------------------------------------------------------------
+
+/// Stages of the collocation polynomial of a piece: Gauss-Legendre nodes on 0..1.
+pub const STAGES: u64 = 7
+pub const STAGE: [f64; 7] = [0.025446043828620736, 0.12923440720030277, 0.2970774243113014, 0.5, 0.7029225756886985, 0.8707655927996972, 0.9745539561713793]
+/// `STAGE_W[j * 8 + k]`: the coefficient of `s^k` in the integral from 0 to s of the j-th
+/// Lagrange basis polynomial on the stages, each row's sum pinned to its Gauss weight.
+const STAGE_W: [f64; 56] = [0.0, 1.5746624997105505, -13.149345333208348, 52.31227276515832, -111.53690441282507, 130.85362356172553, -79.63479104510255, 19.645224447626, 0.0, -0.9707266965061222, 23.42466541434486, -123.78500129701888, 300.88815745692153, -379.790127841508, 241.87986058146396, -61.50697492195269, 0.0, 0.6721078619223618, -17.687820306911526, 129.67822832542, -378.3283267643908, 533.7685500108571, -365.80622763719583, 97.89440353555125, 0.0, -0.45714285714285713, 12.342857142857143, -98.74285714285715, 331.8857142857143, -524.9828571428571, 392.22857142857146, -112.06530612244902, 0.0, 0.28405414676522994, -7.751463880212628, 64.22999237680307, -229.7251324762488, 394.71365843425696, -319.45459711166245, 97.89440353555119, 0.0, -0.14407010361206884, 3.951236789309799, -33.28056052347777, 122.60869529700321, -220.1574377137307, 188.66896387220487, -61.506974921952704, 0.0, 0.04111514886290593, -1.1301298261793016, 9.58792549597241, -35.79220338617436, 65.59459069125622, -57.88178008827944, 19.645224447626003]
+
+/// Tracks a phase driven by a frequency law, in cycles a tick. Each piece is the collocation
+/// polynomial of `phi' = w`: its slope is the law at the seven stages, so the phase a piece
+/// adds is seven-point Gauss quadrature of the law (exact to degree 13), and the polynomial is
+/// the phase itself whenever the law is a polynomial of degree 6 or less. The law is read only
+/// strictly inside a piece, so one that jumps at a breakpoint is integrated exactly on both sides.
+@repr(C)
+@derive(Copy)
+pub struct PhaseClock {
+    phi: f64
+    comp: f64       // what rounding has left out of `phi` (Kahan)
+}
+
+pub fn clock(phi: f64) -> PhaseClock { PhaseClock { phi: phi, comp: 0.0 } }
+
+/// The piece on `[a, b]` of the tick for the law's values `w[j]` at `a + (b - a) STAGE[j]`.
+/// Pieces are asked for in order; after the last, call `wrap`.
+pub fn PhaseClock.piece(mut k: PhaseClock, a: f64, b: f64, w: [f64; 7]) -> PhasePoly {
+    let len = b - a
+    let g = PhasePoly { c: [0.0; 8], a: a, inv_l: 1.0 / len }
+    g.c[0] = k.phi
+    // The mean slope goes in exactly; the ill-conditioned weights see only the variation.
+    let mean: f64 = 0.0
+    for j in 0..7 { mean += w[j] }
+    mean = mean / 7.0
+    g.c[1] += len * mean
+    for j in 0..7 {
+        let dk = len * (w[j] - mean)
+        if dk != 0.0 { for p in 1..8 { g.c[p] += dk * STAGE_W[j * 8 + p] } }
+    }
+    let inc: f64 = 0.0
+    for q in 0..7 { inc += g.c[7 - q] }
+    let yv = inc - k.comp
+    let t = k.phi + yv
+    k.comp = (t - k.phi) - yv
+    k.phi = t
+    g
+}
+
+/// Ends the tick: the phase goes back into one cycle.
+pub fn PhaseClock.wrap(mut k: PhaseClock) { k.phi = k.phi - std.f64.floor(k.phi) }
+
+/// The tick `[0, 1]` cut into `n_sub` equal parts and at every breakpoint of the controls in
+/// `breaks` (the first `nb` of them; those outside the tick are ignored): the ends of the parts
+/// in order, `out.u[0] = 0` to `out.u[out.n - 1] = 1`.
+pub fn spans(n_sub: u64, breaks: [f64; 16], nb: u64) -> Cuts {
+    let out = Cuts { u: [0.0; 64], n: 0 }
+    let n = std.num.clamp(n_sub, 1, 32)
+    for i in 0..(n + 1) { out.push(i.to_f64() / n.to_f64()) }
+    for i in 0..nb { if breaks[i] > 1.0e-12 && breaks[i] < 1.0 - 1.0e-12 { out.push(breaks[i]) } }
+    out.sort()
+    // drop repeats
+    let kept: u64 = 1
+    for i in 1..out.n {
+        if std.f64.abs(out.u[i] - out.u[kept - 1]) >= 1.0e-12 {
+            out.u[kept] = out.u[i]
+            kept = kept + 1
+        }
+    }
+    out.n = kept
+    out
 }
