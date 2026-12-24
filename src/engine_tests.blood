@@ -707,3 +707,17 @@ test "PRISM's modulation oscillator projects its triangle, saw and square" {
         assert peak > 0.01 && peak < 1.0001      // a tick's mean never passes the wave's own level
     }
 }
+
+test "PRISM's two-lane shaping gives what the one-at-a-time shaping gives, every table on both sides" {
+    for side in 0..2 {
+        for choice in 0..5 {
+            for i in 0..80 {
+                let a = -1.0 + 0.025 * i.to_f64()
+                let b = 0.97 - 0.0241 * i.to_f64()
+                let got = shaping2(side, choice, std.simd.f64x2.from_array([a, b]))
+                assert std.f64.abs(std.simd.f64x2.lane(got, 0) - shaping(side, choice, a)) < 1.0e-13
+                assert std.f64.abs(std.simd.f64x2.lane(got, 1) - shaping(side, choice, b)) < 1.0e-13
+            }
+        }
+    }
+}

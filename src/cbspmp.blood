@@ -119,6 +119,13 @@ pub fn bessel_i0(x: f64) -> f64 {
 
 /// `fast_sin_cycles` at two phases at once, one in each lane.
 @inline pub fn fast_sin_cycles2(a: f64, b: f64) -> simd<f64, 2> {
+    sin_cycles2(std.simd.f64x2.from_array([a, b]))
+}
+
+/// The same for two phases already in lanes.
+@inline pub fn sin_cycles2(c: simd<f64, 2>) -> simd<f64, 2> {
+    let a = std.simd.f64x2.lane(c, 0)
+    let b = std.simd.f64x2.lane(c, 1)
     let p = std.simd.f64x2.from_array([a - std.f64.floor(a + 0.5), b - std.f64.floor(b + 0.5)])
     // fold the half cycle onto the quarter the polynomial covers: p, or a half less p beyond it
     let q = std.simd.f64x2.max(std.simd.f64x2.min(p, std.simd.f64x2.sub(std.simd.f64x2.splat(0.5), p)), std.simd.f64x2.sub(std.simd.f64x2.splat(-0.5), p))
