@@ -128,8 +128,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   polynomial-and-events signals and delay-free feedback loops are not started.
 - The rest of CB-SPMP (the coupled-operator solver, the folder shape, the oscillator bank)
   and of
-  EXCO (the per-step error bound, the eigenvector solve, pitch hold). Its steps are paced by
-  the poles' speed and the input's slope and halved when they do not settle. Ported and
+  EXCO (the per-step error bound and the eigenvector form of the solve). Its steps are paced
+  by the poles' speed and the input's slope and halved when they do not settle; cell offsets
+  and pitch hold are in. Ported and
   tested in `src/exco.blood`, but not yet used by a module: pole kinds, per-pole frequencies,
   loop sign, direct loop, response mixes, the excitation (a cubic plus edges at their exact
   times, the tick cut at each edge), sampled input, and the way back to samples (each step's

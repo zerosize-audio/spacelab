@@ -16,7 +16,8 @@
 /// What is not: the per-step error bound and what it does to the pace, the eigenvector form of the
 /// linear solve (this one inverts a 4 x 4 matrix per pole and one for the loop), the tables
 /// that shorten the moments of equal steps, the exponential form of `tanh` (the library's is
-/// used past 2.5), capacitor offsets, pitch hold, a stage behind the filter, and the SIMD lanes.
+/// used past 2.5), a stage behind the filter, and the SIMD lanes. Cell offsets and pitch hold
+/// are fields of `Filter` here, not of the circuit.
 namespace spacelab.exco
 
 /// Gauss-Legendre nodes, weights `END = b A^-1` and matrix `a[i * 4 + j]`.
@@ -363,11 +364,17 @@ pub struct Filter {
     mix_prev: [f64; 5]
     loop_in: f64        // the loop's input at the end of the last tick, a starting guess
     max_angle: f64      // steps are cut so that no pole turns further than this, in radians
+    offset: [f64; 4]    // each cell's offset, in units of the headroom: a cell that is not quite balanced
+    pitch_hold: f64     // how much of the sag of a loud filter's pitch is cancelled, 0 to 1
+    square: [f64; 4]    // running means of each cell's input voltage squared, and of it times its current
+    work: [f64; 4]
+    bias_from: [f64; 4] // what pitch hold multiplies each pole's frequency by, at the tick's two ends
+    bias_to: [f64; 4]
     ok: bool            // whether the last step's iteration settled
     steps: u64          // steps the last tick took
 }
 
-pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], mix_prev: LOW_PASS_24, loop_in: 0.0, max_angle: 0.25, ok: true, steps: 0 } }
+pub fn filter(poles: [u8; 4]) -> Filter { Filter { poles: poles, v: [0.0; 4], x_prev: 0.0, w_prev: [0.0; 4], mix_prev: LOW_PASS_24, loop_in: 0.0, max_angle: 0.25, offset: [0.0; 4], pitch_hold: 0.0, square: [0.0; 4], work: [0.0; 4], bias_from: [1.0; 4], bias_to: [1.0; 4], ok: true, steps: 0 } }
 
 /// Whether the loop's input reaches the last pole's output with no capacitor in the way.
 fn direct(poles: [u8; 4]) -> bool {
@@ -541,9 +548,10 @@ fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f6
             if poles[p] == THROUGH { continue }
             let fl: [f64; 4] = [0.0; 4]
             let sl: [f64; 4] = [0.0; 4]
+            let rest = if f.offset[p] == 0.0 { 0.0 } else { tanh(f.offset[p]) }
             for j in 0..4 {
-                let th = tanh((point[j] - vv[p * 4 + j]) / h)
-                fl[j] = wn[p * 4 + j] * h * th
+                let th = tanh((point[j] - vv[p * 4 + j]) / h + f.offset[p])
+                fl[j] = wn[p * 4 + j] * h * (th - rest)
                 sl[j] = wn[p * 4 + j] * (1.0 - th * th)
             }
             let m: [f64; 16] = [0.0; 16]
@@ -623,6 +631,34 @@ fn Filter.advance(mut f: Filter, c: Circuit, xin: [f64; 4], wn: [f64; 16], g: f6
         f.v[p] = acc
     }
     f.loop_in = u0[3]
+    if f.pitch_hold > 0.0 {
+        // What each cell saw in this step, averaged over about two turns of its pole.
+        let b: [f64; 4] = [0.17392742256872692, 0.32607257743127305, 0.32607257743127305, 0.17392742256872692]
+        let point: [f64; 4] = u0
+        for p in 0..4 {
+            if poles[p] == THROUGH { continue }
+            let rest = if f.offset[p] == 0.0 { 0.0 } else { tanh(f.offset[p]) }
+            let turn: f64 = 0.0
+            let square: f64 = 0.0
+            let work: f64 = 0.0
+            for j in 0..4 {
+                let e = point[j] - vv[p * 4 + j]
+                let current = (tanh(e / h + f.offset[p]) - rest) * h
+                turn += b[j] * wn[p * 4 + j]
+                square += b[j] * e * e
+                work += b[j] * e * current
+                point[j] = if poles[p] == HIGH { e } else { vv[p * 4 + j] }
+            }
+            // 1 - exp(-x): two steps count as much as one that is as long as both
+            let x = turn * 0.5 / (2.0 * std.f64.PI)
+            let blend = x * (1.0 - x * (0.5 - x * (1.0 / 6.0 - x / 24.0)))
+            let sq = f.square[p] + blend * (square - f.square[p])
+            let wk = f.work[p] + blend * (work - f.work[p])
+            // nothing is left of a signal this small
+            f.square[p] = if sq < 1.0e-60 { 0.0 } else { sq }
+            f.work[p] = if sq < 1.0e-60 { 0.0 } else { wk }
+        }
+    }
     let out: [f64; 4] = [0.0; 4]
     for j in 0..4 {
         let point: f64 = u0[j]
@@ -695,7 +731,7 @@ fn Filter.pace(f: Filter, ctl: Controls) -> f64 {
     let low: f64 = 0.0
     for p in 0..4 {
         if f.poles[p] == THROUGH { continue }
-        let w = std.f64.max(f.w_prev[p], ctl.pole[p])
+        let w = std.f64.max(f.w_prev[p], ctl.pole[p]) * std.f64.max(f.bias_from[p], f.bias_to[p])
         fastest = std.f64.max(fastest, w)
         if f.poles[p] == LOW {
             lows = lows + 1
@@ -754,11 +790,13 @@ pub fn Filter.walk(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut 
                     let t = from + len * C[j]
                     let x = wave[0] + t * (wave[1] + t * (wave[2] + t * wave[3]))
                     xin[j] = c.input_ceiling * tanh(x / c.input_ceiling)
-                    for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len } }
+                    for p in 0..4 { wn[p * 4 + j] = if f.poles[p] == THROUGH { 0.0 } else { (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * t) * len * (f.bias_from[p] + (f.bias_to[p] - f.bias_from[p]) * t) } }
                     for q in 0..5 { mix[j * 5 + q] = f.mix_prev[q] + (ctl.mix[q] - f.mix_prev[q]) * t }
                 }
                 let v_was = f.v
                 let loop_was = f.loop_in
+                let square_was = f.square
+                let work_was = f.work
                 let y = f.advance(c, xin, wn, g, mix)
                 if f.ok || n > MAX_STEPS / 2 {
                     // settled, or as short as a step gets: it has to do as it is
@@ -768,6 +806,8 @@ pub fn Filter.walk(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut 
                 } else {
                     f.v = v_was
                     f.loop_in = loop_was
+                    f.square = square_was
+                    f.work = work_was
                     i = 2 * i
                     n = 2 * n
                 }
@@ -782,6 +822,17 @@ pub fn Filter.walk(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut 
     f.x_prev = e.value(1.0)
     f.w_prev = ctl.pole
     f.mix_prev = ctl.mix
+    // Pitch hold: a cell's large-signal gain is the mean of its input times its current over the
+    // mean of its input squared, for a sine exactly its describing function. Dividing the
+    // pole's frequency by it cancels the sag.
+    for p in 0..4 {
+        f.bias_from[p] = f.bias_to[p]
+        if f.pitch_hold > 0.0 {
+            let quiet = 2.5e-10 * c.headroom * c.headroom
+            let gain = (f.work[p] + quiet) / (f.square[p] + quiet)
+            f.bias_to[p] = 1.0 + (1.0 / std.f64.clamp(gain, 0.25, 1.0) - 1.0) * f.pitch_hold
+        } else { f.bias_to[p] = 1.0 }
+    }
 }
 
 // ---- from continuous time back to samples --------------------------------------------------
