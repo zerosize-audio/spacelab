@@ -4,7 +4,7 @@
 //
 //   sed -E 's/\.(xy|zw|yzw|rgb)\b/.\1()/g' shaders/cables.metal > build/cables_cpu.h
 //   g++ -O2 -fopenmp -Ibuild tools/trace_preview.cpp -o build/trace_preview
-//   build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts.f32 build/editor_traced.ppm
+//   build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts.f32 build/editor_lamps.f32 build/editor_traced.ppm
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +28,7 @@ struct float4 { float x, y, z, w; float4() : x(0), y(0), z(0), w(0) {} float4(fl
 #define A3(o) float3(a.x o b.x, a.y o b.y, a.z o b.z)
 #define S3(o) float3(a.x o b, a.y o b, a.z o b)
 OPS(float2, A2, S2) OPS(float3, A3, S3)
+static inline float3 &operator+=(float3 &a, float3 b) { a = a + b; return a; }
 static inline float min(float a, float b) { return a < b ? a : b; }
 static inline float max(float a, float b) { return a > b ? a : b; }
 static inline float2 min(float2 a, float2 b) { return float2(min(a.x, b.x), min(a.y, b.y)); }
@@ -63,7 +64,7 @@ template <typename T> struct texture2d {
 #include "cables_cpu.h"
 
 int main(int argc, char **argv) {
-    if (argc < 5) return 2;
+    if (argc < 6) return 2;
     FILE *f = fopen(argv[1], "rb"); if (!f) { printf("FAIL no frame at %s: run the unit tests first\n", argv[1]); return 1; }
     int w, h; if (fscanf(f, "P6 %d %d 255", &w, &h) != 2) return 1; fgetc(f);
     std::vector<unsigned char> in(3 * w * h), out(3 * w * h);
@@ -76,14 +77,18 @@ int main(int argc, char **argv) {
     f = fopen(argv[3], "rb"); if (!f) return 1;
     got = fread(&k, 1, sizeof k, f); fclose(f);
     printf("%d knobs\n", (int)k.head.x);
+    static Lamps lm; memset(&lm, 0, sizeof lm);
+    f = fopen(argv[4], "rb"); if (!f) return 1;
+    got = fread(&lm, 1, sizeof lm, f); fclose(f);
+    printf("%d lamps lit\n", (int)lm.head.x);
     texture2d<float> panel{in.data(), w, h};
     #pragma omp parallel for schedule(dynamic, 8)
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         VOut v; v.uv = float2((x + 0.5f) / w, (y + 0.5f) / h);
-        float4 c = fmain(v, panel, u, k);
+        float4 c = fmain(v, panel, u, k, lm);
         unsigned char *p = out.data() + 3 * (y * w + x);
         p[0] = (unsigned char)(clamp(c.x, 0.0f, 1.0f) * 255.0f + 0.5f); p[1] = (unsigned char)(clamp(c.y, 0.0f, 1.0f) * 255.0f + 0.5f); p[2] = (unsigned char)(clamp(c.z, 0.0f, 1.0f) * 255.0f + 0.5f);
     }
-    f = fopen(argv[4], "wb"); fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
+    f = fopen(argv[5], "wb"); fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(out.data(), 1, out.size(), f); fclose(f);
     return 0;
 }

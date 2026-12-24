@@ -367,7 +367,8 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
             let knobs = Mac.send(st.gpu_posts, Mac.sel(c"contents"))
             if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs), st.editor.big_a != 0 && st.editor.small_a != 0) }
         }
-        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 {
+        st.gpu_lamps = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.LAMPS_BYTES, 0)
+        if st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 || st.gpu_lamps == 0 {
             gpu_close(mut st)
             return 4
         }
@@ -380,6 +381,7 @@ fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
     if std.os.target() is .MacOs {
         if st.gpu_cables != 0 { let _ = Mac.send(st.gpu_cables, Mac.sel(c"release")) }
         if st.gpu_posts != 0 { let _ = Mac.send(st.gpu_posts, Mac.sel(c"release")) }
+        if st.gpu_lamps != 0 { let _ = Mac.send(st.gpu_lamps, Mac.sel(c"release")) }
         if st.gpu_panel != 0 { let _ = Mac.send(st.gpu_panel, Mac.sel(c"release")) }
         if st.gpu_queue != 0 { let _ = Mac.send(st.gpu_queue, Mac.sel(c"release")) }
         if st.gpu_pipeline != 0 { let _ = Mac.send(st.gpu_pipeline, Mac.sel(c"release")) }
@@ -388,6 +390,7 @@ fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
     }
     st.gpu_cables = 0
     st.gpu_posts = 0
+    st.gpu_lamps = 0
     st.gpu_panel = 0
     st.gpu_queue = 0
     st.gpu_pipeline = 0
@@ -407,6 +410,18 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         let list = Mac.send(st.gpu_cables, Mac.sel(c"contents"))
         if list == 0 { return }
         st.editor.cables_into(st.engine.shared, std.ffi.MutPtr<f32>.from_raw(list))
+        // the lamps the frame just composed has lit
+        let lit = Mac.send(st.gpu_lamps, Mac.sel(c"contents"))
+        if lit != 0 {
+            let to = std.ffi.MutPtr<f32>.from_raw(lit)
+            if st.editor.lamps != 0 {
+                let from = std.ffi.Ptr<f32>.from_raw(st.editor.lamps)
+                for i in 0..(spacelab.ui.LAMPS_BYTES / 4) { to.write_at(i, from.read_at(i)) }
+            } else {
+                let none: f64 = 0.0
+                to.write_at(0, none.to_f32())
+            }
+        }
         let pass = Mac.send(Mac.get_class(c"MTLRenderPassDescriptor"), Mac.sel(c"renderPassDescriptor"))
         let colour = Mac.send_u64(Mac.send(pass, Mac.sel(c"colorAttachments")), Mac.sel(c"objectAtIndexedSubscript:"), 0)
         let _ = Mac.send_id(colour, Mac.sel(c"setTexture:"), target)
@@ -419,6 +434,7 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_panel, 0)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_cables, 0, 0)
         let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_posts, 0, 1)
+        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_lamps, 0, 2)
         let _ = Mac.send3(encoder, Mac.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)       // one triangle
         let _ = Mac.send(encoder, Mac.sel(c"endEncoding"))
         if drawable != 0 { let _ = Mac.send_id(commands, Mac.sel(c"presentDrawable:"), drawable) }

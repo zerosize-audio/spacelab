@@ -123,8 +123,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
   are cast by the shader: a ray from the panel toward the light against every knob nearby, plus
   the dimming of the sky close under a knob's edge. A cable's shadow falls on a knob's cap at
-  the cap's height, and a knob shades a cable that passes it. Sockets, switches and the plate
-  itself are still one path-traced picture with their shadows in it. Without Metal the window falls back to the software cables. CI runs the
+  the cap's height, and a knob shades a cable that passes it. The lamps that are lit, the
+  buttons and the route and activity lamps, are lights in the scene: each lights the panel, the
+  knobs' sides and the cables near it in its own colour, and what stands between a lamp and a
+  surface shades it. Sockets, switches and the plate itself are still one path-traced picture
+  with their shadows in it. Without Metal the window falls back to the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
   frame without a window and compares it with the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
@@ -157,10 +160,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   zero and SYNC on, the exact path costs noticeably more than the default patch the speed
   figure below is measured on.
   The softened square edge the spec measured is not modelled.
-- Shading the panel's surfaces in real time. What is traced every frame is visibility and
-  shadow: cables, plugs and knobs. The look of each surface, a knob's cap or the brushed plate,
-  comes from the offline path tracer, and the sockets' and switches' shadows are in the plate's
-  picture.
+- Shading the panel's surfaces under the key light in real time. The key light and the view
+  never move, so that shading is the same in every frame, and the offline path tracer does it
+  better than a shader can: the look of a knob's cap or the brushed plate comes from there, as
+  do the sockets' and switches' shadows. What changes from frame to frame is traced live:
+  cables, plugs, the knobs' shadows and the lamps' light.
 - An editor window on Linux and Windows. Windows is not built at all.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.

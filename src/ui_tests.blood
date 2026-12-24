@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -149,6 +149,8 @@ test "compose a frame from the real assets and write it out" {
             ed.big_a = pba.raw()
             ed.small_a = psa.raw()
         }
+        let plamps = Mem.calloc(std.ffi.CSize.from_u64(LAMPS_BYTES), std.ffi.CSize.from_u64(1))
+        ed.lamps = plamps.raw()
         // First the frame as the traced renderer is given it, cables left out, with the cable list
         // beside it: tools/trace_preview runs the shader over the pair on a CPU.
         ed.traced = 1
@@ -167,6 +169,11 @@ test "compose a frame from the real assets and write it out" {
         for i in 0..TRACE_BYTES { list.push_byte(pl.read_at(i)) }
         let _ = try { std.sys.Fs.write("build/editor_cables.f32", std.bytes.Bytes.into_vec(move list))? } catch { std.sys.IoError { .. } => () }
         Mem.free(pl)
+        // the lamps lit in that frame: the buttons the patch has on, the route and activity lamps
+        let lit = std.bytes.Bytes.with_capacity(LAMPS_BYTES)
+        for i in 0..LAMPS_BYTES { lit.push_byte(plamps.read_at(i)) }
+        let _ = try { std.sys.Fs.write("build/editor_lamps.f32", std.bytes.Bytes.into_vec(move lit))? } catch { std.sys.IoError { .. } => () }
+        assert std.ffi.Ptr<f32>.from_raw(plamps.raw()).read_at(0).to_f64() >= 5.0
         let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
         posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), alone)
         let posts = std.bytes.Bytes.with_capacity(POSTS_BYTES)
@@ -177,6 +184,8 @@ test "compose a frame from the real assets and write it out" {
         ed.traced = 0
         ed.big_a = 0
         ed.small_a = 0
+        ed.lamps = 0
+        Mem.free(plamps)
         Mem.free(pba)
         Mem.free(psa)
         ed.compose(s, live)

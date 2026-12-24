@@ -25,6 +25,11 @@ struct Cables { float4 head; float4 c[514]; };
 // they catch the cables' shadows at their own height and shade the cables that pass them.
 struct Posts { float4 head; float4 p[128]; };
 
+// The lamps that are lit: head.x = how many, then two rows each, xy and brightness, and colour.
+// They are small lights just above the panel: what they reach is lit in their colour, and what
+// stands between them and a surface shades it.
+struct Lamps { float4 head; float4 l[192]; };
+
 constant int SEGMENTS = 14;
 constant float RADIUS = 4.6;
 constant float PLUG = 12.0;
@@ -82,7 +87,7 @@ static float3 capsule_normal(float3 p, float3 a, float3 b) {
 
 // How much of the light a capsule lets through to a ray from ro toward the light: 0 in full
 // shadow, 1 clear, with a penumbra that widens with the distance to the capsule.
-static float light_past(float3 ro, float3 rd, float3 a, float3 b, float r) {
+static float light_within(float3 ro, float3 rd, float3 a, float3 b, float r, float reach) {
     float3 ba = b - a;
     float3 oa = ro - a;
     float baba = dot(ba, ba);
@@ -92,14 +97,65 @@ static float light_past(float3 ro, float3 rd, float3 a, float3 b, float r) {
     float den = max(baba - bard * bard, 1.0e-6);
     float th = clamp((baoa - rdoa * bard) / den, 0.0, 1.0);
     float3 pc = a + th * ba;
-    float t = max(dot(pc - ro, rd), 0.0);
+    float t = clamp(dot(pc - ro, rd), 0.0, reach);
     float d = length(ro + t * rd - pc);
     float soft = 0.8 + 0.055 * t;
     return smoothstep(r - soft, r + soft, d);
 }
 
+static float light_past(float3 ro, float3 rd, float3 a, float3 b, float r) {
+    return light_within(ro, rd, a, b, r, 1.0e9);
+}
+
+// What the lit lamps add at a point with the given normal: each lamp's colour, falling off with
+// the square of the distance and with the angle, where a ray to the lamp passes the knobs and
+// the cables.
+static float3 lamp_light(float3 point, float3 normal, constant Cables &u, constant Posts &k, constant Lamps &m) {
+    float3 sum = float3(0.0);
+    int lamps = int(m.head.x);
+    int cables = int(u.head.x);
+    int posts = int(k.head.x);
+    for (int i = 0; i < lamps; i++) {
+        float4 at = m.l[2 * i];
+        float2 d2 = at.xy - point.xy;
+        if (abs(d2.x) > 70.0 || abs(d2.y) > 70.0) continue;
+        float3 to = float3(at.xy, 7.0) - point;
+        float dist = length(to);
+        float3 dir = to / max(dist, 1.0e-3);
+        float facing = max(dot(normal, dir), 0.0);
+        float strength = at.z * 110.0 * facing / (dist * dist + 40.0) * smoothstep(70.0, 45.0, length(d2));
+        if (strength < 0.002) continue;
+        float seen = 1.0;
+        float3 from = point + normal * 0.6;
+        for (int p = 0; p < posts; p++) {
+            float4 post = k.p[p];
+            float2 off = point.xy - post.xy;
+            if (abs(off.x) > 110.0 || abs(off.y) > 110.0) continue;
+            if (dot(off, off) < post.z * post.z) continue;       // standing on it
+            float3 foot = float3(post.xy, 0.0);
+            seen = min(seen, light_within(from, dir, foot, foot + float3(0.0, 0.0, post.w - post.z * 0.55), post.z * 0.93, dist));
+        }
+        for (int c = 0; c < cables && seen > 0.01; c++) {
+            float4 ends = u.c[2 * c];
+            float4 mid = u.c[2 * c + 1];
+            float2 lo = min(min(ends.xy, ends.zw), mid.xy) - 80.0;
+            float2 hi = max(max(ends.xy, ends.zw), mid.xy) + 80.0;
+            if (point.x < lo.x || point.y < lo.y || point.x > hi.x || point.y > hi.y) continue;
+            float3 prev = on_cable(ends, mid, 0.0);
+            for (int q = 1; q <= SEGMENTS; q++) {
+                float3 next = on_cable(ends, mid, float(q) / float(SEGMENTS));
+                if (distance(prev, point) > RADIUS * 1.5 && distance(next, point) > RADIUS * 1.5)
+                    seen = min(seen, mix(1.0, light_within(from, dir, prev, next, RADIUS, dist), mid.w));
+                prev = next;
+            }
+        }
+        sum += m.l[2 * i + 1].rgb * (strength * seen);
+    }
+    return sum;
+}
+
 // The colour of the panel point under `xy`, or of the cable over it, lit by the key light.
-static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &k) {
+static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &k, constant Lamps &m) {
     float3 light = normalize(u.head.yzw);
     int count = int(u.head.x);
     float3 up = float3(0.0, 0.0, PLUG_HEIGHT);
@@ -193,7 +249,7 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
                 knob_light = min(knob_light, mix(0.80, 1.0, smoothstep(0.0, 7.0, gap)));
             }
         }
-        return base * mix(0.40, 1.0, lit) * knob_light;
+        return base * (mix(0.40, 1.0, lit) * knob_light + lamp_light(point, normal, u, k, m));
     }
     // A knob beside the cable stands in its light.
     for (int i = 0; i < posts; i++) {
@@ -212,17 +268,17 @@ static float3 shade(float2 xy, float3 base, constant Cables &u, constant Posts &
     float diffuse = max(dot(normal, light), 0.0);
     float3 half_way = normalize(light + float3(0.0, 0.0, 1.0));
     float shine = pow(max(dot(normal, half_way), 0.0), 40.0);
-    float3 surface = tint * (0.32 + 0.85 * diffuse * lit) + float3(0.35) * shine * lit;
+    float3 surface = tint * (0.32 + 0.85 * diffuse * lit) + float3(0.35) * shine * lit + (tint + 0.15) * lamp_light(point, normal, u, k, m);
     // What lies under a see-through cable is the panel in that cable's own shadow.
     return mix(base * 0.72, surface, hit_plug > 0.5 ? max(hit_alpha, 0.9) : hit_alpha);
 }
 
-fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]], constant Posts &k [[buffer(1)]]) {
+fragment float4 fmain(VOut in [[stage_in]], texture2d<float> panel [[texture(0)]], constant Cables &u [[buffer(0)]], constant Posts &k [[buffer(1)]], constant Lamps &m [[buffer(2)]]) {
     constexpr sampler smp(filter::linear, address::clamp_to_edge);
     float3 base = panel.sample(smp, in.uv).rgb;
     float2 xy = in.uv * float2(2232.0, 1512.0);
     // Four rays a pixel on a rotated grid, so cable edges are smooth at any window size.
-    float3 sum = shade(xy + float2(-0.375, -0.125), base, u, k) + shade(xy + float2(0.125, -0.375), base, u, k)
-               + shade(xy + float2(0.375, 0.125), base, u, k) + shade(xy + float2(-0.125, 0.375), base, u, k);
+    float3 sum = shade(xy + float2(-0.375, -0.125), base, u, k, m) + shade(xy + float2(0.125, -0.375), base, u, k, m)
+               + shade(xy + float2(0.375, 0.125), base, u, k, m) + shade(xy + float2(-0.125, 0.375), base, u, k, m);
     return float4(sum * 0.25, 1.0);
 }

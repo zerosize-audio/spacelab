@@ -50,6 +50,7 @@ pub struct Editor {
     traced: u64         // 1 while a ray-traced renderer draws the cables over the frame, so compose leaves them out
     big_a: u64          // RGBA strips of the knobs alone, without their shadows, for that renderer; 0 if not there
     small_a: u64
+    lamps: u64          // the lamps that are lit in the frame just composed, LAMPS_BYTES, for that renderer; 0 if not kept
 }
 
 /// What the engine is doing right now, for lamps, meters and displays.
@@ -387,9 +388,31 @@ fn draw_text(fb: std.ffi.MutPtr<u8>, font: u64, x: f64, y: f64, text: [u8], righ
 }
 
 /// A small lamp: dark when `level` is 0, glowing in the given colour as it rises to 1.
-fn lamp(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, level: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+/// Most lamps the traced renderer is told of, and the bytes of the list: a head, then two rows
+/// a lamp: where it is and how bright, and its colour.
+pub const LAMPS_MOST: u64 = 96
+pub const LAMPS_BYTES: u64 = (1 + 2 * 96) * 16
+
+/// Adds a lit lamp to the list at `list`, if one is kept and it has room.
+fn note_lamp(list: u64, x: f64, y: f64, level: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    if list == 0 { return }
+    let count = std.ffi.Ptr<f32>.from_raw(list).read_at(0).to_f64().to_u64()
+    if count >= LAMPS_MOST { return }
+    let buf = std.ffi.MutPtr<f32>.from_raw(list)
+    let at = 4 + count * 8
+    buf.write_at(at, x.to_f32())
+    buf.write_at(at + 1, y.to_f32())
+    buf.write_at(at + 2, level.to_f32())
+    buf.write_at(at + 4, (r / 255.0).to_f32())
+    buf.write_at(at + 5, (g / 255.0).to_f32())
+    buf.write_at(at + 6, (b / 255.0).to_f32())
+    buf.write_at(0, (count + 1).to_f64().to_f32())
+}
+
+fn lamp(list: u64, fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, level: f64, r: f64, g: f64, b: f64) needs { std.Unsafe } {
     let k = std.f64.clamp(level, 0.0, 1.0)
     if k > 0.02 {
+        note_lamp(list, cx, cy, k, r, g, b)
         // glow
         for y in 0..23 {
             for x in 0..23 {
@@ -491,6 +514,10 @@ fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f
 pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {
     if ed.fb == 0 || ed.plate == 0 { return }
     let fb = std.ffi.MutPtr<u8>.from_raw(ed.fb)
+    if ed.lamps != 0 {
+        let none: f64 = 0.0
+        std.ffi.MutPtr<f32>.from_raw(ed.lamps).write_at(0, none.to_f32())
+    }
     let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
     for i in 0..FB_W * FB_H {
         fb.write_at(i * 4, plate.read_at(i * 3))
@@ -519,6 +546,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             disc(fb, x + off, y, 5.0, 232.0, 234.0, 238.0)
         } else if k == 3 && v > 0.5 && i >= spacelab.engine.HEADER_FIRST {
             // A module's header button is smaller: a short red bar.
+            note_lamp(ed.lamps, x, y - 3.0, 0.5, 255.0, 78.0, 62.0)
             for gy in 0..7 {
                 for gx in 0..14 {
                     let dx = std.f64.max(0.0, std.f64.abs(gx.to_f64() - 6.5) - 4.0)
@@ -528,6 +556,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             }
         } else if k == 3 && v > 0.5 {
             // Lit button: red bar with a soft glow.
+            note_lamp(ed.lamps, x, y - 4.0, 1.0, 255.0, 78.0, 62.0)
             for gy in 0..9 {
                 for gx in 0..22 {
                     let dx = std.f64.max(0.0, std.f64.abs(gx.to_f64() - 10.5) - 6.0)
@@ -739,32 +768,32 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     let note_vel = s.params[spacelab.engine.B_APERTURE_NOTE_VEL] > 0.5
     for g in 0..4 {
         let trig = spacelab.engine.I_ARC_TRIG_A + 3 * g
-        if s.patched[trig] == 0 { lamp(fb, spacelab.engine.IN_X[trig] - 21.0, spacelab.engine.IN_Y[trig] - 21.0, 1.0, 255.0, 78.0, 62.0) }
+        if s.patched[trig] == 0 { lamp(ed.lamps, fb, spacelab.engine.IN_X[trig] - 21.0, spacelab.engine.IN_Y[trig] - 21.0, 1.0, 255.0, 78.0, 62.0) }
         let vel = spacelab.engine.I_APERTURE_VEL_A + g
-        if s.patched[vel] == 0 && note_vel { lamp(fb, spacelab.engine.IN_X[vel] - 21.0, spacelab.engine.IN_Y[vel] - 21.0, 1.0, 255.0, 78.0, 62.0) }
+        if s.patched[vel] == 0 && note_vel { lamp(ed.lamps, fb, spacelab.engine.IN_X[vel] - 21.0, spacelab.engine.IN_Y[vel] - 21.0, 1.0, 255.0, 78.0, 62.0) }
     }
     for q in 0..2 {
         let inp = spacelab.engine.I_FLUX_IN_A + 5 * q
-        if s.patched[inp] == 0 { lamp(fb, spacelab.engine.IN_X[inp] - 21.0, spacelab.engine.IN_Y[inp] - 21.0, 1.0, 255.0, 78.0, 62.0) }
+        if s.patched[inp] == 0 { lamp(ed.lamps, fb, spacelab.engine.IN_X[inp] - 21.0, spacelab.engine.IN_Y[inp] - 21.0, 1.0, 255.0, 78.0, 62.0) }
     }
     if s.patched[spacelab.engine.I_DOCK_EXT_IN] == 0 {
-        lamp(fb, spacelab.engine.IN_X[spacelab.engine.I_DOCK_EXT_IN] - 21.0, spacelab.engine.IN_Y[spacelab.engine.I_DOCK_EXT_IN] - 21.0, 1.0, 255.0, 78.0, 62.0)
+        lamp(ed.lamps, fb, spacelab.engine.IN_X[spacelab.engine.I_DOCK_EXT_IN] - 21.0, spacelab.engine.IN_Y[spacelab.engine.I_DOCK_EXT_IN] - 21.0, 1.0, 255.0, 78.0, 62.0)
     }
     // Activity lamps, teal, upper right of an output.
     for g in 0..4 {
         let a = spacelab.engine.O_ARC_OUT_A + 2 * g
-        lamp(fb, spacelab.engine.OUT_X[a] + 21.0, spacelab.engine.OUT_Y[a] - 21.0, live.arc[g], 69.0, 224.0, 216.0)
+        lamp(ed.lamps, fb, spacelab.engine.OUT_X[a] + 21.0, spacelab.engine.OUT_Y[a] - 21.0, live.arc[g], 69.0, 224.0, 216.0)
         let p = spacelab.engine.O_APERTURE_OUT_A + g
-        lamp(fb, spacelab.engine.OUT_X[p] + 21.0, spacelab.engine.OUT_Y[p] - 21.0, live.gate[g], 69.0, 224.0, 216.0)
+        lamp(ed.lamps, fb, spacelab.engine.OUT_X[p] + 21.0, spacelab.engine.OUT_Y[p] - 21.0, live.gate[g], 69.0, 224.0, 216.0)
         let c = spacelab.engine.O_CADENCE_PULSE_A + 2 * g
-        lamp(fb, spacelab.engine.OUT_X[c] + 21.0, spacelab.engine.OUT_Y[c] - 21.0, live.pulse[g], 69.0, 224.0, 216.0)
+        lamp(ed.lamps, fb, spacelab.engine.OUT_X[c] + 21.0, spacelab.engine.OUT_Y[c] - 21.0, live.pulse[g], 69.0, 224.0, 216.0)
     }
     for q in 0..2 {
         let h = spacelab.engine.O_FLUX_HOLD_A + 2 * q
-        lamp(fb, spacelab.engine.OUT_X[h] + 21.0, spacelab.engine.OUT_Y[h] - 21.0, live.hold[q] / 10.0, 69.0, 224.0, 216.0)
+        lamp(ed.lamps, fb, spacelab.engine.OUT_X[h] + 21.0, spacelab.engine.OUT_Y[h] - 21.0, live.hold[q] / 10.0, 69.0, 224.0, 216.0)
     }
     let ag = spacelab.engine.O_VECTOR_ARP_GATE
-    lamp(fb, spacelab.engine.OUT_X[ag] + 21.0, spacelab.engine.OUT_Y[ag] - 21.0, live.arp_gate, 69.0, 224.0, 216.0)
+    lamp(ed.lamps, fb, spacelab.engine.OUT_X[ag] + 21.0, spacelab.engine.OUT_Y[ag] - 21.0, live.arp_gate, 69.0, 224.0, 216.0)
     // DOCK's output meter: thirty segments per channel on a 60 dB scale; teal, amber, then red.
     for c in 0..2 {
         let db = 20.0 * std.f64.log10(std.f64.max(live.meter[c], 1.0e-6))

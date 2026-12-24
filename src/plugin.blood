@@ -44,6 +44,7 @@ pub struct State {
     gpu_panel: u64      // the composed frame as a texture
     gpu_cables: u64     // the cable list as a buffer
     gpu_posts: u64      // the knobs as a buffer
+    gpu_lamps: u64      // the lit lamps as a buffer
     gpu_layer: u64      // the view's Metal layer while the window is open on it
     gpu_scratch: u64    // eight words for out-parameters and regions
     gpu_error: u64      // the system's own words for why the renderer could not start, a C string
@@ -883,6 +884,8 @@ fn release_editor(mut st: State) needs { std.Unsafe, Files } {
     if st.editor.font != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.font)) }
     if st.editor.big_a != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.big_a)) }
     if st.editor.small_a != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.small_a)) }
+    if st.editor.lamps != 0 { Files.free_bytes(std.ffi.MutPtr<u8>.from_raw(st.editor.lamps)) }
+    st.editor.lamps = 0
     st.editor.big_a = 0
     st.editor.small_a = 0
     st.editor.font = 0
@@ -930,6 +933,8 @@ fn attach_dir(mut st: State, dir: [u8]) -> bool needs { std.Unsafe, Files } {
     st.editor.big = load_file(dir, "knob_big.rgb", spacelab.ui.BIG_BYTES)
     st.editor.small = load_file(dir, "knob_small.rgb", spacelab.ui.SMALL_BYTES)
     st.editor.font = load_file(dir, "font.a8", spacelab.ui.FONT_BYTES)
+    let lamps = Files.alloc_bytes(std.ffi.CSize.from_u64(spacelab.ui.LAMPS_BYTES), std.ffi.CSize.from_u64(1))
+    st.editor.lamps = lamps.raw()
     // optional: the knobs alone, for the traced renderer
     st.editor.big_a = load_file(dir, "knob_big_a.rgba", spacelab.ui.BIG_A_BYTES)
     st.editor.small_a = load_file(dir, "knob_small_a.rgba", spacelab.ui.SMALL_A_BYTES)
