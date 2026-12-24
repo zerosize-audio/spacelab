@@ -37,6 +37,14 @@ pub struct Voice {
     hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
     hx_mod: spacelab.cbspmp.Saw    // HELIX's modulation oscillator
     pr_mod: spacelab.cbspmp.Saw    // PRISM's modulation oscillator
+    hx_ring: spacelab.exco.Ring    // their last ticks, as moments on the way to samples
+    pr_ring: spacelab.exco.Ring
+    hx_w: f64                      // their frequency and HELIX's pulse width at the end of the last tick
+    pr_w: f64
+    hx_duty: f64
+    hx_dl: [f64; 16]               // HELIX's plain sine, sixteen ticks late: in step with the projected shapes
+    hx_dn: u64
+    hx_warm: u64                   // ticks the projected path has been fed
     pr_osc: spacelab.cbspmp.Osc    // PRISM's principal oscillator
     pr_dc: [f64; 2]
     pr_pm: f64
@@ -79,6 +87,7 @@ pub struct Shared {
     bus_set: [f64; 20]      // RELAY note buses E..H x (transpose in semitones, fine in cents, velocity curve 0..2, follow bend 0/1, channel 0 = any or 1..16)
     ptab: [f64; 4096]       // PRISM's three scan banks, 1024 values each
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
+    proj: spacelab.exco.Projector  // the kernel that turns a tick's moments into samples
     circuit: spacelab.exco.Circuit // APERTURE's filter circuit
     cad_out: [f64; 8]       // CADENCE outputs this tick
     used: [u8; 87]          // cables leaving each output
@@ -273,6 +282,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
         e.shared.bus_set[b * 5 + 4] = 0.0
     }
     e.shared.cb.build()
+    e.shared.proj = spacelab.exco.projector()
     e.shared.circuit = spacelab.exco.default_circuit()
     // PRISM's three scan banks: material made here from a fixed seed, never from any other
     // source. Each is 1024 values of noise bursts, held steps and silences.
@@ -332,6 +342,14 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.hx_osc = spacelab.cbspmp.blank_osc()
     v.hx_mod = spacelab.cbspmp.blank_saw()
     v.pr_mod = spacelab.cbspmp.blank_saw()
+    v.hx_ring = spacelab.exco.ring()
+    v.pr_ring = spacelab.exco.ring()
+    v.hx_w = 0.0
+    v.pr_w = 0.0
+    v.hx_duty = 0.5
+    v.hx_dl = [0.0; 16]
+    v.hx_dn = 0
+    v.hx_warm = 0
     v.pr_osc = spacelab.cbspmp.blank_osc()
     v.pr_dc = [0.0, 0.0]
     v.pr_pm = 0.0
@@ -920,20 +938,70 @@ fn helix(mut v: Voice, s: Shared) {
     // SYNC: restart the modulation oscillator when the main one wraps (MAIN) or at note-on (NOTE).
     // HARD always restarts; SOFT only in the second half of the cycle, so it locks without the edge.
     let sync = s.params[S_HELIX_SYNC].to_u64()
-    if sync != 0 {
-        let event = if s.params[S_HELIX_SYNC_TO] > 0.5 { v.held == 1 } else { v.hx_p < v.hx_prev }
-        if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
+    let to_note = s.params[S_HELIX_SYNC_TO] > 0.5
+    let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
+    let duty = if shape <= 0.5 { 0.5 } else { 0.5 - 0.48 * (shape - 0.5) * 2.0 }
+    let w_mod = f_mod / s.sr2
+    let m_wave: f64 = 0.0
+    if range == 0 {
+        // In the slow range the plain shapes are used: a band-limited edge rings, which a
+        // control voltage should not.
+        if sync != 0 {
+            let event = if to_note { v.held == 1 } else { v.hx_p < v.hx_prev }
+            if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
+        }
+        let ph = v.hx_mod.phi_end + w_mod
+        v.hx_mod.phi_end = ph - std.f64.floor(ph)
+        m_wave = shape_wave(spacelab.cbspmp.fast_sin_cycles(v.hx_mod.phi_end), shape)
+    } else {
+        // At audio rates a shape with edges, or one that is synced, is projected exactly
+        // (CB-SPMP's exact core): its edges and the main oscillator's sync fall at their true
+        // times inside the tick, and the pulse's width moves across it. A plain sine has no
+        // edges and needs none of that; it is kept sixteen ticks late, in step with the
+        // projection, so the two can change places.
+        if sync != 0 && to_note && v.held == 1 && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
+        let exact = shape > 0.0 || sync != 0
+        let projected: f64 = 0.0
+        if exact {
+            let g = spacelab.cbexact.glide(v.hx_mod.phi_end, v.hx_w, w_mod)
+            let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
+            if sync != 0 && !to_note {
+                events = spacelab.cbexact.sync_events([spacelab.cbexact.leader(v.hx_prev, v.hx_p); 8], 1, 0.0, true)
+                if sync == 1 { events = spacelab.cbexact.soft(events, g) }
+            }
+            let mu: [f64; 16] = [0.0; 16]
+            let end: f64 = 0.0
+            if shape > 0.0 {
+                let width = spacelab.cbexact.ramp(v.hx_duty, duty)
+                end = spacelab.cbexact.project_tick([g; 8], 1, spacelab.cbexact.pulse(width, spacelab.cbexact.level(1.0), true), events, mut mu)
+            }
+            if shape < 0.5 && sync != 0 {
+                // Below the middle of SHAPE the pulse fades to a sine. A synced sine has resets
+                // in it and is projected too; moments add like signals.
+                let sm: [f64; 16] = [0.0; 16]
+                end = spacelab.cbexact.project_tick([g; 8], 1, spacelab.cbexact.sine(), events, mut sm)
+                for d in 0..16 { mu[d] = sm[d] + (mu[d] - sm[d]) * 2.0 * shape }
+            }
+            projected = v.hx_ring.push(s.proj, mu)
+            v.hx_mod.phi_end = end - std.f64.floor(end)
+            if v.hx_warm < 32 { v.hx_warm = v.hx_warm + 1 }
+        } else {
+            let ph = v.hx_mod.phi_end + 0.5 * (v.hx_w + w_mod)
+            v.hx_mod.phi_end = ph - std.f64.floor(ph)
+            v.hx_warm = 0
+        }
+        let late = v.hx_dl[v.hx_dn]
+        v.hx_dl[v.hx_dn] = spacelab.cbspmp.fast_sin_cycles(v.hx_mod.phi_end)
+        v.hx_dn = (v.hx_dn + 1) % 16
+        // The projection takes over once its 32 ticks are full. Without sync the sine in the fade
+        // is the plain one, which is in step with the projected pulse.
+        m_wave = if !exact || v.hx_warm < 32 { late } else if sync != 0 || shape >= 0.5 { projected } else { late + (projected - late) * 2.0 * shape }
     }
     v.hx_prev = v.hx_p
-    let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
-    // The modulation oscillator's square and pulse come from CB-SPMP's saw path, so they do not
-    // alias at audio rates. In the slow range the plain shapes are used: a band-limited edge
-    // rings, which a control voltage should not.
-    let duty = if shape <= 0.5 { 0.5 } else { 0.5 - 0.48 * (shape - 0.5) * 2.0 }
-    let edges = v.hx_mod.tick(s.cb, f_mod / s.sr2, duty)
+    v.hx_w = w_mod
+    v.hx_duty = duty
     v.hx_pm = v.hx_mod.phi_end
     let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
-    let m_wave = if range == 0 { shape_wave(m_sine, shape) } else if shape <= 0.5 { m_sine + (edges.pulse - m_sine) * 2.0 * shape } else { edges.pulse }
     let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
     let fm_in = v.inp[I_HELIX_MAIN_FM] / 5.0 * s.params[K_HELIX_MAIN_FM_AMT] * f_main
     let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
@@ -1011,18 +1079,39 @@ fn prism(mut v: Voice, s: Shared) {
         + (if s.params[B_PRISM_TABLE_A] >= 5.0 { 0.0 } else { v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod })
     let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
     let soft = s.params[B_PRISM_SOFT_SYNC] > 0.5
-    if hard || soft {
-        let event = if s.params[B_PRISM_NOTE_SYNC] > 0.5 { v.held == 1 } else { v.pr_p < v.pr_prev }
-        if event && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
+    let to_note = s.params[B_PRISM_NOTE_SYNC] > 0.5
+    let shape = s.params[S_PRISM_SHAPE].to_u64()
+    let w_mod = f_mod / s.sr2
+    let m: f64 = 0.0
+    if range == 0 {
+        // plain shapes in the slow range
+        if hard || soft {
+            let event = if to_note { v.held == 1 } else { v.pr_p < v.pr_prev }
+            if event && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
+        }
+        let ph = v.pr_mod.phi_end + w_mod
+        v.pr_mod.phi_end = ph - std.f64.floor(ph)
+        let at = v.pr_mod.phi_end
+        m = if shape == 2 { 1.0 - 4.0 * std.f64.abs(at - 0.5) } else if shape == 0 { 2.0 * at - 1.0 } else if at < 0.5 { 1.0 } else { -1.0 }
+    } else {
+        // saw, square and triangle projected exactly, with sync inside the tick
+        if (hard || soft) && to_note && v.held == 1 && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
+        let g = spacelab.cbexact.glide(v.pr_mod.phi_end, v.pr_w, w_mod)
+        let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
+        if (hard || soft) && !to_note {
+            events = spacelab.cbexact.sync_events([spacelab.cbexact.leader(v.pr_prev, v.pr_p); 8], 1, 0.0, true)
+            if !hard { events = spacelab.cbexact.soft(events, g) }
+        }
+        let wave = if shape == 0 { spacelab.cbexact.saw() } else if shape == 2 { spacelab.cbexact.triangle(spacelab.cbexact.level(0.5)) }
+            else { spacelab.cbexact.pulse(spacelab.cbexact.level(0.5), spacelab.cbexact.level(1.0), false) }
+        let mu: [f64; 16] = [0.0; 16]
+        let end = spacelab.cbexact.project_tick([g; 8], 1, wave, events, mut mu)
+        m = v.pr_ring.push(s.proj, mu)
+        v.pr_mod.phi_end = end - std.f64.floor(end)
     }
     v.pr_prev = v.pr_p
-    let shape = s.params[S_PRISM_SHAPE].to_u64()
-    // Saw and square from CB-SPMP's saw path at audio rates; plain shapes in the slow range.
-    let edges = v.pr_mod.tick(s.cb, f_mod / s.sr2, 0.5)
+    v.pr_w = w_mod
     v.pr_pm = v.pr_mod.phi_end
-    let m = if shape == 2 { 1.0 - 4.0 * std.f64.abs(v.pr_pm - 0.5) }
-        else if range == 0 { if shape == 0 { 2.0 * v.pr_pm - 1.0 } else if v.pr_pm < 0.5 { 1.0 } else { -1.0 } }
-        else if shape == 0 { edges.saw } else { edges.pulse }
     let depth = clamp01(s.params[K_PRISM_MOD_DEPTH] + v.inp[I_PRISM_DEPTH_IN] / 10.0 * bip(s.params[K_PRISM_DEPTH_CV]))
     let ta = s.params[B_PRISM_TABLE_A].to_u64()
     let tb = s.params[B_PRISM_TABLE_B].to_u64()

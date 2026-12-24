@@ -134,8 +134,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   output as Legendre moments, projected by a 32-tick kernel).
   Likewise CB-SPMP's exact projection core (`src/cbexact.blood`): phase polynomials, events
   located on them, saw, triangle, pulse with a width and gain that move inside the tick, sine,
-  and hard sync inside the tick, all as moments for the same projector. The modules still use
-  the earlier oscillator and filter paths; moving them over is the next step.
+  and hard sync inside the tick, all as moments for the same projector. HELIX's and PRISM's
+  modulation oscillators run on it in their audio ranges: exact triangle, saw, square and a
+  pulse whose width moves inside the tick, synced to the main oscillator at the instant it
+  wraps. The main oscillators and APERTURE still use the earlier paths. With HELIX's SHAPE off
+  zero and SYNC on, the exact path costs noticeably more than the default patch the speed
+  figure below is measured on.
   The softened square edge the spec measured is not modelled.
 - Kink-exact folding. HELIX's fold curve is fitted to the spectrum targets in
   `docs/module-specs.md` (within 1.7 dB RMS; the recordings behind them were not clean), but

@@ -800,3 +800,37 @@ pub fn Projector.push(mut p: Projector, m: [f64; 16]) -> f64 {
     }
     sum
 }
+
+/// One signal's last 32 ticks of moments, for a `Projector` whose table is shared. It remembers
+/// how many moments each tick has: a tick with no event in it has two or three, and the rest
+/// need not be multiplied.
+@repr(C)
+@derive(Copy)
+pub struct Ring {
+    m: [f64; 512]
+    top: [u8; 32]
+    pos: u64
+}
+
+pub fn ring() -> Ring { Ring { m: [0.0; 512], top: [0; 32], pos: 0 } }
+
+/// Takes a tick's moments and returns the sample at that tick's end, sixteen ticks late.
+pub fn Ring.push(mut r: Ring, p: Projector, m: [f64; 16]) -> f64 {
+    let slot = r.pos % 32
+    let top: u64 = 16
+    // Moments below 1e-14 of a signal of size one are below what a sample can hold.
+    loop {
+        if top == 0 || std.f64.abs(m[top - 1]) > 1.0e-14 { break }
+        top = top - 1
+    }
+    for d in 0..top { r.m[slot * 16 + d] = m[d] }
+    r.top[slot] = top.to_u8()
+    r.pos = (slot + 1) % 32
+    let sum: f64 = 0.0
+    for lag in 0..32 {
+        let at = (r.pos + 63 - lag) & 31
+        let n = r.top[at].to_u64()
+        for d in 0..n { sum += r.m[at * 16 + d] * p.table[lag * 16 + d] }
+    }
+    sum
+}

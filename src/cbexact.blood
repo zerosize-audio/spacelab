@@ -18,6 +18,14 @@ namespace spacelab.cbexact
 const GX: [f64; 16] = [-0.9894009349916499, -0.9445750230732326, -0.8656312023878318, -0.755404408355003, -0.6178762444026438, -0.45801677765722737, -0.2816035507792589, -0.09501250983763744, 0.09501250983763744, 0.2816035507792589, 0.45801677765722737, 0.6178762444026438, 0.755404408355003, 0.8656312023878318, 0.9445750230732326, 0.9894009349916499]
 const GW: [f64; 16] = [0.027152459411754176, 0.062253523938647456, 0.0951585116824926, 0.12462897125553407, 0.1495959888165767, 0.16915651939500265, 0.18260341504492364, 0.18945061045506864, 0.18945061045506864, 0.18260341504492364, 0.16915651939500265, 0.1495959888165767, 0.12462897125553407, 0.0951585116824926, 0.062253523938647456, 0.027152459411754176]
 
+/// The six-point rule, for stretches so short that the waveform hardly turns.
+const HX: [f64; 6] = [-0.9324695142031519, -0.6612093864662645, -0.2386191860831969, 0.2386191860831969, 0.6612093864662645, 0.9324695142031519]
+const HW: [f64; 6] = [0.17132449237917027, 0.3607615730481387, 0.46791393457269104, 0.46791393457269104, 0.3607615730481387, 0.17132449237917027]
+
+/// The Legendre recurrence `P_(d+1) = GROW[d] x P_d - KEEP[d] P_(d-1)`.
+const GROW: [f64; 16] = [1.0, 1.5, 1.6666666666666667, 1.75, 1.8, 1.8333333333333333, 1.8571428571428572, 1.875, 1.8888888888888888, 1.9, 1.9090909090909092, 1.9166666666666667, 1.9230769230769231, 1.9285714285714286, 1.9333333333333333, 1.9375]
+const KEEP: [f64; 16] = [0.0, 0.5, 0.6666666666666666, 0.75, 0.8, 0.8333333333333334, 0.8571428571428571, 0.875, 0.8888888888888888, 0.9, 0.9090909090909091, 0.9166666666666666, 0.9230769230769231, 0.9285714285714286, 0.9333333333333333, 0.9375]
+
 /// A phase polynomial on the part `[a, a + 1 / inv_l]` of a tick: `phi(u) = sum c[k] s^k` with
 /// `s = (u - a) inv_l`, in cycles. It may run backwards.
 @repr(C)
@@ -260,7 +268,9 @@ fn poly_piece(mut mu: [f64; 16], a: f64, b: f64, f: [f64; 16], len: u64, a0: f64
         if k % 2 == 0 { even[k] = 2.0 * hp / (k + 1).to_f64() }
         hp = hp * h
     }
-    for d in 0..16 {
+    // Over the whole tick a polynomial has no moments at or above its own length.
+    let moments: u64 = if a == 0.0 && b == 1.0 { len } else { 16 }
+    for d in 0..moments {
         let acc: f64 = 0.0
         for i in 0..(d + 1) {
             if here[i] != 0.0 {
@@ -270,15 +280,30 @@ fn poly_piece(mut mu: [f64; 16], a: f64, b: f64, f: [f64; 16], len: u64, a0: f64
             }
         }
         mu[d] += acc
-        let n = d.to_f64()
         let next: [f64; 16] = [0.0; 16]
-        for i in 0..16 {
+        for i in 0..std.num.min(d + 2, 16) {
             let lower = if i > 0 { here[i - 1] } else { 0.0 }
-            next[i] = ((2.0 * n + 1.0) * (x0 * here[i] + 2.0 * lower) - n * below[i]) / (n + 1.0)
+            next[i] = GROW[d] * (x0 * here[i] + 2.0 * lower) - KEEP[d] * below[i]
         }
         below = here
         here = next
     }
+}
+
+/// Whether a control keeps one value across the tick.
+fn steady(p: PhasePoly) -> bool {
+    for q in 1..8 { if p.c[q] != 0.0 { return false } }
+    true
+}
+
+/// How many of the first `most` coefficients are in use.
+fn used(f: [f64; 16], most: u64) -> u64 {
+    let n: u64 = most
+    loop {
+        if n <= 1 || f[n - 1] != 0.0 { break }
+        n = n - 1
+    }
+    n
 }
 
 /// The waveform between two events: `k` is the cycle it is in and `first` whether it is on the
@@ -290,23 +315,26 @@ fn wave_at(kind: u8, g: PhasePoly, ctl: PhasePoly, k: f64, first: bool, u: f64) 
     if first { -1.0 + 2.0 * x / s } else { 1.0 - 2.0 * (x - s) / (1.0 - s) }
 }
 
-/// 16-point Gauss-Legendre on parts of at most a quarter cycle.
+/// Gauss-Legendre on parts of at most a quarter cycle: sixteen points, or six where a part
+/// covers less than 0.07 of a cycle, which leaves nothing above the tenth moment worth keeping.
 fn smooth(mut mu: [f64; 16], a: f64, b: f64, rate: f64, kind: u8, g: PhasePoly, ctl: PhasePoly, k: f64, first: bool) {
     let parts = std.num.clamp(std.f64.ceil(rate * (b - a) / 0.25).to_u64(), 1, 512)
     let step = (b - a) / parts.to_f64()
+    let short = rate * step <= 0.07
+    let points: u64 = if short { 6 } else { 16 }
+    let moments: u64 = if short { 10 } else { 16 }
     for i in 0..parts {
         let c = a + (i.to_f64() + 0.5) * step
         let h = 0.5 * step
-        for q in 0..16 {
-            let u = c + h * GX[q]
-            let wf = h * GW[q] * wave_at(kind, g, ctl, k, first, u)
+        for q in 0..points {
+            let u = c + h * (if short { HX[q] } else { GX[q] })
+            let wf = h * (if short { HW[q] } else { GW[q] }) * wave_at(kind, g, ctl, k, first, u)
             let x = 2.0 * u - 1.0
             let below: f64 = 0.0
             let here: f64 = 1.0
-            for d in 0..16 {
+            for d in 0..moments {
                 mu[d] += wf * here
-                let n = d.to_f64()
-                let next = ((2.0 * n + 1.0) * x * here - n * below) / (n + 1.0)
+                let next = GROW[d] * x * here - KEEP[d] * below
                 below = here
                 here = next
             }
@@ -323,8 +351,9 @@ fn max_rate(g: PhasePoly, a: f64, b: f64) -> f64 {
 fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]) {
     if b - a <= 0.0 { return }
     // the controls on the piece's own part of the tick
-    let ctl = shape.ctl.on_domain(g.a, g.inv_l)
-    let gain = shape.gain.on_domain(g.a, g.inv_l)
+    let whole = g.a == 0.0 && g.inv_l == 1.0
+    let ctl = if whole { shape.ctl } else { shape.ctl.on_domain(g.a, g.inv_l) }
+    let gain = if whole { shape.gain } else { shape.gain.on_domain(g.a, g.inv_l) }
     let br = Cuts { u: [0.0; 64], n: 0 }
     br.push(a)
     if shape.kind != SINE { level_crossings(g, a, b, mut br) }
@@ -346,7 +375,7 @@ fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]
             let f: [f64; 16] = [0.0; 16]
             for q in 0..8 { f[q] = 2.0 * g.c[q] }
             f[0] = f[0] - (2.0 * k + 1.0)
-            poly_piece(mut mu, pa, pb, f, 8, g.a, g.inv_l)
+            poly_piece(mut mu, pa, pb, f, used(f, 8), g.a, g.inv_l)
         } else if shape.kind == PULSE {
             let high = pm - k < ctl.eval(mid)
             let lvl: [f64; 8] = [0.0; 8]
@@ -358,7 +387,15 @@ fn project_segment(g: PhasePoly, shape: Shape, a: f64, b: f64, mut mu: [f64; 16]
             }
             let f: [f64; 16] = [0.0; 16]
             for i in 0..8 { for j in 0..8 { f[i + j] += lvl[i] * gain.c[j] } }
-            poly_piece(mut mu, pa, pb, f, 15, g.a, g.inv_l)
+            poly_piece(mut mu, pa, pb, f, used(f, 15), g.a, g.inv_l)
+        } else if shape.kind == TRIANGLE && steady(ctl) {
+            // A corner that stays put leaves straight lines in the phase: closed form.
+            let corner = ctl.c[0]
+            let slope = if pm - k < corner { 2.0 / corner } else { -2.0 / (1.0 - corner) }
+            let f: [f64; 16] = [0.0; 16]
+            for q in 0..8 { f[q] = slope * g.c[q] }
+            f[0] = f[0] - slope * k + (if pm - k < corner { -1.0 } else { 1.0 - slope * corner })
+            poly_piece(mut mu, pa, pb, f, used(f, 8), g.a, g.inv_l)
         } else if shape.kind == TRIANGLE {
             smooth(mut mu, pa, pb, max_rate(g, pa, pb) + 1.0, TRIANGLE, g, ctl, k, pm - k < ctl.eval(mid))
         } else {
@@ -429,4 +466,34 @@ pub fn sync_events(leader: [PhasePoly; 8], n: u64, init: f64, rising_only: bool)
         }
     }
     out
+}
+
+/// Drops the sync events at which the follower, running on `g`, is still in the first half of
+/// its cycle: a soft sync locks without cutting a cycle short there.
+pub fn soft(sync: Sync, g: PhasePoly) -> Sync {
+    let out = no_sync()
+    for i in 0..sync.n {
+        let ph = g.eval(sync.u[i])
+        if ph - std.f64.floor(ph) > 0.5 {
+            out.u[out.n] = sync.u[i]
+            out.phi[out.n] = sync.phi[i]
+            out.n = out.n + 1
+        }
+    }
+    out
+}
+
+/// A phase that starts at `phi` and whose frequency moves in a straight line from `w0` to `w1`
+/// cycles a tick.
+pub fn glide(phi: f64, w0: f64, w1: f64) -> PhasePoly { unit([phi, w0, 0.5 * (w1 - w0), 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+/// A control that moves in a straight line across the tick.
+pub fn ramp(from: f64, to: f64) -> PhasePoly { unit([from, to - from, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+/// The leader's phase over its last tick, from where it stood (`from`, `to`: both wrapped) by
+/// the shorter way round.
+pub fn leader(from: f64, to: f64) -> PhasePoly {
+    let d = to - from
+    let step = d - std.f64.floor(d + 0.5)
+    unit([from, step, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 }
