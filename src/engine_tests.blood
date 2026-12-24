@@ -5,7 +5,7 @@ fn fresh(mut e: Engine) { e.init(48000.0) }
 
 fn blank() -> Engine {
     let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_saw(), pr_mod: spacelab.cbspmp.blank_saw(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), hx_w: 0.0, pr_w: 0.0, hx_duty: 0.5, hx_dl: [0.0; 16], hx_dn: 0, hx_warm: 0, pr_osc: spacelab.cbspmp.blank_osc(), pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
-        pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 32], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
+        pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 48], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
         shared: Shared { sr2: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
@@ -730,5 +730,40 @@ test "PRISM's two-lane shaping gives what the one-at-a-time shaping gives, every
                 assert std.f64.abs(std.simd.f64x2.lane(got, 1) - shaping(side, choice, b)) < 1.0e-13
             }
         }
+    }
+}
+
+/// The level of the tone at `hz` in `x`, sampled at 96 kHz, under a Hann window.
+fn tone(x: [f64], hz: f64) -> f64 {
+    let n = x.len()
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for k in 0..n {
+        let win = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * k.to_f64() / n.to_f64())
+        let a = 2.0 * std.f64.PI * hz * k.to_f64() / 96000.0
+        re += x[k] * win * std.f64.cos(a)
+        im += x[k] * win * std.f64.sin(a)
+    }
+    std.f64.hypot(re, im)
+}
+
+test "the frequency shifter leaves the unwanted sideband 55 dB down, at 40 Hz as at 2 kHz" {
+    let e = blank()
+    fresh(mut e)
+    e.shared.params[K_SIDEBAND_SHIFT] = 0.75        // half way up: 5000 * 0.5^3 = 625 Hz
+    let fs: [f64; 2] = [40.0, 2000.0]
+    for which in 0..2 {
+        let f = fs[which]
+        let y: [f64; 48000] = [0.0; 48000]
+        for n in 0..72000u64 {
+            e.voices[0].inp[I_SIDEBAND_SIG_IN] = 5.0 * std.f64.sin(2.0 * std.f64.PI * f * n.to_f64() / 96000.0)
+            sideband(mut e.voices[0], e.shared)
+            if n >= 24000 { y[n - 24000] = e.voices[0].out[O_SIDEBAND_UP_1] }
+        }
+        // UP is the input moved up by the shift, and nothing is left where DOWN would be
+        let wanted = tone(y, f + 625.0)
+        let other = tone(y, std.f64.abs(f - 625.0))
+        assert wanted > 1000.0
+        assert other / wanted < 0.0018
     }
 }

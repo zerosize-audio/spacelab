@@ -100,9 +100,14 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   Not taken up: delaying HELIX's main wave to line up with its modulator (a fixed 83 µs
   between a carrier and what modulates it is a phase offset, and it would add latency); an
   anti-derivative form of the limiter (at the output rate it costs about 1 dB at 10 kHz).
+  - SIDEBAND's frequency shifter has a new all-pass pair, six sections a side, designed for
+    the doubled rate. The unwanted sideband is 60 dB down from 20 Hz upward by design, and a
+    test holds it under 55 dB down at 40 Hz and at 2 kHz; with the old pair at this rate it
+    was 37 dB down at 40 to 85 Hz and 15 dB down below 40 Hz. Writing that test showed that
+    UP and DOWN were the wrong way round: UP moved the input down. They are now as labelled,
+    so a preset that used either output sounds different.
   Left as plans: the main oscillators on the exact-event path, the coupled solver for sync
-  with FM in the same tick, band-limiting what feeds SIDEBAND's multiplier, and redesigning
-  its all-pass pair for the doubled rate (its 90 degrees now starts near 170 Hz, not 85).
+  with FM in the same tick, and band-limiting what feeds SIDEBAND's multiplier.
 - Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all sixty-four slots, and

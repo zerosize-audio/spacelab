@@ -56,7 +56,7 @@ pub struct Voice {
     fx_slew: [f64; 2]
     fx_trig: [f64; 2]
     svf: [f64; 4]
-    sb_ap: [f64; 32]
+    sb_ap: [f64; 48]
     sb_z: f64
     sb_ph: f64
     sb_car: f64
@@ -370,7 +370,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
         v.arc_trig[i] = 0.0
         v.arc_end[i] = 0
     }
-    for i in 0..32 { v.sb_ap[i] = 0.0 }
+    for i in 0..48 { v.sb_ap[i] = 0.0 }
     v.sb_z = 0.0
     v.sb_ph = 0.0
     v.sb_car = 0.0
@@ -1282,30 +1282,25 @@ fn flux(mut v: Voice, s: Shared) {
     }
 }
 
-@inline
-fn allpass(mut v: Voice, slot: u64, c: f64, x: f64) -> f64 {
-    // y[n] = c * (x[n] + y[n-2]) - x[n-2]; state: x1, x2, y1, y2
-    let y = c * (x + v.sb_ap[slot + 3]) - v.sb_ap[slot + 1]
-    v.sb_ap[slot + 1] = v.sb_ap[slot]
-    v.sb_ap[slot] = x
-    v.sb_ap[slot + 3] = v.sb_ap[slot + 2]
-    v.sb_ap[slot + 2] = y
-    y
-}
-
 /// SIDEBAND: frequency shifter (two all-pass chains 90 degrees apart) and balanced modulator.
 @inline
 fn sideband(mut v: Voice, s: Shared) {
     let x = v.inp[I_SIDEBAND_SIG_IN] / 5.0
     // The two chains are the two lanes: stage by stage, chain A's section beside chain B's.
     let through = std.simd.f64x2.splat(x)
-    let coef: [f64; 8] = [0.47940086, 0.16175850, 0.87621849, 0.73302893, 0.97659758, 0.94534970, 0.99749927, 0.99059915]
-    for stage in 0..4 {
+    // Six sections a side, designed for the doubled rate the engine runs at: the two chains
+    // stay 90 degrees apart, to within what leaves the unwanted sideband 60 dB down, from
+    // 20 Hz to within 20 Hz of half that rate. (The four-section pair this replaces was laid
+    // out in fractions of the sample rate, so at the doubled rate it left the unwanted
+    // sideband 37 dB down at 40 to 85 Hz and 15 dB down below 40 Hz.)
+    let coef: [f64; 12] = [0.3204245542, 0.0962676363, 0.7351622912, 0.5556679918, 0.9184685833, 0.8507051219,
+        0.9767896893, 0.9562598228, 0.9937595622, 0.9878168259, 0.9991447171, 0.9970720811]
+    for stage in 0..6 {
         let at = 4 * stage
         // y[n] = c * (x[n] + y[n-2]) - x[n-2]; state: x1, x2, y1, y2
-        let y = std.simd.f64x2.sub(std.simd.f64x2.mul(std.simd.f64x2.load_slice(coef, 2 * stage), std.simd.f64x2.add(through, std.simd.f64x2.from_array([v.sb_ap[at + 3], v.sb_ap[at + 19]]))), std.simd.f64x2.from_array([v.sb_ap[at + 1], v.sb_ap[at + 17]]))
+        let y = std.simd.f64x2.sub(std.simd.f64x2.mul(std.simd.f64x2.load_slice(coef, 2 * stage), std.simd.f64x2.add(through, std.simd.f64x2.from_array([v.sb_ap[at + 3], v.sb_ap[at + 27]]))), std.simd.f64x2.from_array([v.sb_ap[at + 1], v.sb_ap[at + 25]]))
         for lane in 0..2 {
-            let o = at + 16 * lane
+            let o = at + 24 * lane
             v.sb_ap[o + 1] = v.sb_ap[o]
             v.sb_ap[o] = std.simd.f64x2.lane(through, lane)
             v.sb_ap[o + 3] = v.sb_ap[o + 2]
@@ -1326,8 +1321,10 @@ fn sideband(mut v: Voice, s: Shared) {
     let quad = spacelab.cbspmp.fast_sin_cycles2(v.sb_ph + 0.25, v.sb_ph)
     let c = if ext_ref { v.inp[I_SIDEBAND_REF_IN] / 5.0 } else { std.simd.f64x2.lane(quad, 0) }
     let sn = if ext_ref { 0.0 } else { std.simd.f64x2.lane(quad, 1) }
-    let up = 5.0 * (i_part * c - q_part * sn)
-    let down = 5.0 * (i_part * c + q_part * sn)
+    // The delayed chain trails the other by a quarter cycle, so adding the crossed products
+    // moves the input up and taking them away moves it down.
+    let up = 5.0 * (i_part * c + q_part * sn)
+    let down = 5.0 * (i_part * c - q_part * sn)
     v.out[O_SIDEBAND_UP_1] = up
     v.out[O_SIDEBAND_UP_2] = up
     v.out[O_SIDEBAND_DOWN_1] = down
