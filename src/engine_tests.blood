@@ -568,16 +568,27 @@ fn answers_keys(first: u64, last: u64) {
     }
 }
 
-test "played presets 1 to 5 answer the keys" { answers_keys(0, 5) }
-test "played presets 6 to 10 answer the keys" { answers_keys(5, 10) }
-test "played presets 11 to 15 answer the keys" { answers_keys(10, 15) }
-test "played presets 16 to 20 answer the keys" { answers_keys(15, 20) }
-test "played presets 21 to 25 answer the keys" { answers_keys(20, 25) }
-test "self-playing presets 26 to 30 sound by themselves" { hears_itself(25, 30) }
-test "self-playing presets 31 to 35 sound by themselves" { hears_itself(30, 35) }
-test "self-playing presets 36 to 40 sound by themselves" { hears_itself(35, 40) }
-test "self-playing presets 41 to 45 sound by themselves" { hears_itself(40, 45) }
-test "self-playing presets 46 to 50 sound by themselves" { hears_itself(45, 50) }
+// Two or three presets a test: a test has thirty seconds, and a slow CI machine needs the room.
+test "played presets 1 to 3 answer the keys" { answers_keys(0, 3) }
+test "played presets 4 to 5 answer the keys" { answers_keys(3, 5) }
+test "played presets 6 to 8 answer the keys" { answers_keys(5, 8) }
+test "played presets 9 to 10 answer the keys" { answers_keys(8, 10) }
+test "played presets 11 to 13 answer the keys" { answers_keys(10, 13) }
+test "played presets 14 to 15 answer the keys" { answers_keys(13, 15) }
+test "played presets 16 to 18 answer the keys" { answers_keys(15, 18) }
+test "played presets 19 to 20 answer the keys" { answers_keys(18, 20) }
+test "played presets 21 to 23 answer the keys" { answers_keys(20, 23) }
+test "played presets 24 to 25 answer the keys" { answers_keys(23, 25) }
+test "self-playing presets 26 to 28 sound by themselves" { hears_itself(25, 28) }
+test "self-playing presets 29 to 30 sound by themselves" { hears_itself(28, 30) }
+test "self-playing presets 31 to 33 sound by themselves" { hears_itself(30, 33) }
+test "self-playing presets 34 to 35 sound by themselves" { hears_itself(33, 35) }
+test "self-playing presets 36 to 38 sound by themselves" { hears_itself(35, 38) }
+test "self-playing presets 39 to 40 sound by themselves" { hears_itself(38, 40) }
+test "self-playing presets 41 to 43 sound by themselves" { hears_itself(40, 43) }
+test "self-playing presets 44 to 45 sound by themselves" { hears_itself(43, 45) }
+test "self-playing presets 46 to 48 sound by themselves" { hears_itself(45, 48) }
+test "self-playing presets 49 to 50 sound by themselves" { hears_itself(48, 50) }
 
 test "every factory slot is named and the engine starts on the first" {
     let e = blank()
