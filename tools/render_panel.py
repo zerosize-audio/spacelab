@@ -488,15 +488,30 @@ TICKL = simple('tickl', lambda bm: box(bm, 0, 0, 0.12, 1.7, 6.0, 0.24, 0), [M['i
 SCREW = simple('screw', lambda bm: (lathe(bm, [(9.2, 0), (9.2, 1.2), (8.6, 2.2), (6.8, 3.1), (3.5, 3.6), (0, 3.7)], 0, 40), box(bm, 0, 0, 3.55, 10.5, 1.9, 0.5, 1), box(bm, 0, 0, 3.55, 1.9, 10.5, 0.5, 1), box(bm, 0, 0, 3.6, 3.4, 3.4, 0.5, 1, math.radians(45))), [M['steel'], M['black']])
 
 
-def text(s, x, y, size, m, align='CENTER', font=FB, z=0.22, spacing=1.06):
+LEGEND = float(os.environ.get('LEGEND', 1.27))      # how much larger the small legends are set than first drawn
+
+def fit(lb, nominal, cw, per):
+    """A small legend's size and its squeeze along the line, so that it is LEGEND times as tall
+    and still stays inside its cell `cw` wide (`per` is its width a letter at `nominal`)."""
+    size = nominal * LEGEND
+    natural = len(lb) * per * LEGEND
+    if natural <= cw: return size, 1.0
+    squeeze = cw / natural
+    if squeeze < 0.80: size *= squeeze / 0.80; squeeze = 0.80
+    return size, squeeze
+
+def text(s, x, y, size, m, align='CENTER', font=FB, z=0.22, spacing=1.06, squeeze=1.0, small=False):
     if os.environ.get('PLATE') and (m is M['val'] or m is M['scr_t'] or m is M['scr_w']): return None
     # Small legends are set a size larger and in the full-black ink, so they hold up at 100% scale.
     if size <= 9.5 and m is M['mute']: size = size * 1.13; m = M['ivory']
+    if small: size = size * LEGEND
     cu = bpy.data.curves.new('t', 'FONT')
     cu.body = s; cu.font = font; cu.size = size; cu.align_x = align; cu.align_y = 'CENTER'
     cu.space_character = spacing; cu.extrude = 0.0
     cu.materials.append(m)
-    return add('t', cu, x, y, z)
+    o = add('t', cu, x, y, z)
+    if squeeze != 1.0: o.scale = (squeeze, 1.0, 1.0)
+    return o
 
 
 def slab(x0, y0, x1, y1, z0, z1, m, bevel=0.0, name='slab'):
@@ -551,9 +566,9 @@ for ri, row in enumerate(ROWS):
         slab(mx + w - 56, my + 16, mx + w - 30, my + 30, 0, 0.5, M['black'], 0.2, 'well')
         add('btn', simple('hbtn', lambda bm: box(bm, 0, 0, 1.4, 22, 10.5, 2.8, 0), [M['off']]), mx + w - 43, my + 23, 0.3)
         slab(mx + w - 48, my + 19, mx + w - 38, my + 21.5, 2.9, 3.4, M['glass'] if PLATE else M['lit_a'], 0.0, 'bled')
-        text('RECALL', mx + w - 62, my + 23, 7.8, M['mute'], 'RIGHT', FB, spacing=1.08)
+        text('RECALL', mx + w - 62, my + 23, 7.8, M['mute'], 'RIGHT', FB, spacing=1.08, small=True)
         text(d['name'], mx + 30, my + 23, 17, M['ivory'], 'LEFT', FB, spacing=1.3)
-        if d['id'] in SUB: text(SUB[d['id']], mx + 30 + len(d['name']) * 16.2 + 14, my + 24, 9.0, M['mute'], 'LEFT', FB, spacing=1.14)
+        if d['id'] in SUB: text(SUB[d['id']], mx + 30 + len(d['name']) * 16.2 + 14, my + 24, 9.0, M['mute'], 'LEFT', FB, spacing=1.14, small=True)
         slab(mx + 22, my + 35.6, mx + w - 22, my + 36.6, 0, 0.2, M['ivory'], name='rule')
         y = HEAD
         ch = content_h(d); fz = min(1.0, BUD / float(ch))
@@ -569,10 +584,11 @@ for ri, row in enumerate(ROWS):
                 rr = s / 2 + (6.6 if q_ % 5 == 0 else 5.6)
                 add('tick', TICKL if q_ % 5 == 0 else TICK, cx + rr * math.sin(a), cy - rr * math.cos(a), 0, -a)
             lb = k['label'].upper()
-            text(lb, cx, cy + s / 2 + 15.2, 10.0 if len(lb) * 6.4 < cw else max(7.6, 10.0 * cw / (len(lb) * 6.5)), M['ivory'], font=FB, spacing=1.06)
+            _fs, _sq = fit(lb, 10.0, cw, 6.4)
+            text(lb, cx, cy + s / 2 + 15.7, _fs, M['ivory'], font=FB, spacing=1.06, squeeze=_sq)
         def d_switch(k, cx, ytop):
             ps = k.get('positions', ['OFF', 'ON']); p = min(int(k.get('pos', 0)), len(ps) - 1)
-            text(k['label'].upper(), cx - 44, ytop + 13.5, 9.0, M['mute'], 'LEFT', FB, spacing=1.08)
+            text(k['label'].upper(), cx - 44, ytop + 12.5, 9.0, M['mute'], 'LEFT', FB, spacing=1.08, small=True, squeeze=0.9)
             text(str(ps[p]).upper(), cx - 44, ytop + 27.5, 9.0, M['val'], 'LEFT', FB, spacing=1.08)
             tp = 1 if len(ps) == 1 else (0 if p == 0 else 2 if p == len(ps) - 1 else 1)
             add('tog', TOG[tp], cx + 30, ytop + 21).scale = (1.3, 1.3, 1.3)
@@ -582,24 +598,25 @@ for ri, row in enumerate(ROWS):
             slab(cx - 6, ytop + 7, cx + 6, ytop + 10, 3.3, 3.8, M['lit_a'] if (k.get('lit') and not PLATE) else M['glass'], 0.0, 'bled')
             bpos[(d['id'], k['label'])] = (cx, ytop + 12.5)
             lb = k['label'].upper()
-            text(lb, cx, ytop + 31, 8.4 if len(lb) * 5.5 < cw else max(6.6, 8.4 * cw / (len(lb) * 5.6)), M['ivory'], font=FB, spacing=1.05)
+            _fs, _sq = fit(lb, 8.4, cw, 5.5)
+            text(lb, cx, ytop + 32, _fs, M['ivory'], font=FB, spacing=1.05, squeeze=_sq)
         def d_jack(j, cx, ytop, cw, i):
             cy = ytop + 23
             isaud = j['label'] in AUD.get(d['id'], ())
             jl[d['id']].append((j['label'], j.get('dir', 'in'), cx, cy, isaud))
             add('jack', MINI if isaud else BAN['t' if is_timing(j['label']) else (1 if j.get('dir') == 'out' else 0)], cx, cy, 0, (i * 0.37) % 1.0)
             lb = j['label'].upper()
-            fs = 8.6 if len(lb) * 5.6 < cw - 3 else max(6.6, 8.6 * (cw - 3) / (len(lb) * 5.6))
+            fs, _sq = fit(lb, 8.6, cw - 3, 5.6)
             if j.get('dir') == 'out':
-                hw = min(cw / 2 - 0.8, fs * 0.36 * len(lb) + 3.5)
-                slab(cx - hw, cy + 23.6, cx + hw, cy + 34.4, 0, 0.18, M['ivory'], 0.0, 'plate')
-                text(lb, cx, cy + 29.0, fs, M['ink'], font=FB, z=0.45, spacing=1.04)
+                hw = min(cw / 2 - 0.8, fs * _sq * 0.36 * len(lb) + 3.5)
+                slab(cx - hw, cy + 23.2, cx + hw, cy + 36.4, 0, 0.18, M['ivory'], 0.0, 'plate')
+                text(lb, cx, cy + 29.8, fs, M['ink'], font=FB, z=0.45, spacing=1.04, squeeze=_sq)
             else:
-                text(lb, cx, cy + 29.0, fs, M['ivory'], font=FB, spacing=1.04)
+                text(lb, cx, cy + 29.8, fs, M['ivory'], font=FB, spacing=1.04, squeeze=_sq)
         for si, sec in enumerate(d['sections']):
             if si: y += gap
-            text(sec['title'].upper(), mx + 22, my + y + 10, 9.2, M['ivory'], 'LEFT', FB, spacing=1.18)
-            tw = 22 + len(sec['title']) * 7.2 + 10
+            text(sec['title'].upper(), mx + 22, my + y + 10, 9.2, M['ivory'], 'LEFT', FB, spacing=1.18, small=True)
+            tw = 22 + len(sec['title']) * 7.2 * LEGEND + 10
             slab(mx + tw, my + y + 9.7, mx + w - 22, my + y + 10.3, 0, 0.2, M['mute'], name='rule')
             y += 18 * fz
             for r in sec['rows']:

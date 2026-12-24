@@ -156,9 +156,9 @@ static float3 lamp_light(float3 point, float3 normal, constant Cables &u, consta
 }
 
 // The aluminium's brightness.
-constant float BRIGHT = 1.27;
+constant float BRIGHT = 2.2;
 // How much of the fine grain's lean is kept.
-constant float GRAIN = 0.5;
+constant float GRAIN = 1.0;
 
 // The brightness of the room in a direction: a soft dome, brightest overhead and on the side the
 // key light stands, so that a domed cap or a sloped wall shows a gradient across it.
@@ -187,9 +187,9 @@ static float3 lit_surface(float3 colour, float4 shape, float3 light, float sun, 
     float facing = max(dot(n, light), 0.0);
     float3 half_way = normalize(light + view);
     float gloss = pow(max(dot(n, half_way), 0.0), mix(180.0, 5.0, rough)) * mix(1.6, 0.22, rough);
-    float sheen = (0.012 + 0.085 * facing * facing * sun) * (1.0 - metal);   // the soft light a dark matte cap gives back
-    float3 lin = matte * (0.46 * open * sky(n, light) + 0.80 * facing * sun)
-               + mirror * (open * sky(back, light) * mix(1.05, 0.80, rough) + gloss * sun)
+    float sheen = (0.004 + 0.030 * facing * facing * sun) * (1.0 - metal);   // the soft light a dark matte cap gives back
+    float3 lin = matte * (0.30 * open * sky(n, light) + 0.56 * facing * sun)
+               + mirror * (open * sky(back, light) * mix(1.05, 0.80, rough) * mix(0.25, 0.76, metal) + gloss * sun)
                + float3(sheen * mix(0.5, 1.0, open))
                + albedo * lamps;
     // brushed aluminium, neither bare polished metal nor paint, is shown brighter by BRIGHT

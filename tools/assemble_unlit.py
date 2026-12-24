@@ -26,20 +26,36 @@ for g in ('albedo', 'normal', 'props'):
         for x in range(0, W, TW):
             whole.paste(Image.open(os.path.join(src, 'plate_%s_%d_%d.png' % (g, x, y))).convert('RGB'), (x, y))
     plate[g] = whole
-# The passes are rendered with few samples, so the plate's grain comes out far coarser than it is.
-# Keep edges (legends, sockets) and put back a part of the grain, drawn out along the brushing.
-def calm(im, keep, sharp=False):
+# The passes are rendered with few samples, so the plate's grain comes out as coarse noise. Take
+# it out, keeping edges (legends, sockets), and give the bare aluminium a fine brushed grain of
+# its own: hairlines a pixel tall along the brushing, in its colour and in the way it faces.
+def calm(im, sharp=False):
     a = np.asarray(im.convert('RGB'))
-    smooth = cv2.bilateralFilter(cv2.bilateralFilter(a, 9, 34, 4), 9, 26, 4)
-    grain = cv2.GaussianBlur(a.astype(np.int16) - smooth, (0, 0), sigmaX=2.2, sigmaY=0.6)
-    grain[np.abs(a.astype(np.int16) - smooth).max(2) > 40] = 0
-    out = np.clip(smooth + keep * grain, 0, 255).astype(np.uint8)
+    out = cv2.bilateralFilter(cv2.bilateralFilter(a, 9, 40, 5), 11, 30, 6)
     if sharp:       # legends and other dark print stay as rendered, with the pixel around them
         ink = cv2.dilate((a.min(2) < 150).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         out[ink] = a[ink]
     return out
-Image.fromarray(calm(plate['albedo'], 0.55, True)).save(os.path.join(out, 'plate_albedo.png'))
-shape = shape_of(Image.fromarray(calm(plate['normal'], 0.5)), plate['props'])
+
+def hairlines(seed, along, across):
+    n = np.random.default_rng(seed).standard_normal((H, W)).astype(np.float32)
+    n = cv2.GaussianBlur(n, (0, 0), sigmaX=along, sigmaY=across)
+    return n / n.std()
+
+albedo = calm(plate['albedo'], True)
+props = np.asarray(plate['props'].convert('RGB'))
+normal = calm(plate['normal'])
+# bare aluminium: about half metallic, light, and facing up
+bare = (np.abs(props[..., 0].astype(int) - 115) < 30) & (albedo.min(2) > 150) & (np.abs(normal[..., :2].astype(int) - 128).max(2) < 24)
+bare = cv2.erode(bare.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+fine = 0.75 * hairlines(7, 7.0, 0.42) + 0.25 * hairlines(8, 1.2, 0.42)
+albedo = albedo.astype(np.float32)
+albedo[bare] += (2.6 * fine)[bare][:, None]
+normal = normal.astype(np.float32)
+normal[..., 0][bare] = 128 + (1.0 * hairlines(9, 3.0, 0.45))[bare]
+normal[..., 1][bare] = 128 + (3.4 * fine)[bare]
+Image.fromarray(np.clip(albedo, 0, 255).astype(np.uint8)).save(os.path.join(out, 'plate_albedo.png'))
+shape = shape_of(Image.fromarray(np.clip(normal, 0, 255).astype(np.uint8)), plate['props'])
 Image.fromarray(shape, 'RGBA').save(os.path.join(out, 'plate_shape.png'))
 
 for size, caps in (('big', ('plain', 'rate', 'timbre')), ('small', ('plain', 'rate', 'timbre', 'amount'))):

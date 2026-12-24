@@ -324,3 +324,11 @@ test "compose the unlit frame and its shape for a renderer that shades the panel
         Mem.free(pk)
     } }
 }
+
+test "the case strip's display is the preset browser: its halves step back and forward" {
+    let back = hit_test(BROWSER_X0 + 20.0, 23.0)
+    let on = hit_test(BROWSER_X1 - 20.0, 23.0)
+    assert back.kind == 1 && back.id == spacelab.engine.B_RELAY_PREV
+    assert on.kind == 1 && on.id == spacelab.engine.B_RELAY_NEXT
+    assert hit_test(BROWSER_X0 - 30.0, 23.0).kind == 0
+}

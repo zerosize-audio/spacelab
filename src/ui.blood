@@ -110,7 +110,17 @@ fn Editor.push(mut ed: Editor, kind: u64, a: u64, b: u64, v: f64) {
     }
 }
 
+/// The case strip's display, upper right: the preset browser. Its left half steps to the previous
+/// preset and its right half to the next, as RELAY's PREV and NEXT buttons do.
+pub const BROWSER_X0: f64 = 1902.0
+pub const BROWSER_X1: f64 = 2202.0
+pub const BROWSER_Y0: f64 = 7.0
+pub const BROWSER_Y1: f64 = 39.0
+
 pub fn hit_test(x: f64, y: f64) -> Hit {
+    if x >= BROWSER_X0 && x <= BROWSER_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 {
+        return Hit { kind: 1, id: if x < (BROWSER_X0 + BROWSER_X1) / 2.0 { spacelab.engine.B_RELAY_PREV } else { spacelab.engine.B_RELAY_NEXT } }
+    }
     for i in 0..spacelab.engine.NP {
         let dx = x - spacelab.engine.PARAM_X[i]
         let dy = y - spacelab.engine.PARAM_Y[i]
@@ -839,7 +849,13 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     let strip: [u8; 16] = [0; 16]
     let sn_at = put(mut strip, 0, "SLOT ")
     let sn = put_2(mut strip, sn_at, live.slot + 1)
-    draw_text(fb, ed.font, FB_W.to_f64() - 316.0, 23.0, strip[0..sn], false, 69.0, 224.0, 216.0)
+    // The preset browser: an arrow at each end, the slot's number and the preset's name between.
+    let over_prev = ed.hover == 1 && ed.hover_id == spacelab.engine.B_RELAY_PREV && ed.mx >= BROWSER_X0 && ed.my <= BROWSER_Y1
+    let over_next = ed.hover == 1 && ed.hover_id == spacelab.engine.B_RELAY_NEXT && ed.mx >= BROWSER_X0 && ed.my <= BROWSER_Y1
+    draw_text(fb, ed.font, BROWSER_X0 + 10.0, 23.0, "<", false, if over_prev { 255.0 } else { 69.0 }, if over_prev { 255.0 } else { 224.0 }, if over_prev { 255.0 } else { 216.0 })
+    draw_text(fb, ed.font, BROWSER_X1 - 10.0, 23.0, ">", true, if over_next { 255.0 } else { 69.0 }, if over_next { 255.0 } else { 224.0 }, if over_next { 255.0 } else { 216.0 })
+    draw_text(fb, ed.font, BROWSER_X0 + 34.0, 23.0, strip[0..sn], false, 69.0, 224.0, 216.0)
+    draw_text(fb, ed.font, BROWSER_X1 - 34.0, 23.0, if live.slot_factory { spacelab.engine.slot_name(live.slot) } else if live.slot_used { "STORED" } else { "EMPTY" }, true, 243.0, 237.0, 220.0)
     // Route lamps, red, upper left of an input an internal route is feeding.
     let note_vel = s.params[spacelab.engine.B_APERTURE_NOTE_VEL] > 0.5
     for g in 0..4 {

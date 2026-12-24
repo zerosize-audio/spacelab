@@ -80,7 +80,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - State: every control, every cable, sixty-four preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
-- Fifty factory presets in sixty-four slots. Slots 1 to 25 are played from the keys (folded
+- Fifty factory presets in sixty-four slots. To change preset, click the display at the upper
+  right of the case: its left half steps to the previous preset and its right half to the next,
+  and it shows the slot's number and the preset's name. RELAY's PREV and NEXT buttons do the
+  same, its PRESET knob picks a slot and RECALL loads it. Slots 1 to 25 are played from the keys (folded
   basses and leads, FM bells, wavetable pads, shifted and ring-modulated voices, layers, noise)
   and slots 26 to 50 play by themselves (sequences, two-sequencer patterns, random walks, drones,
   cycling envelopes). A preset holds the controls, the cables and CADENCE's sequences. Tests
