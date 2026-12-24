@@ -2,7 +2,8 @@
 // cables over it every frame: primary rays straight down onto the panel and its knobs, each
 // cable a chain of capsules lifted above them, and a shadow ray from every visible point toward
 // the key light. Cables cast soft shadows on the panel, on the knobs' caps at their height and
-// on each other, and the knobs shade the cables that pass them.
+// on each other, and the knobs shade the cables that pass them. A plug is a body of revolution
+// met at its own height: a knurled nut, a moulded barrel and a strain relief, each shading the next.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -84,6 +85,34 @@ static float3 capsule_normal(float3 p, float3 a, float3 b) {
     float3 pa = p - a;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1.0e-6), 0.0, 1.0);
     return normalize(pa - h * ba);
+}
+
+// A plug seen from above is a body of revolution: a knurled metal nut against the panel, the
+// moulded barrel with a rounded shoulder and a grip groove in its top, and the strain relief
+// the cable leaves by. Returns the height at radius r, its slope, and the part: 0 nut,
+// 1 barrel, 2 strain relief.
+constant float NUT_TOP = 3.6;
+constant float BARREL = 9.6;
+constant float BOOT = 5.4;
+constant float BOOT_TOP = 21.0;
+static float3 plug_shape(float r) {
+    if (r > 10.4) {
+        if (r > 11.2) return float3(NUT_TOP - 2.0 * (r - 11.2), -2.0, 0.0);
+        return float3(NUT_TOP, 0.0, 0.0);
+    }
+    if (r > BARREL) return float3(mix(12.8, NUT_TOP, (r - BARREL) / 0.8), -11.5, 1.0);
+    if (r > 7.4) {
+        float x = r - 7.4;
+        float y = sqrt(max(2.2 * 2.2 - x * x, 0.0));
+        return float3(12.8 + y, -x / max(y, 0.3), 1.0);
+    }
+    if (r > BOOT) {
+        float x = (r - 6.4) / 0.45;
+        float g = exp(-x * x);
+        return float3(PLUG_HEIGHT - 0.5 * g, 0.5 * g * 2.0 * x / 0.45, 1.0);
+    }
+    if (r > 4.4) return float3(mix(BOOT_TOP, PLUG_HEIGHT, r - 4.4), -6.0, 2.0);
+    return float3(BOOT_TOP + 0.6 * (1.0 - r * r / 19.36), -1.2 * r / 19.36, 2.0);
 }
 
 // How much of the light a capsule lets through to a ray from ro toward the light: 0 in full
@@ -232,9 +261,12 @@ static float3 shade(float2 xy, float3 base, float flat, float4 shape, constant C
         // The plugs: a short barrel standing in each socket.
         float3 pa = float3(ends.xy, 0.0);
         float3 pb = float3(ends.zw, 0.0);
-        float t1 = hit_capsule(ro, rd, pa, pa + up, PLUG);
+        // (the ray comes straight down, so it meets a plug at the height of its shape there)
+        float r1 = length(xy - pa.xy);
+        float t1 = r1 < PLUG ? ro.z - plug_shape(r1).x : -1.0;
         if (t1 > 0.0 && t1 < best) { best = t1; hit_a = pa; hit_b = pa + up; hit_kind = mid.z; hit_alpha = mid.w; hit_plug = 1.0; }
-        float t2 = hit_capsule(ro, rd, pb, pb + up, PLUG);
+        float r2 = length(xy - pb.xy);
+        float t2 = r2 < PLUG ? ro.z - plug_shape(r2).x : -1.0;
         if (t2 > 0.0 && t2 < best) { best = t2; hit_a = pb; hit_b = pb + up; hit_kind = mid.z; hit_alpha = mid.w; hit_plug = 1.0; }
     }
 
@@ -251,6 +283,17 @@ static float3 shade(float2 xy, float3 base, float flat, float4 shape, constant C
     }
     float3 point = on_surface ? ro + best * rd : float3(xy, ground);
     float3 normal = on_surface ? capsule_normal(point, hit_a, hit_b) : float3(0.0, 0.0, 1.0);
+    float part = 0.0;
+    if (hit_plug > 0.5) {
+        float2 d = xy - hit_a.xy;
+        float r = max(length(d), 1.0e-4);
+        float3 sh = plug_shape(r);
+        part = sh.z;
+        float2 out = d / r;
+        normal = normalize(float3(-sh.y * out, 1.0));
+        // the nut's knurling: fine teeth round its rim
+        if (part < 0.5) normal = normalize(normal + float3(-out.y, out.x, 0.0) * 0.55 * sin(22.0 * atan2(d.y, d.x)));
+    }
 
     // Shadow ray from the visible point toward the light, against every cable and plug.
     float lit = 1.0;
@@ -331,13 +374,37 @@ static float3 shade(float2 xy, float3 base, float flat, float4 shape, constant C
         float3 foot = float3(post.xy, 0.0);
         lit = min(lit, mix(1.0, light_past(so, light, foot, foot + float3(0.0, 0.0, post.w - post.z * 0.3), post.z), 0.85));
     }
+    if (hit_plug > 0.5) {
+        // the plug's own parts shade each other: the strain relief the barrel's top, the barrel the nut
+        float3 centre = float3(hit_a.xy, 0.0);
+        if (part < 1.5) lit = min(lit, light_within(so, light, centre + float3(0.0, 0.0, PLUG_HEIGHT + 1.0), centre + float3(0.0, 0.0, BOOT_TOP - 4.0), BOOT - 0.4, 60.0));
+        if (part < 0.5) lit = min(lit, light_within(so, light, centre + float3(0.0, 0.0, NUT_TOP), centre + float3(0.0, 0.0, NUT_TOP + 0.4), BARREL - 0.2, 60.0));
+    }
     float3 tint = hit_kind < 0.5 ? float3(0.275, 0.286, 0.314) : (hit_kind < 1.5 ? float3(0.149, 0.557, 0.588) : float3(0.784, 0.196, 0.165));
-    // A plug is the cable's colour at its skirt and dark at its crown.
-    if (hit_plug > 0.5) tint = mix(tint, float3(0.10, 0.10, 0.11), smoothstep(0.35, 0.75, normal.z));
     float diffuse = max(dot(normal, light), 0.0);
     float3 half_way = normalize(light + float3(0.0, 0.0, 1.0));
-    float shine = pow(max(dot(normal, half_way), 0.0), 40.0);
-    float3 surface = tint * (0.32 + 0.85 * diffuse * lit) + float3(0.35) * shine * lit + (tint + 0.15) * lamp_light(point, normal, u, k, m);
+    float ndh = max(dot(normal, half_way), 0.0);
+    float3 glow = lamp_light(point, normal, u, k, m);
+    float3 surface = tint * (0.32 + 0.85 * diffuse * lit) + float3(0.35) * pow(ndh, 40.0) * lit + (tint + 0.15) * glow;
+    if (hit_plug > 0.5) {
+        float r = length(xy - hit_a.xy);
+        if (part < 0.5) {
+            // plated metal: it shows the room more than its own colour, bright toward the light
+            float3 metal = float3(0.70, 0.71, 0.73);
+            float room = 0.30 + 0.55 * smoothstep(-0.7, 0.9, dot(normal, light));
+            float under = mix(0.55, 1.0, smoothstep(BARREL + 0.8, BARREL + 2.0, r));     // close under the barrel
+            surface = metal * (room * under * mix(0.6, 1.0, lit)) + float3(0.9) * pow(ndh, 90.0) * lit + (metal + 0.15) * glow;
+        } else if (part < 1.5) {
+            // moulded plastic in the cable's colour, glossy, darker where the strain relief stands on it
+            float under = mix(0.6, 1.0, smoothstep(BOOT, BOOT + 1.4, r));
+            float groove = 1.0 - 0.35 * exp(-(r - 6.4) * (r - 6.4) / 0.2);
+            surface = tint * (0.30 + 0.80 * diffuse * lit) * under * groove + float3(0.55) * pow(ndh, 70.0) * lit + (tint + 0.15) * glow;
+        } else {
+            // the strain relief: the same colour, darker and soft
+            float3 rubber = tint * 0.55;
+            surface = rubber * (0.34 + 0.80 * diffuse * lit) + float3(0.10) * pow(ndh, 14.0) * lit + (rubber + 0.10) * glow;
+        }
+    }
     // What lies under a see-through cable is the panel in that cable's own shadow.
     return mix(base * 0.72, surface, hit_plug > 0.5 ? max(hit_alpha, 0.9) : hit_alpha);
 }
