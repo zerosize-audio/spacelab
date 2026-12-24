@@ -6,7 +6,7 @@
   <key>CFBundleIdentifier</key><string>audio.zerosize.spacelab</string>
   <key>CFBundleName</key><string>SpaceLab</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.4</string>
-  <key>CFBundleVersion</key><string>0.1.4</string>
+  <key>CFBundleShortVersionString</key><string>0.1.5</string>
+  <key>CFBundleVersion</key><string>0.1.5</string>
 </dict>
 </plist>

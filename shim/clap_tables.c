@@ -47,7 +47,7 @@ static const char *const spl_features[] = {"instrument", "synthesizer", "stereo"
 
 static const descriptor_t spl_descriptor = {
     SPL_CLAP_VERSION, "audio.zerosize.spacelab", "SpaceLab", "Zerosize Audio", "https://zerosize.dev",
-    "", "", "0.1.4", "Patchable modular synthesizer", spl_features};
+    "", "", "0.1.5", "Patchable modular synthesizer", spl_features};
 
 static fn *const spl_audio_ports[] = {spl_audio_ports_count, spl_audio_ports_get};
 static fn *const spl_note_ports[] = {spl_note_ports_count, spl_note_ports_get};
