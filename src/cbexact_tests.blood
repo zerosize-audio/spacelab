@@ -182,3 +182,62 @@ test "a clock run for a million ticks keeps its pitch" {
     assert std.f64.abs(turns - 123456.0) < 0.5
     assert std.f64.abs(k.phi - 0.789) < 1.0e-9
 }
+
+fn held(base: [f64; 2], cross: [f64; 2], own: [f64; 2]) -> Pair {
+    Pair { base_from: base, base_to: base, cross_from: cross, cross_to: cross, own_from: own, own_to: own }
+}
+
+test "an uncoupled pair is two clocks" {
+    let o = coupled(0.1, 0.7)
+    let n = held([0.11, 0.37], [0.0; 2], [0.0; 2])
+    let g = o.piece(n, 0.0, 1.0)
+    assert std.f64.abs(g[0].eval(0.5) - 0.155) < 1.0e-15
+    assert std.f64.abs(o.y[0] - 0.21) < 1.0e-15 && std.f64.abs(o.y[1] - 1.07) < 1.0e-15
+    assert o.passes <= 2
+    o.wrap()
+    assert std.f64.abs(o.y[1] - 0.07) < 1.0e-14
+}
+
+test "an oscillator that modulates itself keeps its exact period" {
+    // y' = a + c sin(2 pi y) takes 1 / sqrt(a^2 - c^2) ticks a cycle: 25 ticks for 0.05 and 0.03.
+    let o = coupled(0.2, 0.0)
+    let n = held([0.05, 0.0], [0.0; 2], [0.03, 0.0])
+    let turns: f64 = 0.0
+    for t in 0..25 {
+        let _ = o.piece(n, 0.0, 1.0)
+        turns += std.f64.floor(o.y[0])
+        o.wrap()
+    }
+    assert turns == 1.0
+    assert std.f64.abs(o.y[0] - 0.2) < 1.0e-12
+}
+
+test "a pair in a tight ring is the same in one piece a tick as in four" {
+    // Each modulates the other by more than its own frequency: the phases run back and forth.
+    let n = held([0.031, 0.047], [0.09, -0.07], [0.01, 0.0])
+    let whole = coupled(0.0, 0.25)
+    let parts = coupled(0.0, 0.25)
+    for t in 0..200 {
+        let _ = whole.piece(n, 0.0, 1.0)
+        whole.wrap()
+        for q in 0..4 { let _ = parts.piece(n, q.to_f64() / 4.0, (q + 1).to_f64() / 4.0) }
+        parts.wrap()
+        assert whole.passes < 24
+    }
+    assert std.f64.abs(whole.y[0] - parts.y[0]) < 1.0e-10 && std.f64.abs(whole.y[1] - parts.y[1]) < 1.0e-10
+}
+
+test "a feedback pair's phase polynomial feeds the projection" {
+    // The polynomials a piece returns are the phases themselves: the saw on one of them has no
+    // more than its own harmonics' worth of energy and nothing that is not a number.
+    let n = held([0.04, 0.06], [0.02, 0.03], [0.0; 2])
+    let o = coupled(0.0, 0.0)
+    let mu: [f64; 16] = [0.0; 16]
+    for t in 0..300 {
+        let g = o.piece(n, 0.0, 1.0)
+        o.wrap()
+        let _ = project_tick([g[0]; 8], 1, saw(), no_sync(), mut mu)
+        for d in 0..16 { assert mu[d] == mu[d] }
+        assert std.f64.abs(mu[0]) <= 1.0
+    }
+}

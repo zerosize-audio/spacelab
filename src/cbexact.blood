@@ -10,8 +10,10 @@
 /// `spacelab.exco.Projector` turns into samples.
 ///
 /// Ported: phase polynomials, event location, saw, triangle, pulse and sine, hard sync inside
-/// the tick, the phase clock and the cutting of a tick at control breakpoints. Not ported: the
-/// folder shape (SpaceLab's fold is its own curve), the coupled-operator solver, the weighted and mixed saw projections, and the SIMD
+/// the tick, the phase clock, the cutting of a tick at control breakpoints, and the collocation
+/// solver for coupled oscillators, here for a feedback pair with its matrix worked out by hand
+/// where the original takes any network as a function. Not ported: the folder shape (SpaceLab's
+/// fold is its own curve; its corners are found in cbspmp.blood), the weighted and mixed saw projections, and the SIMD
 /// kernels; here nothing allocates and the event lists are fixed arrays.
 namespace spacelab.cbexact
 
@@ -567,4 +569,178 @@ pub fn spans(n_sub: u64, breaks: [f64; 16], nb: u64) -> Cuts {
     }
     out.n = kept
     out
+}
+
+// ---- coupled oscillators ---------------------------------------------------------------------
+
+/// `STAGE_A[i * 7 + j]`: the integral from 0 to stage i of the j-th Lagrange basis polynomial.
+const STAGE_A: [f64; 49] = [0.032371241542217426, -0.01145101728318387, 0.007633203872423545, -0.005133733563225345, 0.003175058773685638, -0.0016068190370461058, 0.000458109523749453, 0.07004354137872608, 0.06992634787231916, -0.016590006578847773, 0.009349622783443333, -0.005397091931896138, 0.0026458438667300373, -0.0007438501901719236, 0.062153935787349866, 0.152005522057831, 0.09545751262627973, -0.018375244215451836, 0.008712562598475183, -0.003953580158810438, 0.0010767156156279167, 0.0663329286176847, 0.13359576922388228, 0.2077018807659708, 0.10448979591836735, -0.01678685551341131, 0.006256926520756045, -0.001590445533249854, 0.06366576746880694, 0.14380627590344877, 0.1822024626540843, 0.22735483605218654, 0.09545751262627973, -0.012152826313192658, 0.002588547297084982, 0.06548633327460678, 0.1372068518779083, 0.1963121171844556, 0.19962996905329136, 0.20750503183140726, 0.06992634787231916, -0.005301058294291229, 0.06428437356068539, 0.14145951478168445, 0.18773996647887384, 0.21411332539996003, 0.18328182138013593, 0.1513037130278222, 0.032371241542217426]
+
+/// Two oscillators that modulate each other's and their own frequency with no delay: a
+/// feedback pair. In cycles a tick,
+/// `y0' = base[0] + cross[0] sin(2 pi y1) + own[0] sin(2 pi y0)` and the same with 0 and 1
+/// changed round. Every coefficient moves in a straight line across the tick: `from` at its
+/// start, `to` at its end.
+@repr(C)
+@derive(Copy)
+pub struct Pair {
+    base_from: [f64; 2]
+    base_to: [f64; 2]
+    cross_from: [f64; 2]
+    cross_to: [f64; 2]
+    own_from: [f64; 2]
+    own_to: [f64; 2]
+}
+
+/// The pair's slopes at tick time `u` in the state `y`, and how they change with the state:
+/// `[y0', y1', d y0'/d y0, d y0'/d y1, d y1'/d y0, d y1'/d y1]`.
+fn Pair.field(n: Pair, u: f64, y: [f64; 2]) -> [f64; 6] {
+    let tau = 2.0 * std.f64.PI
+    let s0 = std.f64.sin(tau * y[0])
+    let s1 = std.f64.sin(tau * y[1])
+    let c0 = std.f64.cos(tau * y[0])
+    let c1 = std.f64.cos(tau * y[1])
+    let b0 = n.base_from[0] + (n.base_to[0] - n.base_from[0]) * u
+    let b1 = n.base_from[1] + (n.base_to[1] - n.base_from[1]) * u
+    let x0 = n.cross_from[0] + (n.cross_to[0] - n.cross_from[0]) * u
+    let x1 = n.cross_from[1] + (n.cross_to[1] - n.cross_from[1]) * u
+    let o0 = n.own_from[0] + (n.own_to[0] - n.own_from[0]) * u
+    let o1 = n.own_from[1] + (n.own_to[1] - n.own_from[1]) * u
+    [b0 + x0 * s1 + o0 * s0, b1 + x1 * s0 + o1 * s1, tau * o0 * c0, tau * x0 * c1, tau * x1 * c0, tau * o1 * c1]
+}
+
+/// Solves the 14 linear equations `m x = b` in place: elimination with the largest pivot of each
+/// column. `m` is by rows.
+fn solve14(mut m: [f64; 196], mut b: [f64; 14]) {
+    for col in 0..14 {
+        let best: u64 = col
+        for r in (col + 1)..14 { if std.f64.abs(m[r * 14 + col]) > std.f64.abs(m[best * 14 + col]) { best = r } }
+        if best != col {
+            for q in 0..14 {
+                let t = m[col * 14 + q]
+                m[col * 14 + q] = m[best * 14 + q]
+                m[best * 14 + q] = t
+            }
+            let t = b[col]
+            b[col] = b[best]
+            b[best] = t
+        }
+        let pivot = m[col * 14 + col]
+        if pivot == 0.0 { continue }
+        for r in (col + 1)..14 {
+            let f = m[r * 14 + col] / pivot
+            if f != 0.0 {
+                for q in col..14 { m[r * 14 + q] = m[r * 14 + q] - f * m[col * 14 + q] }
+                b[r] = b[r] - f * b[col]
+            }
+        }
+    }
+    for q in 0..14 {
+        let row = 13 - q
+        let acc: f64 = b[row]
+        for k in (row + 1)..14 { acc = acc - m[row * 14 + k] * b[k] }
+        b[row] = if m[row * 14 + row] != 0.0 { acc / m[row * 14 + row] } else { 0.0 }
+    }
+}
+
+/// The two phases of a feedback pair, wrapped at each tick's end.
+@repr(C)
+@derive(Copy)
+pub struct Coupled {
+    y: [f64; 2]
+    passes: u64         // Newton passes the last piece took
+}
+
+pub fn coupled(y0: f64, y1: f64) -> Coupled { Coupled { y: [y0, y1], passes: 0 } }
+
+/// One piece `[a, b]` of the tick by seven-stage Gauss-Legendre collocation: the solution on the
+/// piece is the polynomial of degree 7 whose slope is the pair's own at the seven stages. It is
+/// of order 14 at the piece's end, and its two components are the piece's phase polynomials. The
+/// stage equations are solved by Newton's method with the exact matrix at each pass.
+/// Returns the two polynomials; the state moves to the piece's end, not wrapped.
+pub fn Coupled.piece(mut o: Coupled, n: Pair, a: f64, b: f64) -> [PhasePoly; 2] {
+    let len = b - a
+    // stage slopes k[i * 2 + v], starting along the tangent at the piece's start
+    let k: [f64; 14] = [0.0; 14]
+    let f0 = n.field(a, o.y)
+    for i in 0..7 {
+        let f = n.field(a + len * STAGE[i], [o.y[0] + len * STAGE[i] * f0[0], o.y[1] + len * STAGE[i] * f0[1]])
+        k[i * 2] = f[0]
+        k[i * 2 + 1] = f[1]
+    }
+    o.passes = 0
+    let prev: f64 = 1.0e300
+    let prev_rho: f64 = 1.0e300
+    for pass in 0..24 {
+        o.passes = pass + 1
+        // The stage states. The mean slope enters as STAGE[i] times it, without the weights'
+        // rounding; the weights see only the variation.
+        let ys: [f64; 14] = [0.0; 14]
+        for v in 0..2 {
+            let mean: f64 = 0.0
+            for j in 0..7 { mean += k[j * 2 + v] }
+            mean = mean / 7.0
+            for i in 0..7 {
+                let acc: f64 = STAGE[i] * mean
+                for j in 0..7 { acc += STAGE_A[i * 7 + j] * (k[j * 2 + v] - mean) }
+                ys[i * 2 + v] = o.y[v] + len * acc
+            }
+        }
+        // residual k - f(y(k)) and the matrix I - len (A x J_i)
+        let g: [f64; 14] = [0.0; 14]
+        let m: [f64; 196] = [0.0; 196]
+        for i in 0..7 {
+            let f = n.field(a + len * STAGE[i], [ys[i * 2], ys[i * 2 + 1]])
+            g[i * 2] = k[i * 2] - f[0]
+            g[i * 2 + 1] = k[i * 2 + 1] - f[1]
+            for j in 0..7 {
+                let aij = len * STAGE_A[i * 7 + j]
+                m[(i * 2) * 14 + j * 2] = -f[2] * aij
+                m[(i * 2) * 14 + j * 2 + 1] = -f[3] * aij
+                m[(i * 2 + 1) * 14 + j * 2] = -f[4] * aij
+                m[(i * 2 + 1) * 14 + j * 2 + 1] = -f[5] * aij
+            }
+            m[(i * 2) * 14 + i * 2] += 1.0
+            m[(i * 2 + 1) * 14 + i * 2 + 1] += 1.0
+        }
+        solve14(mut m, mut g)
+        let step: f64 = 0.0
+        let size: f64 = 0.0
+        for q in 0..14 {
+            k[q] = k[q] - g[q]
+            step = std.f64.max(step, std.f64.abs(g[q]))
+            size = std.f64.max(size, std.f64.abs(k[q]))
+        }
+        // Settled: a slope error of `tol` moves a piece's phase by under two roundings of its
+        // length. Or as good as settled: contracting fast enough that what is left is below
+        // that, or no longer contracting at the rounding floor of the slopes themselves.
+        let tol = 4.0 * 2.220446049250313e-16 * (size + 1.0 / 64.0)
+        let floor = 1.0e-13 * (1.0 + size + std.f64.max(std.f64.abs(o.y[0]), std.f64.abs(o.y[1])))
+        let rho = std.f64.max(step / prev, prev_rho)
+        if step <= tol || (pass >= 2 && rho < 0.5 && rho / (1.0 - rho) * step <= tol) || (pass >= 2 && step >= 0.5 * prev && step <= floor) { break }
+        prev_rho = step / prev
+        prev = step
+    }
+    let out: [PhasePoly; 2] = [PhasePoly { c: [0.0; 8], a: a, inv_l: 1.0 / len }; 2]
+    for v in 0..2 {
+        out[v].c[0] = o.y[v]
+        let mean: f64 = 0.0
+        for j in 0..7 { mean += k[j * 2 + v] }
+        mean = mean / 7.0
+        out[v].c[1] += len * mean
+        for j in 0..7 {
+            let dk = len * (k[j * 2 + v] - mean)
+            if dk != 0.0 { for p in 1..8 { out[v].c[p] += dk * STAGE_W[j * 8 + p] } }
+        }
+        let inc: f64 = 0.0
+        for q in 0..7 { inc += out[v].c[7 - q] }
+        o.y[v] = o.y[v] + inc
+    }
+    out
+}
+
+/// Ends the tick: both phases go back into one cycle, which leaves the pair's slopes unchanged.
+pub fn Coupled.wrap(mut o: Coupled) {
+    o.y[0] = o.y[0] - std.f64.floor(o.y[0])
+    o.y[1] = o.y[1] - std.f64.floor(o.y[1])
 }

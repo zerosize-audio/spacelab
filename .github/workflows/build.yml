@@ -60,6 +60,8 @@ jobs:
         run: |
           if [ "$(uname -s)" = Darwin ]; then BIN=build/SpaceLab.clap/Contents/MacOS/SpaceLab; LIBS="-lm -framework Cocoa"; else BIN=build/SpaceLab.clap; LIBS="-ldl -lm"; fi
           clang -O1 -Wall -Ithird_party/clap-include host/host.c host/panel_points.c -o build/host $LIBS
+          # what the speed figure below was measured on
+          if [ "$(uname -s)" = Darwin ]; then echo "machine: $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores"; else echo "machine: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), $(nproc) cores"; fi
           ./build/host "$BIN"
           python3 host/check_render.py
 

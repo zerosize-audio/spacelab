@@ -135,8 +135,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   in the order the patch implies, so a chain of modules has no cable delay, but a cable that
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
-- The rest of CB-SPMP (the coupled-operator solver, the folder shape, the oscillator bank)
-  and of
+- The rest of CB-SPMP (only its four-voice bank and SIMD kernels, which compute the same
+  numbers faster; its collocation solver for coupled oscillators is ported for a feedback pair,
+  with the matrix worked out by hand where the original takes any network) and of
   EXCO (only the eigenvector form of its linear solve and its SIMD lanes, which change speed
   and not results, and a stage behind the filter). Its steps are paced by the poles' speed and
   the input's slope, checked against the original's per-step error bound (`src/exco_check.blood`)
