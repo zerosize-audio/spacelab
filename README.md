@@ -38,6 +38,7 @@ control sockets look different, and any output can feed several inputs.
 ## Install
 
 Pre-release builds are on the [releases page](https://github.com/zerosize-audio/spacelab/releases).
+CI publishes the pre-release again on every push to `main`, so it is always the latest build.
 
 - **macOS (Apple Silicon):** copy `SpaceLab.clap` to `~/Library/Audio/Plug-Ins/CLAP/`. The
   build is signed ad hoc and not notarised, so clear the quarantine flag first:
