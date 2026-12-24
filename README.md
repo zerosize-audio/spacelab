@@ -81,6 +81,11 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - State: every control, every cable, sixty-four preset slots (each module's header RECALL button
   decides whether a recall touches it), CADENCE's sequences and RELAY's
   controller numbers.
+- APERTURE's gates open onto the whole audio band: a fully open gate has its two poles above
+  40 kHz, and a note at ordinary velocity is 3 dB down at 10 kHz. (Before 24 December 2026 the
+  same note was 10 dB down there, which sounded like a low-pass at 10 kHz on everything.)
+  With NOTE VEL on, velocity still sets how far a gate opens, so softer notes are darker; turn
+  it off, or set a gate's MODE to its plain-gain position, for no filtering.
 - Fifty factory presets in sixty-four slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all sixty-four slots, and

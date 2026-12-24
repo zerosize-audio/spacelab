@@ -1363,7 +1363,12 @@ fn aperture(mut v: Voice, s: Shared) {
         let y = if mode == 0 {
             x * v.ap_g[c]
         } else {
-            let hz = std.f64.min(20.0 * spacelab.dsp.exp2(v.ap_g[c] * 10.0), 0.45 * s.sr2)
+            // The gate opens fast and, fully open, sits above the audio band: eleven octaves from
+            // 20 Hz, along the three-quarter power of the level, so that 0.85 is already at 18 kHz
+            // and a half-open gate is near 2 kHz. (Ten octaves straight left a fully open gate
+            // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
+            let root = std.f64.sqrt(std.f64.max(v.ap_g[c], 0.0))
+            let hz = std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * s.sr2)
             // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
             // so a full-level signal sits well inside the cells' range. Nothing runs while no
             // cable feeds the gate.

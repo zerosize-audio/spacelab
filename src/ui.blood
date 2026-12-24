@@ -584,6 +584,16 @@ fn knob_unlit(fb: std.ffi.MutPtr<u8>, shape: std.ffi.MutPtr<u8>, plate_shape: u6
     }
 }
 
+/// The position line of a black cap, in grey: the cap's own line is black on black. It points
+/// where the knob's picture does, which has sixty-four positions.
+fn pointer(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
+    let frame = std.num.min((std.f64.clamp(value, 0.0, 1.0) * 63.0 + 0.5).to_u64(), 63)
+    let turn = (-135.0 + 270.0 * frame.to_f64() / 63.0) * std.f64.PI / 180.0
+    let dx = std.f64.sin(turn)
+    let dy = -std.f64.cos(turn)
+    stroke_plain(fb, cx + 4.0 * dx, cy + 4.0 * dy, cx + 14.5 * dx, cy + 14.5 * dy, 1.25, 176.0, 178.0, 182.0)
+}
+
 /// Copy one knob frame onto the frame buffer through a soft circular mask.
 fn knob(fb: std.ffi.MutPtr<u8>, strip: u64, cell: u64, mask: f64, cx: f64, cy: f64, value: f64) needs { std.Unsafe } {
     let src = std.ffi.Ptr<u8>.from_raw(strip)
@@ -663,12 +673,19 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         }
         if unlit && k == 1 {
             knob_unlit(fb, std.ffi.MutPtr<u8>.from_raw(ed.shape), ed.plate_shape, ed.small_g + role * SMALL_A_ONE, ed.small_s + role * SMALL_A_ONE, SMALL_CELL, x, y, v)
+            if role == 3 { pointer(fb, x, y, v) }
             continue
         }
         if k == 0 && alone { knob_alone(fb, ed.big_a + std.num.min(role, 2) * BIG_A_ONE, BIG_CELL, x, y, v) }
-        else if k == 1 && alone { knob_alone(fb, ed.small_a + role * SMALL_A_ONE, SMALL_CELL, x, y, v) }
+        else if k == 1 && alone {
+            knob_alone(fb, ed.small_a + role * SMALL_A_ONE, SMALL_CELL, x, y, v)
+            if role == 3 { pointer(fb, x, y, v) }
+        }
         else if k == 0 && ed.big != 0 { knob(fb, ed.big + std.num.min(role, 2) * BIG_ONE, BIG_CELL, 41.0, x, y, v) }
-        else if k == 1 && ed.small != 0 { knob(fb, ed.small + role * SMALL_ONE, SMALL_CELL, 29.0, x, y, v) }
+        else if k == 1 && ed.small != 0 {
+            knob(fb, ed.small + role * SMALL_ONE, SMALL_CELL, 29.0, x, y, v)
+            if role == 3 { pointer(fb, x, y, v) }
+        }
         else if k == 2 {
             // Lever: cover the plate's lever, then draw ours at its position.
             let n = spacelab.engine.PARAM_MAX[i]
