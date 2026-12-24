@@ -1,0 +1,45 @@
+namespace spacelab.cbinput
+
+test "a 15 kHz modulator is rebuilt between its values, and its phase is its integral" {
+    // one value a tick of a sine at 15 kHz of a 96 kHz tick rate
+    let f = 15000.0 / 96000.0
+    let i = sampled()
+    let c: [f64; 12] = [0.0; 12]
+    for n in 0..64u64 { c = i.push(std.f64.sin(2.0 * std.f64.PI * f * n.to_f64() + 0.3)) }
+    // after value 63 the tick from 55 to 56 is known
+    let worst: f64 = 0.0
+    let drift: f64 = 0.0
+    let e = phase_of(c, 1.0)
+    for q in 0..9 {
+        let tau = q.to_f64() / 8.0
+        let t = 55.0 + tau
+        worst = std.f64.max(worst, std.f64.abs(at(c, tau) - std.f64.sin(2.0 * std.f64.PI * f * t + 0.3)))
+        let v = tau - 0.5
+        let got = e[0] + v * (e[1] + v * (e[2] + v * (e[3] + v * (e[4] + v * (e[5] + v * (e[6] + v * e[7]))))))
+        let start = e[0] - 0.5 * (e[1] - 0.5 * (e[2] - 0.5 * (e[3] - 0.5 * (e[4] - 0.5 * (e[5] - 0.5 * (e[6] - 0.5 * e[7]))))))
+        let truth = (std.f64.cos(2.0 * std.f64.PI * f * 55.0 + 0.3) - std.f64.cos(2.0 * std.f64.PI * f * t + 0.3)) / (2.0 * std.f64.PI * f)
+        drift = std.f64.max(drift, std.f64.abs(got - start - truth))
+    }
+    assert worst < 5.0e-7       // 1.4e-7: about 137 dB down
+    assert drift < 5.0e-7
+}
+
+test "the pitch centre is held under audio-rate exponential FM and a pitch voltage passes" {
+    // a sine in the exponent, index 2.2 nepers: the mean of e^(k m) is I0(2.2) = 2.629
+    let c = centre()
+    let a_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / 96000.0)
+    let a_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / 96000.0)
+    let gain: f64 = 1.0
+    for n in 0..400000u64 { gain = c.push(2.2 * std.f64.sin(2.0 * std.f64.PI * 440.0 * n.to_f64() / 96000.0), a_slow, a_mean) }
+    assert std.f64.abs(gain - expo_centre_gain(2.2)) < 0.02 * expo_centre_gain(2.2)
+    assert std.f64.abs(expo_centre_gain(2.2) - 1.0 / 2.629) < 1.0e-3
+    // a steady exponent, a pitch voltage, is not corrected away
+    let d = centre()
+    for n in 0..400000u64 { gain = d.push(1.5, a_slow, a_mean) }
+    assert std.f64.abs(gain - 1.0) < 1.0e-6
+    // and a leap of an octave pulls the pitch by less than 10 cents on its way
+    let e = centre()
+    let worst: f64 = 0.0
+    for n in 0..200000u64 { worst = std.f64.max(worst, std.f64.abs(e.push(0.6931, a_slow, a_mean) - 1.0)) }
+    assert worst < 0.006
+}

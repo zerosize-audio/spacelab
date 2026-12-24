@@ -1,0 +1,52 @@
+namespace spacelab.cbexact
+
+test "an ideal core gives the ideal saw's moments, through wraps, sync and a turn" {
+    let c = core(ideal_core(), 7)
+    let phase: f64 = 0.0
+    let worst: f64 = 0.0
+    for n in 0..400u64 {
+        // a drive that speeds up, slows and at times runs backwards
+        let w0 = 0.31 * std.f64.sin(0.05 * n.to_f64()) + 0.12
+        let w1 = 0.31 * std.f64.sin(0.05 * (n + 1).to_f64()) + 0.12
+        let g = glide(phase, w0, w1)
+        let sync = no_sync()
+        if n % 37 == 5 {
+            sync.u[0] = 0.4
+            sync.phi[0] = 0.0
+            sync.n = 1
+        }
+        let want: [f64; 16] = [0.0; 16]
+        let end = project_tick([g; 8], 1, saw(), sync, mut want)
+        phase = end - std.f64.floor(end)
+        c.tick(g, 1.0, sync, 1.0, 1.0)
+        let got: [f64; 16] = [0.0; 16]
+        c.project(saw(), mut got)
+        for d in 0..16 { worst = std.f64.max(worst, std.f64.abs(got[d] - want[d])) }
+        // a reverse wrap leaves the core at its threshold, the ideal phase just under one
+        let apart = std.f64.abs(c.theta - phase)
+        assert apart < 1.0e-9 || apart > 1.0 - 1.0e-9
+    }
+    assert worst < 1.0e-9
+}
+
+test "a core with a reset time keeps its pitch and ramps its edge" {
+    // 1.44 ticks of reset (15 microseconds at 96 kHz), at 0.11 cycles a tick
+    let p = CoreParams { reset_ticks: 1.44, jitter: 0.0, tz_asym: 0.0 }
+    let c = core(p, 3)
+    let w: f64 = 0.11
+    let wraps: u64 = 0
+    let last: f64 = 0.0
+    let steepest: f64 = 0.0
+    for n in 0..100000u64 {
+        c.tick(glide(0.0, w, w), c.trim(w), no_sync(), 1.0, 1.0)
+        if c.fly_left > 0.0 && last == 0.0 { wraps = wraps + 1 }
+        last = c.fly_left
+        let mu: [f64; 16] = [0.0; 16]
+        c.project(saw(), mut mu)
+        steepest = std.f64.max(steepest, std.f64.abs(mu[1]))
+        assert c.theta >= 0.0 && c.theta <= 1.0
+    }
+    // 11000 cycles in 100000 ticks, give or take the one under way
+    assert wraps >= 10999 && wraps <= 11001
+    assert steepest > 0.0
+}

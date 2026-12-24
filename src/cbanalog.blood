@@ -1,0 +1,231 @@
+namespace spacelab.cbexact
+
+// An analog VCO core on the exact projection: CB-SPMP's `analog` module in Blood.
+//
+// An ideal oscillator puts out a fixed wave of its phase, and the phase wraps in no time. A
+// real core differs in ways that are all events on the phase polynomial or straight stretches
+// in time, so they are projected with the same exact moments as the ideal shapes:
+//
+//   * reset time: at its threshold the ramp's capacitor discharges over a fixed time, so the
+//     edge is a steep ramp and not a step;
+//   * threshold jitter: the comparator trips a little early or late, drawn each cycle;
+//   * thru-zero mismatch: the reverse current source is a little weaker than the forward one;
+//   * soft sync: a sync pulse resets the core only within a window below its threshold.
+//
+// `Core.tick` turns a tick's drive phase into stretches on which the core phase, 0 to 1, is one
+// polynomial with no wrap inside; `Core.project` integrates a shape over them. With the ideal
+// parameters the stretches are the ideal saw's and the moments agree with `project_tick`.
+
+/// One stretch [a, b] of a tick on which the core phase is `poly`.
+@repr(C)
+@derive(Copy)
+pub struct Segment {
+    poly: PhasePoly
+    a: f64
+    b: f64
+}
+
+/// What sets a core apart from the ideal. All zero: the ideal.
+@repr(C)
+@derive(Copy)
+pub struct CoreParams {
+    reset_ticks: f64    // time of a full reset, in ticks
+    jitter: f64         // the threshold's jitter, in cycles
+    tz_asym: f64        // the reverse rate falls short of the forward one by twice this
+}
+
+pub fn ideal_core() -> CoreParams { CoreParams { reset_ticks: 0.0, jitter: 0.0, tz_asym: 0.0 } }
+
+/// The core SpaceLab's modulation oscillators run on: a reset of 15 microseconds, a threshold
+/// that wanders by three parts in ten thousand of a cycle, and current sources matched to
+/// 0.8 per cent. `rate` is ticks a second.
+pub fn analog_core(rate: f64) -> CoreParams { CoreParams { reset_ticks: 15.0e-6 * rate, jitter: 3.0e-4, tz_asym: 0.008 } }
+
+pub const SEGMENTS: u64 = 24
+
+@repr(C)
+@derive(Copy)
+pub struct Core {
+    params: CoreParams
+    theta: f64          // the core phase at the end of the last tick
+    hi: f64             // this cycle's threshold
+    fly_left: f64       // ticks of reset still to run; 0 when none is under way
+    fly_slope: f64      // the core phase's speed during it
+    fly_to: f64         // where it ends
+    rng: u64
+    seg: [Segment; 24]  // the last tick's stretches, in time order, covering the tick
+    n: u64
+}
+
+pub fn core(params: CoreParams, seed: u64) -> Core {
+    let c = Core { params: params, theta: 0.0, hi: 1.0, fly_left: 0.0, fly_slope: 0.0, fly_to: 0.0, rng: seed | 1,
+        seg: [Segment { poly: level(0.0), a: 0.0, b: 0.0 }; 24], n: 0 }
+    c.hi = c.next_threshold()
+    c
+}
+
+/// Put the core at `phase` with no reset under way: a restart at a note, or taking over from a
+/// plain phase.
+pub fn Core.place(mut c: Core, phase: f64) {
+    c.theta = std.f64.min(phase - std.f64.floor(phase), c.hi)
+    c.fly_left = 0.0
+}
+
+/// The drive a core needs to run at `w` cycles a tick: its reset adds to every period, and this
+/// takes that time back out of the ramp. Past half a cycle of reset the trim stops, and the
+/// pitch goes flat as the circuit's would.
+pub fn Core.trim(c: Core, w: f64) -> f64 { 1.0 / (1.0 - std.f64.min(std.f64.abs(w) * c.params.reset_ticks, 0.5)) }
+
+@overflow(wrap)
+fn Core.next_threshold(mut c: Core) -> f64 {
+    if c.params.jitter <= 0.0 { return 1.0 }
+    let x = c.rng
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    c.rng = x
+    let r = (x >> 11).to_f64() / 4503599627370496.0 - 1.0
+    1.0 - c.params.jitter * (1.0 + r)
+}
+
+fn Core.start_flyback(mut c: Core, from: f64, to: f64) {
+    let tau = c.params.reset_ticks
+    let swing = std.f64.abs(to - from)
+    if tau > 0.0 && swing > 0.0 {
+        c.fly_left = tau * swing
+        c.fly_slope = (if to > from { 1.0 } else { -1.0 }) / tau
+        c.fly_to = to
+    } else {
+        c.theta = to
+    }
+}
+
+fn Core.keep(mut c: Core, poly: PhasePoly, a: f64, b: f64) {
+    if c.n < SEGMENTS {
+        c.seg[c.n] = Segment { poly: poly, a: a, b: b }
+        c.n = c.n + 1
+    }
+}
+
+/// Where the rate of `g` changes sign inside (a, b), in order; returns how many.
+fn turning(g: PhasePoly, a: f64, b: f64, mut out: [f64; 9]) -> u64 {
+    let n: u64 = 0
+    let u0: f64 = a
+    let r0: f64 = g.rate(a)
+    for i in 1..33 {
+        let u1 = a + (b - a) * i.to_f64() / 32.0
+        let r1 = g.rate(u1)
+        if (r0 < 0.0 && r1 > 0.0) || (r0 > 0.0 && r1 < 0.0) {
+            let lo: f64 = u0
+            let hi: f64 = u1
+            let rlo: f64 = r0
+            for it in 0..64 {
+                let mid = 0.5 * (lo + hi)
+                let rm = g.rate(mid)
+                if (rm < 0.0) == (rlo < 0.0) {
+                    lo = mid
+                    rlo = rm
+                } else { hi = mid }
+                if hi - lo < 1.0e-16 { break }
+            }
+            if n < 8 {
+                out[n] = 0.5 * (lo + hi)
+                n = n + 1
+            }
+        }
+        u0 = u1
+        r0 = r1
+    }
+    n
+}
+
+/// One tick. `g` is the drive phase over the tick (only its increments matter), `scale` what
+/// multiplies them (`trim`), `sync` the sync pulses in time order. A pulse acts only when the
+/// core phase is within `window` of its threshold (1: always, a hard sync) and takes the phase
+/// `amount` of the way to zero.
+pub fn Core.tick(mut c: Core, g: PhasePoly, scale: f64, sync: Sync, window: f64, amount: f64) {
+    c.n = 0
+    let p = c.params
+    let base = (1.0 - p.jitter) * scale
+    let pa = g.a
+    let pb = g.end()
+    let cuts: [f64; 9] = [0.0; 9]
+    let ncut = turning(g, pa, pb, mut cuts)
+    let ci: u64 = 0
+    let si: u64 = 0
+    let cur: f64 = pa
+    for guard in 0..256 {
+        if !(cur < pb) { break }
+        if c.fly_left > 0.0 {
+            let done = cur + c.fly_left <= pb
+            let end: f64 = if done { cur + c.fly_left } else { pb }
+            loop {
+                // a pulse during the reset finds the switch already closed
+                if si >= sync.n || !(sync.u[si] < end) { break }
+                si = si + 1
+            }
+            let len = end - cur
+            if len > 0.0 {
+                c.keep(PhasePoly { c: [c.theta, c.fly_slope * len, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], a: cur, inv_l: 1.0 / len }, cur, end)
+            }
+            if done {
+                c.theta = c.fly_to
+                c.fly_left = 0.0
+            } else {
+                c.theta = c.theta + c.fly_slope * len
+                c.fly_left = c.fly_left - len
+            }
+            cur = end
+            continue
+        }
+        loop {
+            if ci >= ncut || cuts[ci] > cur { break }
+            ci = ci + 1
+        }
+        loop {
+            if si >= sync.n || sync.u[si] > cur { break }
+            si = si + 1
+        }
+        let stop: f64 = pb
+        let at_sync = false
+        if ci < ncut && cuts[ci] < stop { stop = cuts[ci] }
+        if si < sync.n && sync.u[si] < stop {
+            stop = sync.u[si]
+            at_sync = true
+        }
+        let fwd = g.rate(0.5 * (cur + stop)) >= 0.0
+        let k = base * (if fwd { 1.0 } else { 1.0 - 2.0 * p.tz_asym })
+        let g0 = g.eval(cur)
+        let th_stop = c.theta + k * (g.eval(stop) - g0)
+        let out_top = fwd && th_stop >= c.hi
+        let out_floor = !fwd && th_stop <= 0.0
+        let end: f64 = stop
+        if out_top { end = solve_on_arc(g, g0 + (c.hi - c.theta) / k, cur, stop) }
+        if out_floor { end = solve_on_arc(g, g0 - c.theta / k, cur, stop) }
+        if end > cur {
+            let q = g
+            for i in 0..8 { q.c[i] = k * g.c[i] }
+            q.c[0] = k * (g.c[0] - g0) + c.theta
+            c.keep(q, cur, end)
+        }
+        if out_top || out_floor {
+            let from: f64 = if fwd { c.hi } else { 0.0 }
+            c.hi = c.next_threshold()
+            c.theta = from
+            c.start_flyback(from, if fwd { 0.0 } else { c.hi })
+        } else {
+            c.theta = th_stop
+            if at_sync {
+                si = si + 1
+                if amount > 0.0 && c.theta >= c.hi * (1.0 - window) { c.start_flyback(c.theta, c.theta * (1.0 - amount)) }
+            }
+        }
+        cur = end
+    }
+}
+
+/// The last tick's moments of `shape`, read from the core phase.
+pub fn Core.project(c: Core, shape: Shape, mut mu: [f64; 16]) {
+    for d in 0..16 { mu[d] = 0.0 }
+    for i in 0..c.n { project_segment(c.seg[i].poly, shape, c.seg[i].a, c.seg[i].b, mut mu) }
+}

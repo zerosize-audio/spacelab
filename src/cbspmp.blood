@@ -64,7 +64,9 @@ pub struct Osc {
     w_0: f64
     ring_sine: [f64; 16]
     ring_wave: [f64; 16]
-    last: [f64; 5]      // the phase stencil of the tick just made: phase at its middle, then w_mid, a1, a2, a3
+    last: [f64; 8]      // the phase over the tick just made, in powers of the place from its middle (-1/2..1/2)
+    fm: [f64; 8]        // phase a band-limited FM input adds over the next tick, in the same powers; taken once
+    fm_on: u8
 }
 
 /// The phase over the tick just made, as it truly ran: the stencil's polynomial in powers of the
@@ -72,20 +74,45 @@ pub struct Osc {
 /// began at, so it passes a whole number where the oscillator wrapped. This is what a follower
 /// synced to this oscillator is led by.
 pub fn Osc.course(o: Osc) -> [f64; 8] {
-    let pm = o.last[0]
-    let wm = o.last[1]
-    let a = o.last[2] / 2.0
-    let b = o.last[3] / 6.0
-    let c = o.last[4] / 24.0
-    // (u - 1/2) raised to each power, gathered by powers of u
-    [pm - wm / 2.0 + a / 4.0 - b / 8.0 + c / 16.0, wm - a + 0.75 * b - c / 2.0, a - 1.5 * b + 1.5 * c, b - 2.0 * c, c, 0.0, 0.0, 0.0]
+    // (u - 1/2) raised to each power, gathered by powers of u: Pascal's triangle with powers of
+    // minus a half
+    let out: [f64; 8] = [0.0; 8]
+    for k in 0..8 {
+        let c = o.last[k]
+        if c == 0.0 { continue }
+        let choose: f64 = 1.0
+        for j in 0..(k + 1) {
+            // choose = C(k, j); the term is C(k, j) u^j (-1/2)^(k - j)
+            let rest = k - j
+            let half: f64 = 1.0
+            for q in 0..rest { half = half * -0.5 }
+            out[j] = out[j] + c * choose * half
+            choose = choose * (k - j).to_f64() / (j + 1).to_f64()
+        }
+    }
+    out
 }
 
-/// Advance the phase stencil by one tick at frequency `w` without making any sound: for an
-/// oscillator whose wave is made elsewhere (the exact path) from `course`. The stencil is a
-/// cubic in frequency through four ticks' values, so a frequency that is being modulated is
-/// followed far more closely than by a straight line from one tick to the next.
-pub fn Osc.step(mut o: Osc, w: f64) {
+/// The phase polynomial `pc` at `v`, the place in the tick from its middle.
+@inline fn ph8(pc: [f64; 8], v: f64) -> f64 {
+    pc[0] + v * (pc[1] + v * (pc[2] + v * (pc[3] + v * (pc[4] + v * (pc[5] + v * (pc[6] + v * pc[7]))))))
+}
+
+/// Its rate there, in cycles a tick.
+@inline fn rt8(pc: [f64; 8], v: f64) -> f64 {
+    pc[1] + v * (2.0 * pc[2] + v * (3.0 * pc[3] + v * (4.0 * pc[4] + v * (5.0 * pc[5] + v * (6.0 * pc[6] + v * 7.0 * pc[7])))))
+}
+
+/// Hand the oscillator the phase a band-limited FM input adds over its next tick (see
+/// `spacelab.cbinput`). It is used by the next `tick`, `phases` or `step` and then dropped.
+pub fn Osc.frequency_modulate(mut o: Osc, extra: [f64; 8]) {
+    o.fm = extra
+    o.fm_on = 1
+}
+
+/// The stencil's phase for a tick, with any pending FM added: the polynomial, and the phase at
+/// the tick's end before wrapping. Leaves the oscillator on the next tick.
+fn Osc.advance(mut o: Osc, w: f64) -> [f64; 8] {
     let wm2 = o.w_m2
     let wm1 = o.w_m1
     let w0 = o.w_0
@@ -96,12 +123,30 @@ pub fn Osc.step(mut o: Osc, w: f64) {
     let dphi = w_mid + a2 / 24.0
     let phi_start = o.phi_end
     let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
+    let pc: [f64; 8] = [phi_mid, w_mid, 0.5 * a1, a2 / 6.0, a3 / 24.0, 0.0, 0.0, 0.0]
     let phi_end = phi_start + dphi
+    if o.fm_on == 1 {
+        // the added phase starts from nothing at the tick's start
+        let at_start = ph8(o.fm, -0.5)
+        for k in 0..8 { pc[k] = pc[k] + o.fm[k] }
+        pc[0] = pc[0] - at_start
+        phi_end = phi_end + ph8(o.fm, 0.5) - at_start
+        o.fm_on = 0
+    }
     o.phi_end = phi_end - std.f64.floor(phi_end)
-    o.last = [phi_mid, w_mid, a1, a2, a3]
+    o.last = pc
     o.w_m2 = wm1
     o.w_m1 = w0
     o.w_0 = w
+    pc
+}
+
+/// Advance the phase stencil by one tick at frequency `w` without making any sound: for an
+/// oscillator whose wave is made elsewhere (the exact path) from `course`. The stencil is a
+/// cubic in frequency through four ticks' values, so a frequency that is being modulated is
+/// followed far more closely than by a straight line from one tick to the next.
+pub fn Osc.step(mut o: Osc, w: f64) {
+    let _ = o.advance(w)
 }
 
 /// The two 2x-rate samples one tick produces.
@@ -112,7 +157,7 @@ pub struct Pair {
 }
 
 pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], few_v: [0.0; 6], few_proj: [0.0; 48], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
-pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, last: [0.0; 5], ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
+pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, last: [0.0; 8], fm: [0.0; 8], fm_on: 0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
 
 pub fn legendre_p8(x: f64) -> [f64; 8] {
     let p0 = 1.0
@@ -435,10 +480,10 @@ fn saw_moments(t: Tables, phi_start: f64, phi_mid: f64, phi_end: f64, w_mid: f64
 /// `va` to `vb` (the tick is -0.5..0.5): added to `cuts`, which holds `nc` already. The phase is
 /// the tick's cubic stencil; on a one-way arc each corner is passed at most once a cycle, and
 /// its instant is found by halving, which cannot leave the arc.
-fn arc_cuts(phi_mid: f64, w_mid: f64, a1: f64, a2: f64, a3: f64, va: f64, vb: f64, drive: f64, bias: f64, mut cuts: [f64; 34], nc: u64) -> u64 {
+fn arc_cuts(pc: [f64; 8], va: f64, vb: f64, drive: f64, bias: f64, mut cuts: [f64; 34], nc: u64) -> u64 {
     let count: u64 = nc
-    let pa = phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0))))
-    let pb = phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0))))
+    let pa = ph8(pc, va)
+    let pb = ph8(pc, vb)
     let p_lo = std.f64.min(pa, pb)
     let p_hi = std.f64.max(pa, pb)
     if !(p_hi - p_lo > 1.0e-12) { return count }
@@ -467,7 +512,7 @@ fn arc_cuts(phi_mid: f64, w_mid: f64, a1: f64, a2: f64, a3: f64, va: f64, vb: f6
                     let hi: f64 = vb
                     for it in 0..40 {
                         let v = 0.5 * (lo + hi)
-                        let ph = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+                        let ph = ph8(pc, v)
                         if (ph < target) == rising { lo = v } else { hi = v }
                     }
                     let v = 0.5 * (lo + hi)
@@ -537,27 +582,9 @@ pub fn Osc.seed(mut o: Osc, phase: f64, freq_per_2x: f64) {
 /// Advance the phase by one tick at signed frequency `w` and give the phase at the twelve
 /// quadrature points, for a caller that shapes the sine itself.
 pub fn Osc.phases(mut o: Osc, t: Tables, w: f64) -> [f64; 12] {
-    let wm2 = o.w_m2
-    let wm1 = o.w_m1
-    let w0 = o.w_0
-    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
-    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
-    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
-    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
-    let dphi = w_mid + a2 / 24.0
-    let phi_start = o.phi_end
-    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
-    let phi_end = phi_start + dphi
-    o.phi_end = phi_end - std.f64.floor(phi_end)
-    o.last = [phi_mid, w_mid, a1, a2, a3]
-    o.w_m2 = wm1
-    o.w_m1 = w0
-    o.w_0 = w
+    let pc = o.advance(w)
     let out: [f64; 12] = [0.0; 12]
-    for q in 0..12 {
-        let v = t.gl_v[q]
-        out[q] = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
-    }
+    for q in 0..12 { out[q] = ph8(pc, t.gl_v[q]) }
     out
 }
 
@@ -595,25 +622,17 @@ pub fn Osc.put(mut o: Osc, t: Tables, vals: [f64; 12]) -> f64 {
 /// Returns the band-limited sine and shaped wave, both eight ticks late. With `want_wave` false
 /// the shaping is skipped and the wave is silent.
 pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64, dc: f64, want_wave: bool) -> Pair {
-    // C2 phase stencil: a cubic in frequency through the last three values and the new one.
-    let wm2 = o.w_m2
-    let wm1 = o.w_m1
-    let w0 = o.w_0
-    let w_mid = (9.0 * (wm1 + w0) - (wm2 + w)) / 16.0
-    let a1 = (27.0 * (w0 - wm1) - (w - wm2)) / 24.0
-    let a2 = ((w + wm2) - (w0 + wm1)) * 0.5
-    let a3 = (w - wm2) - 3.0 * (w0 - wm1)
-    let dphi = w_mid + a2 / 24.0
+    // The phase over this tick: a cubic in frequency through the last three values and the new
+    // one (a C2 stencil), plus whatever a band-limited FM input adds.
+    let fm = o.fm_on == 1
+    let reach: f64 = 0.0
+    if fm { for k in 1..8 { reach = reach + std.f64.abs(o.fm[k]) * k.to_f64() / (1u64 << (k - 1)).to_f64() } }
     let phi_start = o.phi_end
-    let phi_mid = phi_start + 0.5 * dphi - a1 / 8.0 - a3 / 384.0
-    let phi_end = phi_start + dphi
-    o.phi_end = phi_end - std.f64.floor(phi_end)
-    o.last = [phi_mid, w_mid, a1, a2, a3]
-    o.w_m2 = wm1
-    o.w_m1 = w0
-    o.w_0 = w
+    let pc = o.advance(w)
+    let phi_end = ph8(pc, 0.5)
+    let w_mid = pc[1]
 
-    let rate = std.f64.abs(w_mid) + 0.5 * std.f64.abs(a1)
+    let rate = std.f64.abs(w_mid) + std.f64.abs(pc[2]) + reach
     let eff = if want_wave { std.f64.max(drive, 1.0) * rate } else { rate }
     let mu_s: [f64; 8] = [0.0; 8]
     let mu_w: [f64; 8] = [0.0; 8]
@@ -622,9 +641,9 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
     // input passes a corner, on the phase polynomial itself, and integrate between them.
     let cuts: [f64; 34] = [0.0; 34]
     let nc: u64 = 0
-    let r_lo = w_mid - 0.5 * a1 + a2 / 8.0 - a3 / 48.0
-    let r_hi = w_mid + 0.5 * a1 + a2 / 8.0 + a3 / 48.0
-    if want_wave && drive > 1.0e-9 && r_lo * r_hi > 0.0 && std.f64.abs(w_mid) > 1.0e-9 && eff <= 4.0 {
+    let r_lo = rt8(pc, -0.5)
+    let r_hi = rt8(pc, 0.5)
+    if want_wave && drive > 1.0e-9 && !fm && r_lo * r_hi > 0.0 && std.f64.abs(w_mid) > 1.0e-9 && eff <= 4.0 {
         let p_lo = std.f64.min(phi_start, phi_end)
         let p_hi = std.f64.max(phi_start, phi_end)
         // the sine's range over the tick: its ends, and a crest or trough if the phase passes one
@@ -649,10 +668,10 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
                     if !(target < p_hi) || nc >= 32 { break }
                     if target > p_lo {
                         // Newton on the cubic phase, from the straight-line guess
-                        let v: f64 = (target - phi_mid) / w_mid
+                        let v: f64 = (target - pc[0]) / w_mid
                         for it in 0..4 {
-                            let ph = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
-                            let dr = w_mid + v * (a1 + v * (0.5 * a2 + v * (a3 / 6.0)))
+                            let ph = ph8(pc, v)
+                            let dr = rt8(pc, v)
                             v = std.f64.clamp(v - (ph - target) / dr, -0.5, 0.5)
                         }
                         if v > -0.5 + 1.0e-9 && v < 0.5 - 1.0e-9 {
@@ -665,7 +684,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             }
         }
     }
-    if want_wave && drive > 1.0e-9 && !(r_lo * r_hi > 0.0) && eff <= 4.0 && rate > 1.0e-9 {
+    if want_wave && drive > 1.0e-9 && (fm || !(r_lo * r_hi > 0.0)) && eff <= 4.0 && rate > 1.0e-9 {
         // The phase turns round inside this tick (through-zero FM). Between its turning points
         // it runs one way: find them on the stencil's rate, a cubic, by sign over sixteen equal
         // parts and halving, then the corners on each one-way arc. A turning point is an edge
@@ -674,17 +693,17 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
         let r_from: f64 = r_lo
         for i in 1..17 {
             let to = -0.5 + i.to_f64() / 16.0
-            let r_to = w_mid + to * (a1 + to * (0.5 * a2 + to * (a3 / 6.0)))
+            let r_to = rt8(pc, to)
             if r_from * r_to < 0.0 {
                 let lo: f64 = to - 1.0 / 16.0
                 let hi: f64 = to
                 for it in 0..40 {
                     let v = 0.5 * (lo + hi)
-                    let r = w_mid + v * (a1 + v * (0.5 * a2 + v * (a3 / 6.0)))
+                    let r = rt8(pc, v)
                     if (r < 0.0) == (r_from < 0.0) { lo = v } else { hi = v }
                 }
                 let turn = 0.5 * (lo + hi)
-                nc = arc_cuts(phi_mid, w_mid, a1, a2, a3, from, turn, drive, bias, mut cuts, nc)
+                nc = arc_cuts(pc, from, turn, drive, bias, mut cuts, nc)
                 if nc < 32 && turn > -0.5 + 1.0e-9 && turn < 0.5 - 1.0e-9 {
                     cuts[nc] = turn + 0.5
                     nc = nc + 1
@@ -693,7 +712,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             }
             r_from = if r_to == 0.0 { r_from } else { r_to }
         }
-        nc = arc_cuts(phi_mid, w_mid, a1, a2, a3, from, 0.5, drive, bias, mut cuts, nc)
+        nc = arc_cuts(pc, from, 0.5, drive, bias, mut cuts, nc)
     }
     if nc > 0 {
         // the tick's own equal parts, and the corners, in order
@@ -725,7 +744,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             for q in 0..12 {
                 let u = ua + (t.gl_v[q] + 0.5) * len
                 let v = u - 0.5
-                let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+                let phi = ph8(pc, v)
                 let s = fast_sin_cycles(phi)
                 let f = shape(s, drive, bias, comp, order, dc)
                 let wq = t.gl_proj[q * 8] * len
@@ -752,7 +771,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
         for pair in 0..3 {
             let va = t.few_v[2 * pair]
             let vb = t.few_v[2 * pair + 1]
-            let sines = fast_sin_cycles2(phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0)))), phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0)))))
+            let sines = fast_sin_cycles2(ph8(pc, va), ph8(pc, vb))
             let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
             for lane in 0..2 {
                 let q = 2 * pair + lane
@@ -794,7 +813,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
         for pair in 0..6 {
             let va = t.gl_v[2 * pair]
             let vb = t.gl_v[2 * pair + 1]
-            let sines = fast_sin_cycles2(phi_mid + va * (w_mid + va * (0.5 * a1 + va * (a2 / 6.0 + va * (a3 / 24.0)))), phi_mid + vb * (w_mid + vb * (0.5 * a1 + vb * (a2 / 6.0 + vb * (a3 / 24.0)))))
+            let sines = fast_sin_cycles2(ph8(pc, va), ph8(pc, vb))
             let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
             for lane in 0..2 {
                 let q = 2 * pair + lane
@@ -830,7 +849,7 @@ pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64,
             for q in 0..12 {
                 let u = u_base + (t.gl_v[q] + 0.5) * inv_n
                 let v = u - 0.5
-                let phi = phi_mid + v * (w_mid + v * (0.5 * a1 + v * (a2 / 6.0 + v * (a3 / 24.0))))
+                let phi = ph8(pc, v)
                 let s = fast_sin_cycles(phi)
                 let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
                 let wq = t.gl_proj[q * 8] * inv_n

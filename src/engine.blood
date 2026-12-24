@@ -47,6 +47,10 @@ pub struct Voice {
     hx_dn: u64
     hx_warm: u64                   // ticks the projected path has been fed
     pr_osc: spacelab.cbspmp.Osc    // PRISM's principal oscillator
+    hx_core: spacelab.cbexact.Core // the analog cores of the two modulation oscillators
+    pr_core: spacelab.cbexact.Core
+    fm_jack: [spacelab.cbinput.Sampled; 4]  // the FM jacks' recent values: HELIX main, HELIX mod, PRISM main, PRISM mod
+    cv_centre: [spacelab.cbinput.Centre; 4] // the pitch jacks' centre trackers, in the same order
     pr_dc: [f64; 2]
     pr_pm: f64
     pr_p: f64
@@ -78,6 +82,8 @@ pub struct Voice {
 @repr(C)
 pub struct Shared {
     sr2: f64                // oversampled rate
+    centre_slow: f64        // the pitch-centre trackers' steps: 30 Hz and 2 Hz corners
+    centre_mean: f64
     gate_up: f64            // APERTURE's attack and release steps at that rate (1 ms and 30 ms)
     gate_down: f64
     params: [f64; 204]
@@ -211,6 +217,8 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
+    e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.counter = 0
     e.rotate = 0
@@ -356,10 +364,16 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.hx_dn = 0
     v.hx_warm = 0
     v.pr_osc = spacelab.cbspmp.blank_osc()
+    for k in 0..4 {
+        v.fm_jack[k] = spacelab.cbinput.sampled()
+        v.cv_centre[k] = spacelab.cbinput.centre()
+    }
     v.pr_dc = [0.0, 0.0]
     v.pr_pm = 0.0
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
+    v.hx_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x5851F42D4C957F2D)
+    v.pr_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x14057B7EF767814F)
     for i in 0..3 { v.pink[i] = 0.0 }
     for i in 0..2 {
         v.fx_ph[i] = 0.0
@@ -395,6 +409,8 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
+    e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.reset_voices()
 }
@@ -946,24 +962,40 @@ fn shape_wave(sine: f64, shape: f64) -> f64 {
     }
 }
 
+const LN2: f64 = 0.6931471805599453
+
 /// HELIX: modulation oscillator, main sine, three modulation routings and the folder.
 @inline
 fn helix(mut v: Voice, s: Shared) {
     let notes = s.params[B_HELIX_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
-    let f_main = audio_hz(s.params[K_HELIX_MAIN_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_HELIX_MAIN_FINE]) / 6.0 + v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0)
+    let cv_main = v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0
+    // audio-rate modulation on a pitch jack is exponential FM, which pulls the pitch sharp: the
+    // centre tracker takes that pull out and leaves the pitch the jack sets
+    let hold_main = if s.patched[I_HELIX_MAIN_CV] > 0 { v.cv_centre[0].push(cv_main * LN2, s.centre_slow, s.centre_mean) } else { 1.0 }
+    let f_main = audio_hz(s.params[K_HELIX_MAIN_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_HELIX_MAIN_FINE]) / 6.0 + cv_main) * hold_main
     let range = s.params[S_HELIX_RANGE].to_u64()
     let pm = s.params[K_HELIX_MOD_PITCH]
     let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f_main * spacelab.dsp.exp2(bip(pm) * 2.0) }
-    let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0)
-        + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
+    let cv_mod = v.inp[I_HELIX_MOD_CV] / 1.2 * bip(s.params[K_HELIX_MOD_CV_AMT]) * 2.0
+    let hold_mod = if s.patched[I_HELIX_MOD_CV] > 0 { v.cv_centre[1].push(cv_mod * LN2, s.centre_slow, s.centre_mean) } else { 1.0 }
+    let f_mod_set = base_mod * spacelab.dsp.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + cv_mod) * hold_mod
+    let f_mod = f_mod_set + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
+    // An FM jack carries one value a tick. At audio rates it is rebuilt between those values as
+    // a band-limited signal (CB-SPMP's sampled input) and handed to the oscillator as phase, so
+    // images of the modulator round the tick rate stay out of the FM. That takes eight ticks.
+    let band_mod = range != 0 && s.patched[I_HELIX_MOD_FM] > 0
+    if band_mod {
+        let c = v.fm_jack[1].push(v.inp[I_HELIX_MOD_FM])
+        v.hx_mod.frequency_modulate(spacelab.cbinput.phase_of(c, s.params[K_HELIX_MOD_FM_AMT] * base_mod / 5.0 / s.sr2))
+    }
     // SYNC: restart the modulation oscillator when the main one wraps (MAIN) or at note-on (NOTE).
     // HARD always restarts; SOFT only in the second half of the cycle, so it locks without the edge.
     let sync = s.params[S_HELIX_SYNC].to_u64()
     let to_note = s.params[S_HELIX_SYNC_TO] > 0.5
     let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
     let duty = if shape <= 0.5 { 0.5 } else { 0.5 - 0.48 * (shape - 0.5) * 2.0 }
-    let w_mod = f_mod / s.sr2
+    let w_mod = (if band_mod { f_mod_set } else { f_mod }) / s.sr2
     let m_wave: f64 = 0.0
     if range == 0 {
         // In the slow range the plain shapes are used: a band-limited edge rings, which a
@@ -988,6 +1020,12 @@ fn helix(mut v: Voice, s: Shared) {
             // The modulator's phase runs on the same stencil as the main oscillator's, a cubic
             // in frequency through four ticks: under FM a straight line of frequency from
             // tick to tick leaves the modulation itself 66 dB clean, the stencil 104 dB.
+            //
+            // It runs on an analog core: the edge is a reset of 15 microseconds and not a step,
+            // the threshold wanders a little from cycle to cycle, and a soft sync acts only in
+            // the second half of the ramp. The drive is trimmed so the reset costs no pitch.
+            if v.hx_core.theta != v.hx_mod.phi_end { v.hx_core.place(v.hx_mod.phi_end) }
+            v.hx_core.params.reset_ticks = 15.0e-6 * s.sr2
             v.hx_mod.step(w_mod)
             let g = spacelab.cbexact.unit(v.hx_mod.course())
             let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
@@ -995,23 +1033,22 @@ fn helix(mut v: Voice, s: Shared) {
                 // led by the main oscillator's phase as it truly ran over its last tick, not a straight
                 // line between where it stood: under FM its wrap falls elsewhere in the tick
                 events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.hx_osc.course()); 8], 1, 0.0, true)
-                if sync == 1 { events = spacelab.cbexact.soft(events, g) }
             }
+            v.hx_core.tick(g, v.hx_core.trim(w_mod), events, if sync == 1 { 0.5 } else { 1.0 }, 1.0)
             let mu: [f64; 16] = [0.0; 16]
-            let end: f64 = 0.0
             if shape > 0.0 {
                 let width = spacelab.cbexact.ramp(v.hx_duty, duty)
-                end = spacelab.cbexact.project_tick([g; 8], 1, spacelab.cbexact.pulse(width, spacelab.cbexact.level(1.0), true), events, mut mu)
+                v.hx_core.project(spacelab.cbexact.pulse(width, spacelab.cbexact.level(1.0), true), mut mu)
             }
             if shape < 0.5 && sync != 0 {
                 // Below the middle of SHAPE the pulse fades to a sine. A synced sine has resets
                 // in it and is projected too; moments add like signals.
                 let sm: [f64; 16] = [0.0; 16]
-                end = spacelab.cbexact.project_tick([g; 8], 1, spacelab.cbexact.sine(), events, mut sm)
+                v.hx_core.project(spacelab.cbexact.sine(), mut sm)
                 for d in 0..16 { mu[d] = sm[d] + (mu[d] - sm[d]) * 2.0 * shape }
             }
             projected = v.hx_ring.push(s.proj, mu)
-            v.hx_mod.phi_end = end - std.f64.floor(end)
+            v.hx_mod.phi_end = v.hx_core.theta
             if v.hx_warm < 32 { v.hx_warm = v.hx_warm + 1 }
         } else {
             v.hx_mod.step(w_mod)
@@ -1030,7 +1067,11 @@ fn helix(mut v: Voice, s: Shared) {
     v.hx_pm = v.hx_mod.phi_end
     let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
     let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
-    let fm_in = v.inp[I_HELIX_MAIN_FM] / 5.0 * s.params[K_HELIX_MAIN_FM_AMT] * f_main
+    let fm_in: f64 = 0.0
+    if s.patched[I_HELIX_MAIN_FM] > 0 {
+        let c = v.fm_jack[0].push(v.inp[I_HELIX_MAIN_FM])
+        v.hx_osc.frequency_modulate(spacelab.cbinput.phase_of(c, s.params[K_HELIX_MAIN_FM_AMT] * f_main / 5.0 / s.sr2))
+    }
     let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
     let t_mod = if s.params[B_HELIX_TO_TIMBRE] > 0.5 { 0.5 * index * m_wave } else { 0.0 }
     let timbre = clamp01(s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]) + t_mod)
@@ -1144,17 +1185,27 @@ fn helix(mut v: Voice, s: Shared) {
 fn prism(mut v: Voice, s: Shared) {
     let notes = s.params[B_PRISM_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
-    let f = audio_hz(s.params[K_PRISM_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_PRISM_FINE]) / 6.0 + v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0)
+    let cv_main = v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0
+    let hold_main = if s.patched[I_PRISM_CV_IN] > 0 { v.cv_centre[2].push(cv_main * LN2, s.centre_slow, s.centre_mean) } else { 1.0 }
+    let f = audio_hz(s.params[K_PRISM_PITCH]) * spacelab.dsp.exp2(key_oct + bip(s.params[K_PRISM_FINE]) / 6.0 + cv_main) * hold_main
     let range = s.params[S_PRISM_RANGE].to_u64()
     let pm = s.params[K_PRISM_MOD_PITCH]
     let base_mod = if range == 0 { slow_hz(pm) } else if range == 1 { audio_hz(pm) } else { f * spacelab.dsp.exp2(bip(pm) * 2.0) }
-    let f_mod = base_mod * spacelab.dsp.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0)
-        + (if s.params[B_PRISM_TABLE_A] >= 5.0 { 0.0 } else { v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod })
+    let cv_mod = v.inp[I_PRISM_MOD_CV_IN] / 1.2 * bip(s.params[K_PRISM_MOD_CV]) * 2.0
+    let hold_mod = if s.patched[I_PRISM_MOD_CV_IN] > 0 { v.cv_centre[3].push(cv_mod * LN2, s.centre_slow, s.centre_mean) } else { 1.0 }
+    let f_mod_set = base_mod * spacelab.dsp.exp2(bip(s.params[K_PRISM_MOD_FINE]) / 6.0 + cv_mod) * hold_mod
+    let f_mod = f_mod_set + (if s.params[B_PRISM_TABLE_A] >= 5.0 { 0.0 } else { v.inp[I_PRISM_MOD_FM_IN] / 5.0 * bip(s.params[K_PRISM_MOD_FM]) * base_mod })
+    // the FM jacks band-limited, as in HELIX
+    let band_mod = range != 0 && s.params[B_PRISM_TABLE_A] < 5.0 && s.patched[I_PRISM_MOD_FM_IN] > 0
+    if band_mod {
+        let c = v.fm_jack[3].push(v.inp[I_PRISM_MOD_FM_IN])
+        v.pr_mod.frequency_modulate(spacelab.cbinput.phase_of(c, bip(s.params[K_PRISM_MOD_FM]) * base_mod / 5.0 / s.sr2))
+    }
     let hard = s.params[B_PRISM_HARD_SYNC] > 0.5
     let soft = s.params[B_PRISM_SOFT_SYNC] > 0.5
     let to_note = s.params[B_PRISM_NOTE_SYNC] > 0.5
     let shape = s.params[S_PRISM_SHAPE].to_u64()
-    let w_mod = f_mod / s.sr2
+    let w_mod = (if band_mod { f_mod_set } else { f_mod }) / s.sr2
     let m: f64 = 0.0
     if range == 0 {
         // plain shapes in the slow range
@@ -1169,19 +1220,22 @@ fn prism(mut v: Voice, s: Shared) {
     } else {
         // saw, square and triangle projected exactly, with sync inside the tick
         if (hard || soft) && to_note && v.held == 1 && (hard || v.pr_pm > 0.5) { v.pr_mod.phi_end = 0.0 }
+        // on an analog core, as HELIX's
+        if v.pr_core.theta != v.pr_mod.phi_end { v.pr_core.place(v.pr_mod.phi_end) }
+        v.pr_core.params.reset_ticks = 15.0e-6 * s.sr2
         v.pr_mod.step(w_mod)
         let g = spacelab.cbexact.unit(v.pr_mod.course())
         let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
         if (hard || soft) && !to_note {
             events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.pr_osc.course()); 8], 1, 0.0, true)
-            if !hard { events = spacelab.cbexact.soft(events, g) }
         }
         let wave = if shape == 0 { spacelab.cbexact.saw() } else if shape == 2 { spacelab.cbexact.triangle(spacelab.cbexact.level(0.5)) }
             else { spacelab.cbexact.pulse(spacelab.cbexact.level(0.5), spacelab.cbexact.level(1.0), false) }
+        v.pr_core.tick(g, v.pr_core.trim(w_mod), events, if hard { 1.0 } else { 0.5 }, 1.0)
         let mu: [f64; 16] = [0.0; 16]
-        let end = spacelab.cbexact.project_tick([g; 8], 1, wave, events, mut mu)
+        v.pr_core.project(wave, mut mu)
         m = v.pr_ring.push(s.proj, mu)
-        v.pr_mod.phi_end = end - std.f64.floor(end)
+        v.pr_mod.phi_end = v.pr_core.theta
     }
     v.pr_prev = v.pr_p
     v.pr_w = w_mod
@@ -1191,7 +1245,11 @@ fn prism(mut v: Voice, s: Shared) {
     let tb = s.params[B_PRISM_TABLE_B].to_u64()
     // With a scan bank chosen on side B, the FM knob and input place its window instead of
     // modulating the pitch.
-    let fm_in = if tb >= 5 { 0.0 } else { v.inp[I_PRISM_FM_IN] / 5.0 * bip(s.params[K_PRISM_FM]) * f }
+    let fm_in: f64 = 0.0
+    if tb < 5 && s.patched[I_PRISM_FM_IN] > 0 {
+        let c = v.fm_jack[2].push(v.inp[I_PRISM_FM_IN])
+        v.pr_osc.frequency_modulate(spacelab.cbinput.phase_of(c, bip(s.params[K_PRISM_FM]) * f / 5.0 / s.sr2))
+    }
     let fm = fm_in + (if s.params[B_PRISM_TO_PITCH] > 0.5 { depth * 4.0 * f_mod * m } else { 0.0 })
     let morph = clamp01(s.params[K_PRISM_MORPH] + v.inp[I_PRISM_MORPH_IN] / 10.0 * bip(s.params[K_PRISM_MORPH_CV]) + (if s.params[B_PRISM_TO_MORPH] > 0.5 { 0.5 * depth * m } else { 0.0 }))
     let warp = clamp01(s.params[K_PRISM_WARP] + v.inp[I_PRISM_WARP_IN] / 10.0 * bip(s.params[K_PRISM_WARP_CV]) + (if s.params[B_PRISM_TO_WARP] > 0.5 { 0.5 * depth * m } else { 0.0 }))

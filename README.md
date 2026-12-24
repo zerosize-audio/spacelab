@@ -265,6 +265,42 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - Light bouncing between the panel's parts. The live shading has a key light, a room and the
   lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.
+- **CB-SPMP's analog core, sampled input and control laws** (its update of December 2026) are
+  ported and in use; its low-latency output chain is not.
+  - *Analog core* (`src/cbanalog.blood`). HELIX's and PRISM's modulation oscillators run on
+    it whenever they have edges or sync, with no switch: the edge is a reset of 15
+    microseconds and not a step, the threshold wanders by 3 parts in 10 000 of a cycle from
+    cycle to cycle, and the reverse current source is 1.6 per cent weaker than the forward
+    one. The drive is trimmed so that the reset costs no pitch (upstream lets the pitch run
+    flat or trims to first order; here a modulator set to a ratio of the main oscillator has
+    to stay on it). Measured on PRISM's modulation saw at 1760 Hz: pitch unchanged (under
+    0.01 cent), the 19 kHz harmonic 0.95 dB lower, and the jitter's noise 60 dB under the
+    fundamental where the ideal core had nothing above -112 dB. With the ideal parameters
+    the core gives the ideal saw's moments to 1e-9 through wraps, sync and reversal (a
+    test). Ramp curvature, pitch drift and the sub-octave outputs are not ported: there is
+    no jack for a sub-octave, and drift would pull a ratio off.
+  - *Sampled input* (`src/cbinput.blood`; `tools/input_tables.py` makes its tables). A
+    cable into an FM jack of HELIX or PRISM (main or modulation oscillator, audio ranges)
+    is rebuilt between its tick values as a band-limited signal, a Kaiser-windowed sinc of
+    half-width eight ticks, and reaches the oscillator as phase: the tick's phase is now one
+    polynomial of degree seven, the stencil plus the input. A 15 kHz sine is rebuilt to
+    1.4e-7. The jack runs eight ticks late for it (83 microseconds at 48 kHz). **Measured
+    in the plugin it brings no gain**: with a sine modulator at 7 kHz, stray lines were
+    already 109.5 dB down before and are after (the measurement's floor), and with a
+    narrow pulse as modulator the strongest stray line is 83.6 dB down against 85.2 dB
+    before. The engine already ticks at twice the sample rate and the stencil is a cubic,
+    so there was little left in the input to remove; what remains is the oscillator's own
+    limit under fast, deep FM.
+  - *Control laws*. Audio-rate modulation on a pitch jack (HELIX MAIN CV and MOD CV, PRISM
+    CV IN and MOD CV IN) is exponential FM, which pulls the pitch sharp as its depth
+    rises; a centre tracker takes the pull out (2 per cent of the exact figure for a sine
+    of index 2.2, a test). A pitch jack also carries pitch, so only what moves faster than
+    30 Hz counts as modulation, and a small excess is passed over: a steady voltage is
+    untouched and a leap of an octave pulls the pitch by under 10 cents for a moment (a
+    test). `add_pm` and the closed-form gain are ported and not used by a module yet.
+  - Audio with no cable in those jacks, and with the modulation oscillators as plain
+    sines, is the same sample for sample as 0.1.2 in the host test. Four voices with every
+    module patched run at the same speed as before to within the build machine's noise.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
@@ -286,6 +322,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
 | `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |
 | `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
+| `src/cbanalog.blood` | Port of CB-SPMP's analog VCO core: reset time, threshold jitter, thru-zero mismatch, windowed sync |
+| `src/cbinput.blood` | Port of CB-SPMP's band-limited sampled input and its control laws |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |

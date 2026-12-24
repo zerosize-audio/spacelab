@@ -1,0 +1,193 @@
+namespace spacelab.cbinput
+
+// A sampled modulation input, band-limited: CB-SPMP's `input` and `control` modules in Blood.
+//
+// A frequency law is a function of continuous time. A modulator that arrives as one value a
+// tick (another module's output on an FM jack) has to be turned into one. A straight line or a
+// cubic through the values lets images of the modulator, round every multiple of the tick
+// rate, into the FM. Here the band-limited signal through the values is rebuilt with a
+// Kaiser-windowed sinc of half-width eight ticks, held as a polynomial on each tick (a Farrow
+// structure): Legendre coefficients to degree eleven. The rebuilding needs eight ticks of the
+// future, so the input runs eight ticks late (83 microseconds at a 96 kHz tick rate). Images
+// of a modulator that ends at 20 kHz are about 140 dB down.
+
+/// Ticks kept on each side of the tick being rebuilt, and the delay of the input.
+pub const HALF: u64 = 8
+
+/// `IN_B[j * 12 + p]`: the Legendre coefficients, on one tick, of the kernel piece that sample j of
+/// the sixteen kept (oldest first) contributes. A Kaiser-windowed sinc of half-width eight ticks
+/// for a signal that ends at 20 kHz of a 96 kHz tick rate.
+pub const IN_B: [f64; 192] = [
+    -4.566151942578523e-06, 4.961571599598468e-06, 2.5969627138557803e-06, -4.749699633731658e-06,
+    2.0426800392677696e-06, -2.3624570863939305e-07, -7.19602159744567e-08, 2.4756693747359708e-08,
+    -1.5985167624474724e-09, -3.8263776906103754e-10, 6.870562709501754e-11, -3.655810700604558e-13,
+    0.00010183640176060745, -6.968829766410063e-05, -8.928878711800295e-05, 7.1654622130454e-05,
+    -1.3528305730882576e-05, -1.8822996814594408e-06, 9.942003080688936e-07, -8.695286149045301e-08,
+    -1.3460026673458236e-08, 2.9595468656305323e-09, -5.163185040292498e-11, -3.160169745549348e-11,
+    -0.0008301738271401832, 0.0004193367306613096, 0.0008056163644183564, -0.0004407812183912612,
+    2.8772290244362817e-05, 2.1540375580692313e-05, -4.311459287997988e-06, -8.954870596048624e-08,
+    9.742749219294863e-08, -6.4525061019289865e-09, -7.968382652853177e-10, 1.14249424608114e-10,
+    0.004052437218041452, -0.0016011571401133946, -0.004108672600407642, 0.0016999149957066413,
+    4.6323817944019614e-05, -0.00010026940299458913, 1.0214550515113697e-05, 1.513184308884374e-06,
+    -3.065543974021753e-07, -1.4801688410784757e-09, 3.5899148396954186e-09, -1.585837173670437e-10,
+    -0.014267826366304234, 0.004581486285757968, 0.014784974340211613, -0.004884836963702589,
+    -0.0005040827554805282, 0.00030921819300842217, -1.3659686051423811e-05, -5.912503940577226e-06,
+    6.026868197934877e-07, 4.506543091533976e-08, -8.281488665713015e-09, -7.525327306406973e-11,
+    0.040699079236145234, -0.011289581490224142, -0.04251062200833516, 0.01202077252279989,
+    0.0018046737429851935, -0.0007455316255129033, 7.661725414828565e-06, 1.447998396746795e-05,
+    -8.04859775510223e-07, -1.4017541693777953e-07, 1.2264896109236338e-08, 7.869139981168586e-10,
+    -0.10823927796260885, 0.031241635230895928, 0.11129328678499321, -0.03263556923070138,
+    -0.003057713674068808, 0.0014192137674829853, 3.006475692809553e-06, -2.554232017965486e-05,
+    7.098873597033924e-07, 2.643590925428268e-07, -1.1611903180360953e-08, -1.815520320120115e-09,
+    0.5784884884514975, -0.5587192706357624, -0.08017789081522454, 0.06068742678069216,
+    0.0016935055464330087, -0.0020015490778186253, -3.82390489478834e-06, 3.3745461421051077e-05,
+    -2.840603823697714e-07, -3.551115597400894e-07, 4.82521896524586e-09, 2.5970725412067814e-09,
+    0.5784884884514974, 0.5587192706357625, -0.08017789081522439, -0.06068742678069216,
+    0.0016935055464330703, 0.002001549077818597, -3.8239048948049414e-06, -3.374546142107665e-05,
+    -2.8406038241057807e-07, 3.5511155974804476e-07, 4.8252190160136266e-09, -2.597072570886816e-09,
+    -0.10823927796260883, -0.03124163523089592, 0.11129328678499321, 0.032635569230701364,
+    -0.0030577136740688156, -0.0014192137674829957, 3.00647569280978e-06, 2.5542320179655182e-05,
+    7.098873597012715e-07, -2.6435909255771424e-07, -1.1611903167184508e-08, 1.8155203212653036e-09,
+    0.040699079236145234, 0.01128958149022414, -0.042510622008335164, -0.012020772522799872,
+    0.001804673742985187, 0.0007455316255128662, 7.661725414828667e-06, -1.4479983967465542e-05,
+    -8.048597755122813e-07, 1.4017541695867414e-07, 1.2264896113913654e-08, -7.869139885064227e-10,
+    -0.014267826366304236, -0.004581486285757971, 0.014784974340211615, 0.004884836963702584,
+    -0.0005040827554805283, -0.0003092181930084117, -1.3659686051423108e-05, 5.912503940584563e-06,
+    6.026868197998133e-07, -4.5065430923669906e-08, -8.281488678271972e-09, 7.525325912614259e-11,
+    0.004052437218041451, 0.0016011571401133942, -0.004108672600407641, -0.001699914995706641,
+    4.632381794401977e-05, 0.00010026940299458911, 1.0214550515114148e-05, -1.5131843088841847e-06,
+    -3.065543974022113e-07, 1.4801688414496879e-09, 3.5899148398610135e-09, 1.5858371717709655e-10,
+    -0.0008301738271401832, -0.0004193367306613096, 0.0008056163644183562, 0.00044078121839126087,
+    2.877229024436281e-05, -2.1540375580692358e-05, -4.311459287997905e-06, 8.954870596045375e-08,
+    9.742749219288105e-08, 6.452506101942896e-09, -7.968382652482865e-10, -1.1424942456163307e-10,
+    0.0001018364017606075, 6.968829766410063e-05, -8.928878711800295e-05, -7.165462213045401e-05,
+    -1.3528305730882571e-05, 1.8822996814594387e-06, 9.942003080688898e-07, 8.695286149045387e-08,
+    -1.3460026673459542e-08, -2.9595468656189964e-09, -5.16318504056646e-11, 3.1601697453961544e-11,
+    -4.566151942578523e-06, -4.961571599598467e-06, 2.596962713855781e-06, 4.74969963373166e-06,
+    2.04268003926777e-06, 2.3624570863939323e-07, -7.196021597445658e-08, -2.4756693747359896e-08,
+    -1.5985167624468983e-09, 3.826377690608936e-10, 6.870562709480979e-11, 3.6558107026524115e-13,
+]
+
+/// `IN_M[k * 12 + p]`: what Legendre coefficient p of a rate on the tick adds to coefficient k of
+/// its integral from the tick's start, as a polynomial in the place measured from the tick's
+/// middle; the integral is cut at its eighth Legendre term first.
+pub const IN_M: [f64; 96] = [
+    0.5, -0.25, -2.7755575615628914e-17, 0.0625,
+    -2.0816681711721685e-17, -0.03125, 6.938893903907228e-18, 0.010416666666666664,
+    1.214306433183765e-17, 1.0408340855860843e-17, 6.938893903907228e-18, -1.214306433183765e-17,
+    1.0, 0.0, -0.5, 0.0,
+    0.375, 0.0, -0.31249999999999994, 0.0,
+    0.12867647058823525, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, -1.5,
+    0.0, 1.875, 0.0, -0.8749999999999999,
+    0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 2.0, 0.0,
+    -5.0, 0.0, 8.75, 0.0,
+    -4.632352941176469, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 5.0,
+    0.0, -17.5, 0.0, 10.499999999999998,
+    0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0,
+    14.0, 0.0, -62.99999999999999, 0.0,
+    40.76470588235293, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0,
+    0.0, 42.0, 0.0, -30.799999999999997,
+    0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 132.0, 0.0,
+    -100.94117647058822, 0.0, 0.0, 0.0,
+]
+
+/// One input's recent values and where the next one goes.
+@repr(C)
+@derive(Copy)
+pub struct Sampled {
+    hist: [f64; 16]
+    pos: u64
+}
+
+pub fn sampled() -> Sampled { Sampled { hist: [0.0; 16], pos: 0 } }
+
+/// Take the next value. Returns the signal over the tick that ended eight ticks ago, as
+/// Legendre coefficients on that tick.
+pub fn Sampled.push(mut i: Sampled, x: f64) -> [f64; 12] {
+    i.hist[i.pos] = x
+    i.pos = (i.pos + 1) % 16
+    let c: [f64; 12] = [0.0; 12]
+    for j in 0..16 {
+        let v = i.hist[(i.pos + j) % 16]
+        if v != 0.0 {
+            for d in 0..12 { c[d] = c[d] + v * IN_B[j * 12 + d] }
+        }
+    }
+    c
+}
+
+/// The signal `c` at `tau`, 0 at its tick's start and 1 at its end.
+pub fn at(c: [f64; 12], tau: f64) -> f64 {
+    let x = 2.0 * tau - 1.0
+    let below: f64 = 1.0
+    let here: f64 = x
+    let acc = c[0] + c[1] * x
+    for n in 1..11 {
+        let next = ((2 * n + 1).to_f64() * x * here - n.to_f64() * below) / (n + 1).to_f64()
+        below = here
+        here = next
+        acc = acc + c[n + 1] * here
+    }
+    acc
+}
+
+/// The phase a frequency of `dev * c` cycles a tick adds over its tick, from nothing at the
+/// tick's start: in powers of the place measured from the tick's middle, as `Osc` takes it.
+pub fn phase_of(c: [f64; 12], dev: f64) -> [f64; 8] {
+    let out: [f64; 8] = [0.0; 8]
+    for k in 0..8 {
+        let acc: f64 = 0.0
+        for p in 0..12 { acc = acc + IN_M[k * 12 + p] * c[p] }
+        out[k] = acc * dev
+    }
+    out
+}
+
+// ---- musical control laws --------------------------------------------------------------------
+
+/// Exponential FM, `f = f0 e^(k m)`, raises the mean frequency: the note goes sharp as the
+/// index rises. For a sine modulator of size one the mean is the Bessel function I0(k); this
+/// is one over it, the factor that puts the mean back on `f0`. (`k` in nepers.)
+pub fn expo_centre_gain(k: f64) -> f64 { 1.0 / spacelab.cbspmp.bessel_i0(k) }
+
+/// The same correction for a modulator of any shape: the running mean of `e^(k m)`, and its
+/// reciprocal. A pitch jack carries pitch as well as modulation, so only what moves faster than
+/// `slow`'s corner is treated as modulation: a steady voltage or a slow sweep is left alone.
+/// A step in pitch is fast for a moment, and the correction is weighted so that a small excess
+/// (under a few per cent, what a step leaves) is passed over and a large one (sustained
+/// audio-rate FM) is taken out in full.
+@repr(C)
+@derive(Copy)
+pub struct Centre {
+    slow: f64       // the input's slow part, in the exponent's units
+    first: f64      // e raised to what is left, smoothed once
+    mean: f64       // and twice: its mean, with little left of the modulator's own rate
+}
+
+pub fn centre() -> Centre { Centre { slow: 0.0, first: 1.0, mean: 1.0 } }
+
+/// Take the exponent `km` (nepers) this tick. `a_slow` and `a_mean` are the two trackers' steps,
+/// `1 - e^(-2 pi hz / rate)` for corners of about 30 Hz and 2 Hz. Returns the factor for `f0`.
+pub fn Centre.push(mut c: Centre, km: f64, a_slow: f64, a_mean: f64) -> f64 {
+    c.slow = c.slow + a_slow * (km - c.slow)
+    c.first = c.first + a_mean * (spacelab.dsp.exp(km - c.slow) - c.first)
+    c.mean = c.mean + a_mean * (c.first - c.mean)
+    let excess = c.mean - 1.0
+    1.0 / (1.0 + excess * excess * excess / (excess * excess + 0.0016))
+}
+
+/// Phase modulation beside frequency modulation: add the phase offset `pm`, a polynomial on the
+/// same stretch of the tick, to a drive piece. The clock that made the piece is not touched, so
+/// the offset does not accumulate.
+pub fn add_pm(g: spacelab.cbexact.PhasePoly, pm: spacelab.cbexact.PhasePoly) -> spacelab.cbexact.PhasePoly {
+    let out = g
+    for k in 0..8 { out.c[k] = g.c[k] + pm.c[k] }
+    out
+}
