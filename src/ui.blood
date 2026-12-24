@@ -591,7 +591,11 @@ fn pointer(fb: std.ffi.MutPtr<u8>, cx: f64, cy: f64, value: f64) needs { std.Uns
     let turn = (-135.0 + 270.0 * frame.to_f64() / 63.0) * std.f64.PI / 180.0
     let dx = std.f64.sin(turn)
     let dy = -std.f64.cos(turn)
-    stroke_plain(fb, cx + 4.0 * dx, cy + 4.0 * dy, cx + 14.5 * dx, cy + 14.5 * dy, 1.25, 176.0, 178.0, 182.0)
+    // The cap's axis as it is in the knob's picture, measured from the silver caps' own lines:
+    // two pixels left of the middle of the picture's cell, which is laid on whole pixels.
+    let ox = std.f64.floor(cx + 0.5) - 2.0
+    let oy = std.f64.floor(cy + 0.5) - 0.1
+    stroke_plain(fb, ox + 4.0 * dx, oy + 4.0 * dy, ox + 14.0 * dx, oy + 14.0 * dy, 1.25, 176.0, 178.0, 182.0)
 }
 
 /// Copy one knob frame onto the frame buffer through a soft circular mask.
