@@ -12,9 +12,10 @@
 /// Ported: phase polynomials, event location, saw, triangle, pulse and sine, hard sync inside
 /// the tick, the phase clock, the cutting of a tick at control breakpoints, and the collocation
 /// solver for coupled oscillators, here for a feedback pair with its matrix worked out by hand
-/// where the original takes any network as a function. Not ported: the folder shape (SpaceLab's
-/// fold is its own curve; its corners are found in cbspmp.blood), the weighted and mixed saw projections, and the SIMD
-/// kernels; here nothing allocates and the event lists are fixed arrays.
+/// where the original takes any network as a function; for networks of up to four oscillators
+/// that modulate each other through their sines; and the weighted and mixed saw projections.
+/// Not ported: the folder shape (SpaceLab's fold is its own curve; its corners are found in
+/// cbspmp.blood), and the SIMD kernels and four-voice bank, which compute the same numbers; here nothing allocates and the event lists are fixed arrays.
 namespace spacelab.cbexact
 
 const GX: [f64; 16] = [-0.9894009349916499, -0.9445750230732326, -0.8656312023878318, -0.755404408355003, -0.6178762444026438, -0.45801677765722737, -0.2816035507792589, -0.09501250983763744, 0.09501250983763744, 0.2816035507792589, 0.45801677765722737, 0.6178762444026438, 0.755404408355003, 0.8656312023878318, 0.9445750230732326, 0.9894009349916499]
@@ -743,4 +744,204 @@ pub fn Coupled.piece(mut o: Coupled, n: Pair, a: f64, b: f64) -> [PhasePoly; 2] 
 pub fn Coupled.wrap(mut o: Coupled) {
     o.y[0] = o.y[0] - std.f64.floor(o.y[0])
     o.y[1] = o.y[1] - std.f64.floor(o.y[1])
+}
+
+// ---- weighted saws -----------------------------------------------------------------------------
+
+/// Adds to `mu` the moments on `[a, b]` of a mix of saws, each times its own weight: the sum
+/// over the first `n` terms of `w_m(u) saw(phi_m(u))`, for phase and weight polynomials that
+/// all share one part of the tick. Exact: the wraps of every phase are merged, and between two
+/// of them the mix is one polynomial of degree 14 at most, integrated in closed form. With one
+/// term this is a saw under a moving level.
+pub fn project_saw_mix(phases: [PhasePoly; 4], weights: [PhasePoly; 4], n: u64, a: f64, b: f64, mut mu: [f64; 16]) {
+    if b - a <= 0.0 || n == 0 { return }
+    let br = Cuts { u: [0.0; 64], n: 0 }
+    br.push(a)
+    for m in 0..n { level_crossings(phases[m], a, b, mut br) }
+    br.push(b)
+    br.sort()
+    for w in 0..(br.n - 1) {
+        let pa = br.u[w]
+        let pb = br.u[w + 1]
+        if pb <= pa { continue }
+        let mid = 0.5 * (pa + pb)
+        let f: [f64; 16] = [0.0; 16]
+        for m in 0..n {
+            let k = std.f64.floor(phases[m].eval(mid))
+            let s: [f64; 8] = [0.0; 8]
+            for q in 0..8 { s[q] = 2.0 * phases[m].c[q] }
+            s[0] = s[0] - (2.0 * k + 1.0)
+            for i in 0..8 { for j in 0..8 { f[i + j] += s[i] * weights[m].c[j] } }
+        }
+        // Coefficients below the rounding of the integral are dropped: slowly moving weights
+        // leave the top degrees at about 1e-30.
+        let scale: f64 = 0.0
+        for q in 0..15 { scale += std.f64.abs(f[q]) }
+        let len: u64 = 15
+        loop {
+            if len <= 1 || std.f64.abs(f[len - 1]) > 1.0e-18 * scale { break }
+            len = len - 1
+        }
+        poly_piece(mut mu, pa, pb, f, len, phases[0].a, phases[0].inv_l)
+    }
+}
+
+// ---- networks of up to four oscillators -------------------------------------------------------
+
+/// Up to four oscillators, each of which may modulate the frequency of any, itself included,
+/// with no delay: self-FM, cross-FM, stacks and rings. In cycles a tick,
+/// `y_i' = base[i] + sum over j of depth[i * 4 + j] sin(2 pi y_j)`.
+/// Every number moves in a straight line across the tick, `from` at its start, `to` at its end.
+/// (The original takes any network as a function; this is the family SpaceLab can state
+/// without one.)
+@repr(C)
+@derive(Copy)
+pub struct Network {
+    n: u64
+    base_from: [f64; 4]
+    base_to: [f64; 4]
+    depth_from: [f64; 16]
+    depth_to: [f64; 16]
+}
+
+/// The phases of a network, wrapped at each tick's end.
+@repr(C)
+@derive(Copy)
+pub struct Operators {
+    y: [f64; 4]
+    passes: u64
+}
+
+pub fn operators(y: [f64; 4]) -> Operators { Operators { y: y, passes: 0 } }
+
+/// Solves `n` linear equations `m x = b` in place, `m` by rows of 28: elimination with the
+/// largest pivot of each column.
+fn solve_rows(mut m: [f64; 784], mut b: [f64; 28], n: u64) {
+    for col in 0..n {
+        let best: u64 = col
+        for r in (col + 1)..n { if std.f64.abs(m[r * 28 + col]) > std.f64.abs(m[best * 28 + col]) { best = r } }
+        if best != col {
+            for q in 0..n {
+                let t = m[col * 28 + q]
+                m[col * 28 + q] = m[best * 28 + q]
+                m[best * 28 + q] = t
+            }
+            let t = b[col]
+            b[col] = b[best]
+            b[best] = t
+        }
+        let pivot = m[col * 28 + col]
+        if pivot == 0.0 { continue }
+        for r in (col + 1)..n {
+            let f = m[r * 28 + col] / pivot
+            if f != 0.0 {
+                for q in col..n { m[r * 28 + q] = m[r * 28 + q] - f * m[col * 28 + q] }
+                b[r] = b[r] - f * b[col]
+            }
+        }
+    }
+    for q in 0..n {
+        let row = n - 1 - q
+        let acc: f64 = b[row]
+        for k in (row + 1)..n { acc = acc - m[row * 28 + k] * b[k] }
+        b[row] = if m[row * 28 + row] != 0.0 { acc / m[row * 28 + row] } else { 0.0 }
+    }
+}
+
+/// One piece `[a, b]` of the tick, as `Coupled.piece` for a pair: seven-stage Gauss-Legendre
+/// collocation, Newton's method with the exact matrix at each pass, and each operator's phase
+/// polynomial returned. The state moves to the piece's end, not wrapped.
+pub fn Operators.piece(mut o: Operators, net: Network, a: f64, b: f64) -> [PhasePoly; 4] {
+    let n = std.num.clamp(net.n, 1, 4)
+    let len = b - a
+    let tau = 2.0 * std.f64.PI
+    let dim = 7 * n
+    let k: [f64; 28] = [0.0; 28]                // stage slopes k[i * 4 + v]
+    // start along the tangent at the piece's start
+    let f0: [f64; 4] = [0.0; 4]
+    for v in 0..n {
+        let acc: f64 = net.base_from[v] + (net.base_to[v] - net.base_from[v]) * a
+        for j in 0..n { acc += (net.depth_from[v * 4 + j] + (net.depth_to[v * 4 + j] - net.depth_from[v * 4 + j]) * a) * std.f64.sin(tau * o.y[j]) }
+        f0[v] = acc
+    }
+    for i in 0..7 { for v in 0..n { k[i * 4 + v] = f0[v] } }
+    o.passes = 0
+    let prev: f64 = 1.0e300
+    let prev_rho: f64 = 1.0e300
+    for pass in 0..24 {
+        o.passes = pass + 1
+        let g: [f64; 28] = [0.0; 28]
+        let m: [f64; 784] = [0.0; 784]
+        // the stage states
+        let ys: [f64; 28] = [0.0; 28]
+        for v in 0..n {
+            let mean: f64 = 0.0
+            for j in 0..7 { mean += k[j * 4 + v] }
+            mean = mean / 7.0
+            for i in 0..7 {
+                let acc: f64 = STAGE[i] * mean
+                for j in 0..7 { acc += STAGE_A[i * 7 + j] * (k[j * 4 + v] - mean) }
+                ys[i * 4 + v] = o.y[v] + len * acc
+            }
+        }
+        for i in 0..7 {
+            let u = a + len * STAGE[i]
+            let sn: [f64; 4] = [0.0; 4]
+            let cs: [f64; 4] = [0.0; 4]
+            for j in 0..n {
+                sn[j] = std.f64.sin(tau * ys[i * 4 + j])
+                cs[j] = std.f64.cos(tau * ys[i * 4 + j])
+            }
+            for v in 0..n {
+                let slope: f64 = net.base_from[v] + (net.base_to[v] - net.base_from[v]) * u
+                for j in 0..n {
+                    let depth = net.depth_from[v * 4 + j] + (net.depth_to[v * 4 + j] - net.depth_from[v * 4 + j]) * u
+                    slope += depth * sn[j]
+                    // the matrix I - len (A x J_i), unknowns in the order stage, operator
+                    let jac = tau * depth * cs[j]
+                    for q in 0..7 { m[(i * n + v) * 28 + q * n + j] = -jac * len * STAGE_A[i * 7 + q] }
+                }
+                g[i * n + v] = k[i * 4 + v] - slope
+                m[(i * n + v) * 28 + i * n + v] += 1.0
+            }
+        }
+        solve_rows(mut m, mut g, dim)
+        let step: f64 = 0.0
+        let size: f64 = 0.0
+        let most: f64 = 0.0
+        for i in 0..7 {
+            for v in 0..n {
+                k[i * 4 + v] = k[i * 4 + v] - g[i * n + v]
+                step = std.f64.max(step, std.f64.abs(g[i * n + v]))
+                size = std.f64.max(size, std.f64.abs(k[i * 4 + v]))
+            }
+        }
+        for v in 0..n { most = std.f64.max(most, std.f64.abs(o.y[v])) }
+        let tol = 4.0 * 2.220446049250313e-16 * (size + 1.0 / 64.0)
+        let floor = 1.0e-13 * (1.0 + size + most)
+        let rho = std.f64.max(step / prev, prev_rho)
+        if step <= tol || (pass >= 2 && rho < 0.5 && rho / (1.0 - rho) * step <= tol) || (pass >= 2 && step >= 0.5 * prev && step <= floor) { break }
+        prev_rho = step / prev
+        prev = step
+    }
+    let out: [PhasePoly; 4] = [PhasePoly { c: [0.0; 8], a: a, inv_l: 1.0 / len }; 4]
+    for v in 0..n {
+        out[v].c[0] = o.y[v]
+        let mean: f64 = 0.0
+        for j in 0..7 { mean += k[j * 4 + v] }
+        mean = mean / 7.0
+        out[v].c[1] += len * mean
+        for j in 0..7 {
+            let dk = len * (k[j * 4 + v] - mean)
+            if dk != 0.0 { for p in 1..8 { out[v].c[p] += dk * STAGE_W[j * 8 + p] } }
+        }
+        let inc: f64 = 0.0
+        for q in 0..7 { inc += out[v].c[7 - q] }
+        o.y[v] = o.y[v] + inc
+    }
+    out
+}
+
+pub fn Operators.wrap(mut o: Operators) {
+    for v in 0..4 { o.y[v] = o.y[v] - std.f64.floor(o.y[v]) }
 }

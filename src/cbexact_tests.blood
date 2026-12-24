@@ -241,3 +241,64 @@ test "a feedback pair's phase polynomial feeds the projection" {
         assert std.f64.abs(mu[0]) <= 1.0
     }
 }
+
+test "a network of two is the pair, and a ring of four agrees with itself in finer pieces" {
+    // the same pair through both solvers
+    let pair = held([0.031, 0.047], [0.09, -0.07], [0.01, 0.0])
+    let net2 = Network { n: 2, base_from: [0.031, 0.047, 0.0, 0.0], base_to: [0.031, 0.047, 0.0, 0.0], depth_from: [0.0; 16], depth_to: [0.0; 16] }
+    net2.depth_from[0] = 0.01
+    net2.depth_from[1] = 0.09
+    net2.depth_from[4] = -0.07
+    net2.depth_to = net2.depth_from
+    let a = coupled(0.0, 0.25)
+    let b = operators([0.0, 0.25, 0.0, 0.0])
+    for t in 0..100 {
+        let _ = a.piece(pair, 0.0, 1.0)
+        a.wrap()
+        let _ = b.piece(net2, 0.0, 1.0)
+        b.wrap()
+    }
+    assert std.f64.abs(a.y[0] - b.y[0]) < 1.0e-12 && std.f64.abs(a.y[1] - b.y[1]) < 1.0e-12
+    // four operators in a ring, each driving the next, the last one itself as well
+    let ring = Network { n: 4, base_from: [0.02, 0.031, 0.043, 0.057], base_to: [0.02, 0.031, 0.043, 0.057], depth_from: [0.0; 16], depth_to: [0.0; 16] }
+    ring.depth_from[0 * 4 + 3] = 0.05
+    ring.depth_from[1 * 4 + 0] = 0.04
+    ring.depth_from[2 * 4 + 1] = -0.06
+    ring.depth_from[3 * 4 + 2] = 0.03
+    ring.depth_from[3 * 4 + 3] = 0.02
+    ring.depth_to = ring.depth_from
+    let whole = operators([0.0, 0.1, 0.2, 0.3])
+    let parts = operators([0.0, 0.1, 0.2, 0.3])
+    for t in 0..100 {
+        let _ = whole.piece(ring, 0.0, 1.0)
+        whole.wrap()
+        for q in 0..4 { let _ = parts.piece(ring, q.to_f64() / 4.0, (q + 1).to_f64() / 4.0) }
+        parts.wrap()
+        assert whole.passes < 24
+    }
+    for v in 0..4 { assert std.f64.abs(whole.y[v] - parts.y[v]) < 1.0e-10 }
+}
+
+test "a saw under a moving level is the level times the saw, and a mix is the sum of its parts" {
+    let g = unit([0.8, 0.5, 0.02, 0.0, 0.0, 0.0, 0.0, 0.0])            // wraps inside the tick
+    let h = unit([0.1, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let one = level(1.0)
+    let plain: [f64; 16] = [0.0; 16]
+    let _ = project_tick([g; 8], 1, saw(), no_sync(), mut plain)
+    // weight 1 gives the plain saw
+    let same: [f64; 16] = [0.0; 16]
+    project_saw_mix([g, g, g, g], [one, one, one, one], 1, 0.0, 1.0, mut same)
+    for d in 0..16 { assert std.f64.abs(same[d] - plain[d]) < 1.0e-13 }
+    // a level that falls from 1 to 0 across the tick: the mean is the integral of (1 - u) saw
+    let fall = ramp(1.0, 0.0)
+    let faded: [f64; 16] = [0.0; 16]
+    project_saw_mix([g, g, g, g], [fall, fall, fall, fall], 1, 0.0, 1.0, mut faded)
+    // (1 - u) saw = saw - u saw, and u = (P_0 + P_1) / 2: so its mean is mu_0 - (mu_0 + mu_1) / 2
+    assert std.f64.abs(faded[0] - (plain[0] - 0.5 * (plain[0] + plain[1]))) < 1.0e-13
+    // two saws mixed at once are the two taken one after the other
+    let both: [f64; 16] = [0.0; 16]
+    project_saw_mix([g, h, h, h], [fall, one, one, one], 2, 0.0, 1.0, mut both)
+    let second: [f64; 16] = [0.0; 16]
+    project_saw_mix([h, h, h, h], [one, one, one, one], 1, 0.0, 1.0, mut second)
+    for d in 0..16 { assert std.f64.abs(both[d] - faded[d] - second[d]) < 1.0e-13 }
+}
