@@ -53,7 +53,7 @@ jobs:
           mkdir -p build     # the editor tests leave their frames here
           # a test has 30 s by default; the hosted macOS machines are sometimes several times
           # slower than that allows for, and a preset test then times out without being wrong
-          BLOOD_TEST_TIMEOUT_MS=180000 blood test
+          BLOOD_TEST_TIMEOUT_MS=600000 blood test
 
       - name: Build SpaceLab.clap
         run: sh scripts/build.sh
