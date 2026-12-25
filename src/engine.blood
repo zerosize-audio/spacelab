@@ -493,8 +493,18 @@ fn Engine.plan(mut e: Engine) {
     e.shared.cab_at[10] = at
 }
 
+/// A hand on the panel wakes the first voice: a drone patched with no key held has to sound.
+/// It goes back to sleep by the usual rule, a second after it falls silent.
+fn Engine.wake(mut e: Engine) {
+    if e.voices[0].live == 0 {
+        e.voices[0].live = 1
+        e.voices[0].quiet = 0
+    }
+}
+
 /// Work out which optional modules any cable listens to, so the rest can be skipped.
 fn Engine.mark_needed(mut e: Engine) {
+    e.wake()
     e.plan()
     for m in 0..5 { e.shared.need[m] = 0 }
     for o in 0..NOUT { e.shared.used[o] = 0 }
@@ -757,6 +767,7 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
     if i >= NP { return }
     let v = std.f64.clamp(value, 0.0, PARAM_MAX[i])
     e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
+    e.wake()
     // RELAY's preset buttons are momentary: act on the press, then release.
     if v > 0.5 && (i == B_RELAY_STORE || i == B_RELAY_RECALL || i == B_RELAY_PREV || i == B_RELAY_NEXT || i == B_RELAY_RESET) {
         let slot = e.slot_index()

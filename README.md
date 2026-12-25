@@ -328,6 +328,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   The slot count went from 64 to 128 for them. A saved state now holds all 128; one saved
   with 64 still loads (the test host cuts a new state back to the old form and loads it), and
   its preset selector is put on the same slot.
+- A patch made by hand with no key held now sounds: plugging a cable or moving a control
+  wakes the first voice, and it sleeps again a second after it falls silent (a test). Before,
+  a drone patched from an empty panel stayed silent until a note or a cycling envelope
+  started the voice.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.

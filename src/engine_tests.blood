@@ -828,3 +828,26 @@ test "a voice stops a second after it is let go and silent, and a new note start
     for k in 0..40 { e.render(mut l, mut r, []) }
     assert peak(l) > 0.05
 }
+
+test "a drone patched by hand sounds with no key held, and sleeps again when unplugged" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.params[K_HELIX_TIMBRE] = 0.4
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    // nothing patched, nothing touched for two seconds: the voice is asleep
+    for b in 0..400 { e.render(mut l, mut r, []) }
+    assert e.voices[0].live == 0
+    assert e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+    let peak: f64 = 0.0
+    for b in 0..100 {
+        e.render(mut l, mut r, [])
+        for i in 0..256 { peak = std.f64.max(peak, std.f64.abs(l[i].to_f64())) }
+    }
+    assert peak > 0.01
+    assert e.disconnect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+    for b in 0..400 { e.render(mut l, mut r, []) }
+    assert e.voices[0].live == 0
+}
