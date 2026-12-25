@@ -4,14 +4,14 @@ namespace spacelab.engine
 fn fresh(mut e: Engine) { e.init(48000.0) }
 
 fn blank() -> Engine {
-    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, idle: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), hx_w: 0.0, pr_w: 0.0, hx_duty: 0.5, hx_dl: [0.0; 16], hx_dn: 0, hx_warm: 0, pr_osc: spacelab.cbspmp.blank_osc(), hx_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), pr_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), fm_jack: [spacelab.cbinput.sampled(); 4], cv_centre: [spacelab.cbinput.centre(); 4], pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
+    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, idle: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], off: [0.0; 89], hold: [0.0; 89], pend: [0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx_osc: spacelab.cbspmp.blank_osc(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), hx_w: 0.0, pr_w: 0.0, hx_duty: 0.5, hx_dl: [0.0; 16], hx_dn: 0, hx_warm: 0, pr_osc: spacelab.cbspmp.blank_osc(), hx_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), pr_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), fm_jack: [spacelab.cbinput.sampled(); 4], cv_centre: [spacelab.cbinput.centre(); 4], pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], svf: [0.0; 4], sb_ap: [0.0; 48], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3] }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
-        shared: Shared { sr2: 0.0, centre_slow: 0.0, centre_mean: 0.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
+        shared: Shared { sr2: 0.0, fade_left: 0, fade_k: 0.0, centre_slow: 0.0, centre_mean: 0.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], comp: [0.0; 17], fold_dc: [0.0; 17], bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0 },
         hb: [0.0; 127], ring_lr: [0.0; 256], ring_pos: 0, meter: [0.0; 2], cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_gate: [1; 64], cad_cents: [0.0; 64], cad_clip: [0.0; 9], ctrl_cc: [0; 12], cad_time: [1.0; 4], cad_mult: [0; 64], cad_sync: [0; 64], cad_lstart: [0; 64], cad_loop: [0; 64], cad_count: [10; 64], cad_end: [15; 4], cad_cycle: [1; 4], cad_loops_left: [0; 64], cad_starts: [0; 64], cad_wait: [0; 4], cad_copy: 0, cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0, chan_in: -1.0,
         held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
-        slot_used: [0; 128], slot_params: [0.0; 26112], slot_src: [0; 32768], slot_dst: [0; 32768], slot_ncab: [0; 128], slot_cad_f: [0.0; 16384], slot_cad_b: [0; 58368], slot_factory: [0; 128] }
+        slot_used: [0; 128], slot_params: [0.0; 26112], slot_src: [0; 32768], slot_dst: [0; 32768], slot_ncab: [0; 128], slot_cad_f: [0.0; 16384], slot_cad_b: [0; 58368], slot_factory: [0; 128], glide_id: [0; 16], glide_to: [0.0; 16], nglide: 0, glide_step: 1.0 }
 }
 
 fn peak(xs: [f32]) -> f64 {
@@ -483,13 +483,14 @@ test "a chain of modules has no cable delay, and a loop has one tick" {
     e.note_on(60.0, 0.8)
     let l: [f32; 32] = [0.0; 32]
     let r: [f32; 32] = [0.0; 32]
-    e.render(mut l, mut r, [])
+    // (a cable just plugged comes in over 20 ms: let that pass first)
+    for b in 0..40 { e.render(mut l, mut r, []) }
     // After a tick, APERTURE's input holds what HELIX put out in that same tick.
     assert e.voices[0].out[O_HELIX_MAIN_SINE] != 0.0
     assert e.voices[0].inp[I_APERTURE_IN_A] == e.voices[0].out[O_HELIX_MAIN_SINE]
     assert e.voices[0].inp[I_DOCK_IN_1] == e.voices[0].out[O_APERTURE_OUT_A]
     let _ = e.connect(O_APERTURE_OUT_A, I_HELIX_MAIN_FM)
-    e.render(mut l, mut r, [])
+    for b in 0..40 { e.render(mut l, mut r, []) }
     // HELIX still runs first, so the cable back into it is the one that waits a tick.
     let helix_at: u64 = 99
     let gate_at: u64 = 99
@@ -850,4 +851,71 @@ test "a drone patched by hand sounds with no key held, and sleeps again when unp
     assert e.disconnect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
     for b in 0..400 { e.render(mut l, mut r, []) }
     assert e.voices[0].live == 0
+}
+
+test "a knob set from outside glides: no step in the sound, and it reads at once as where it was set" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[K_HELIX_TIMBRE] = 0.0
+    e.shared.params[K_DOCK_LEVEL_1] = 0.3
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    for b in 0..40 { e.render(mut l, mut r, []) }
+    // the mixer level, tripled in one go: the old way put a step of two thirds of the wave in the sound
+    e.set_param(K_DOCK_LEVEL_1, 0.9)
+    assert e.param(K_DOCK_LEVEL_1) == 0.9
+    assert e.shared.params[K_DOCK_LEVEL_1] == 0.3
+    let last: f64 = l[255].to_f64()
+    let step: f64 = 0.0
+    let peak: f64 = 0.0
+    for b in 0..8 {
+        e.render(mut l, mut r, [])
+        for i in 0..256 {
+            step = std.f64.max(step, std.f64.abs(l[i].to_f64() - last))
+            last = l[i].to_f64()
+            peak = std.f64.max(peak, std.f64.abs(last))
+        }
+    }
+    // set at once, the step would be two thirds of the peak; gliding, a few per cent
+    assert step < 0.1 * peak
+    for b in 0..12 { e.render(mut l, mut r, []) }
+    assert e.shared.params[K_DOCK_LEVEL_1] == 0.9 && e.nglide == 0
+    // a switch or a button is set at once
+    e.set_param(S_HELIX_RANGE, 1.0)
+    assert e.shared.params[S_HELIX_RANGE] == 1.0 && e.nglide == 0
+}
+
+test "a cable plugged into a running signal, or pulled out of it, makes no step" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[K_HELIX_TIMBRE] = 0.0
+    e.shared.params[K_HELIX_MAIN_PITCH] = 0.25
+    e.shared.params[K_DOCK_LEVEL_1] = 0.8
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    // the oscillator runs unheard; the cable goes in at each of sixteen moments of its cycle
+    let _ = e.connect(O_HELIX_MAIN_SINE, I_FLUX_CV_IN_A)
+    let worst: f64 = 0.0
+    let peak: f64 = 0.0
+    for round in 0..16 {
+        for b in 0..(40 + round) { e.render(mut l, mut r, []) }
+        let last: f64 = l[63].to_f64()
+        if round % 2 == 0 { let _ = e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1) } else { let _ = e.disconnect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1) }
+        for b in 0..40 {
+            e.render(mut l, mut r, [])
+            for i in 0..64 {
+                worst = std.f64.max(worst, std.f64.abs(l[i].to_f64() - last))
+                last = l[i].to_f64()
+                peak = std.f64.max(peak, std.f64.abs(last))
+            }
+        }
+    }
+    assert peak > 0.05
+    // set at once, a cable can put the whole peak in one sample; here the wave comes in over milliseconds
+    assert worst < 0.06 * peak
 }

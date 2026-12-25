@@ -33,6 +33,9 @@ pub struct Voice {
     detune: f64         // semitones, set by UNISON spread
     out: [f64; 87]
     inp: [f64; 89]
+    off: [f64; 89]      // what each input still carries of the patch as it was: see `Engine.splice`
+    hold: [f64; 89]     // an input's value just before a cable at it moved
+    pend: [u8; 89]      // ticks for which the input is still held there
     chan: f64           // MIDI channel the note came in on, 0..15, or -1 when unknown
     hx_pm: f64
     hx_p: f64
@@ -83,6 +86,8 @@ pub struct Voice {
 @repr(C)
 pub struct Shared {
     sr2: f64                // oversampled rate
+    fade_left: u64          // ticks for which the inputs still carry their offsets after a cable moved
+    fade_k: f64             // what is left of an offset after a tick: gone in a few milliseconds
     centre_slow: f64        // the pitch-centre trackers' steps: 30 Hz and 2 Hz corners
     centre_mean: f64
     gate_up: f64            // APERTURE's attack and release steps at that rate (1 ms and 30 ms)
@@ -169,7 +174,11 @@ pub struct Engine {
     slot_ncab: [u64; 128]
     slot_cad_f: [f64; 16384]    // per slot: CADENCE's 64 voltages and 64 fine tunings
     slot_cad_b: [u8; 58368]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
-    slot_factory: [u8; 128]     // 1 while a slot still holds its factory preset
+    slot_factory: [u8; 128]
+    glide_id: [u64; 16]     // knobs on their way to where they were set: a knob moved by hand or by the host
+    glide_to: [f64; 16]     // arrives in steps, and a step in a control is a click in the sound
+    nglide: u64
+    glide_step: f64         // the share of the way covered each sample: about 6 ms to arrive     // 1 while a slot still holds its factory preset
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -218,6 +227,10 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.fade_k = spacelab.dsp.exp(-1.0 / (0.003 * 2.0 * sr))
+    e.shared.fade_left = 0
+    e.glide_step = 1.0 - spacelab.dsp.exp(-1.0 / (0.006 * sr))
+    e.nglide = 0
     e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
     e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
@@ -349,6 +362,10 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.live = 0
     v.quiet = 0
     v.idle = 0
+    for i in 0..NIN {
+        v.off[i] = 0.0
+        v.pend[i] = 0
+    }
     v.detune = 0.0
     for i in 0..NOUT { v.out[i] = 0.0 }
     for i in 0..NIN { v.inp[i] = 0.0 }
@@ -411,6 +428,10 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
+    e.shared.fade_k = spacelab.dsp.exp(-1.0 / (0.003 * 2.0 * sr))
+    e.shared.fade_left = 0
+    e.glide_step = 1.0 - spacelab.dsp.exp(-1.0 / (0.006 * sr))
+    e.nglide = 0
     e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
     e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
@@ -523,6 +544,22 @@ fn Engine.mark_needed(mut e: Engine) {
 }
 
 /// Add a cable from output `o` to input `i`. False when it exists already or the list is full.
+/// A cable plugged into a running signal puts a step on its input, and a step is a click; so
+/// does one pulled out. The input's value just before the change is kept, and when the input
+/// is held there for a quarter of a millisecond and then given an offset that makes it
+/// continuous with that; the offset dies away in a few milliseconds. (An output nobody listened
+/// to was not being worked out, and takes those ticks to find its feet.) The first voice is
+/// included when asleep: the change wakes it.
+fn Engine.splice(mut e: Engine, i: u64) {
+    for vi in 0..4 {
+        if (vi == 0 || e.voices[vi].live == 1) && e.voices[vi].pend[i] == 0 {
+            e.voices[vi].hold[i] = if e.voices[vi].live == 1 { e.voices[vi].inp[i] } else { 0.0 }
+            e.voices[vi].pend[i] = std.f64.clamp(0.00025 * e.shared.sr2, 2.0, 250.0).to_u8()
+        }
+    }
+    e.shared.fade_left = (0.02 * e.shared.sr2).to_u64()
+}
+
 pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
     if o >= NOUT || i >= NIN || e.shared.ncab >= MAXC { return false }
     for c in 0..e.shared.ncab {
@@ -531,6 +568,7 @@ pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
     e.shared.src[e.shared.ncab] = o.to_u8()
     e.shared.dst[e.shared.ncab] = i.to_u8()
     e.shared.ncab += 1
+    e.splice(i)
     e.shared.patched[i] = e.shared.patched[i] + 1
     e.mark_needed()
     true
@@ -540,6 +578,7 @@ pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
 pub fn Engine.disconnect(mut e: Engine, o: u64, i: u64) -> bool {
     for c in 0..e.shared.ncab {
         if e.shared.src[c].to_u64() == o && e.shared.dst[c].to_u64() == i {
+            e.splice(i)
             let last = e.shared.ncab - 1
             e.shared.src[c] = e.shared.src[last]
             e.shared.dst[c] = e.shared.dst[last]
@@ -553,6 +592,7 @@ pub fn Engine.disconnect(mut e: Engine, o: u64, i: u64) -> bool {
 }
 
 pub fn Engine.clear_cables(mut e: Engine) {
+    for c in 0..e.shared.ncab { e.splice(e.shared.dst[c].to_u64()) }
     e.shared.ncab = 0
     for i in 0..NIN { e.shared.patched[i] = 0 }
     e.mark_needed()
@@ -687,6 +727,7 @@ pub fn Engine.set_tempo(mut e: Engine, bpm: f64) {
 pub fn Engine.slot_index(e: Engine) -> u64 { (clamp01(e.shared.params[K_RELAY_PRESET]) * (SLOTS - 1).to_f64() + 0.5).to_u64() }
 
 pub fn Engine.store_slot(mut e: Engine, slot: u64) {
+    e.settle()
     if slot >= SLOTS { return }
     for i in 0..NP { e.slot_params[slot * NP + i] = e.shared.params[i] }
     for c in 0..e.shared.ncab {
@@ -719,6 +760,7 @@ pub fn Engine.store_slot(mut e: Engine, slot: u64) {
 pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
     if slot >= SLOTS || e.slot_used[slot] == 0 { return false }
     let preset = e.shared.params[K_RELAY_PRESET]
+    e.settle()       // a recall sets the knobs at once
     // Only modules whose header RECALL button is lit take the slot's values, and the header
     // buttons themselves are never changed by a recall.
     for i in 0..HEADER_FIRST {
@@ -770,10 +812,57 @@ fn Engine.release_relay_buttons(mut e: Engine) {
     e.shared.params[B_RELAY_RESET] = 0.0
 }
 
+/// The knobs of the sounding modules glide to a new setting; switches, buttons, and the knobs
+/// that choose things (RELAY, CADENCE, VECTOR) are set at once.
+fn smoothed(i: u64) -> bool {
+    !PARAM_STEPPED[i] && PARAM_KIND[i] <= 1
+        && ((i >= K_HELIX_MOD_PITCH && i <= K_HELIX_TIMBRE_AMT) || (i >= K_PRISM_MOD_PITCH && i <= K_PRISM_WARP_CV) || (i >= K_FLUX_RATE_A && i <= K_FLUX_DEPTH_B)
+            || (i >= K_SIDEBAND_SHIFT && i <= K_SIDEBAND_BLEND_AMT) || (i >= K_APERTURE_LEVEL_A && i <= K_APERTURE_LEVEL_D) || (i >= K_ARC_ATTACK_A && i <= K_ARC_LEVEL_D)
+            || (i >= K_DOCK_LEVEL_1 && i <= K_DOCK_GAIN))
+}
+
+/// Put every knob that is on its way where it was set: before the settings are stored.
+fn Engine.settle(mut e: Engine) {
+    for g in 0..e.nglide { e.shared.params[e.glide_id[g]] = e.glide_to[g] }
+    e.nglide = 0
+}
+
+/// One sample's worth of every glide under way.
+@inline fn Engine.glide(mut e: Engine) {
+    let g: u64 = 0
+    loop {
+        if g >= e.nglide { break }
+        let id = e.glide_id[g]
+        let d = e.glide_to[g] - e.shared.params[id]
+        if std.f64.abs(d) < 1.0e-4 {
+            e.shared.params[id] = e.glide_to[g]
+            e.nglide = e.nglide - 1
+            e.glide_id[g] = e.glide_id[e.nglide]
+            e.glide_to[g] = e.glide_to[e.nglide]
+        } else {
+            e.shared.params[id] = e.shared.params[id] + d * e.glide_step
+            g = g + 1
+        }
+    }
+}
+
 pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
     if i >= NP { return }
     let v = std.f64.clamp(value, 0.0, PARAM_MAX[i])
-    e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
+    if smoothed(i) {
+        // on its way: the sound follows over a few milliseconds
+        let at: u64 = e.nglide
+        for g in 0..e.nglide { if e.glide_id[g] == i { at = g } }
+        if at < 16 {
+            e.glide_id[at] = i
+            e.glide_to[at] = v
+            if at == e.nglide { e.nglide = e.nglide + 1 }
+        } else {
+            e.shared.params[i] = v
+        }
+    } else {
+        e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
+    }
     e.wake()
     // RELAY's preset buttons are momentary: act on the press, then release.
     if v > 0.5 && (i == B_RELAY_STORE || i == B_RELAY_RECALL || i == B_RELAY_PREV || i == B_RELAY_NEXT || i == B_RELAY_RESET) {
@@ -781,6 +870,7 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
         if i == B_RELAY_STORE { e.store_slot(slot) }
         else if i == B_RELAY_RECALL { let _ = e.recall_slot(slot) }
         else if i == B_RELAY_RESET {
+            e.settle()
             for k in 0..NP { e.shared.params[k] = PARAM_DEFAULT[k] }
             e.init_patch()
         } else {
@@ -821,6 +911,7 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
 pub fn Engine.restore_param(mut e: Engine, i: u64, value: f64) {
     if i >= NP { return }
     let v = std.f64.clamp(value, 0.0, PARAM_MAX[i])
+    e.settle()
     e.shared.params[i] = if PARAM_STEPPED[i] { std.f64.round(v) } else { v }
     e.release_relay_buttons()
 }
@@ -829,7 +920,10 @@ pub fn Engine.restore_param(mut e: Engine, i: u64, value: f64) {
 pub fn Engine.bend_range(e: Engine) -> f64 { 1.0 + std.f64.round(95.0 * clamp01(e.shared.params[K_VECTOR_BEND_RANGE])) }
 
 pub fn Engine.param(e: Engine, i: u64) -> f64 {
-    if i < NP { e.shared.params[i] } else { 0.0 }
+    if i >= NP { return 0.0 }
+    // a knob on its way reads as where it was set
+    for g in 0..e.nglide { if e.glide_id[g] == i { return e.glide_to[g] } }
+    e.shared.params[i]
 }
 
 // ---- Modules ------------------------------------------------------------------------------
@@ -1557,6 +1651,19 @@ fn Voice.gather(mut v: Voice, s: Shared, m: u64) {
         let c = s.cab_idx[q].to_u64()
         v.inp[s.dst[c].to_u64()] = v.inp[s.dst[c].to_u64()] + v.out[s.src[c].to_u64()]
     }
+    if s.fade_left > 0 {
+        for i in MOD_IN_FIRST[m]..MOD_IN_FIRST[m + 1] {
+            if v.pend[i] > 1 {
+                // held where it was while the new source finds its feet
+                v.pend[i] = v.pend[i] - 1
+                v.off[i] = v.hold[i] - v.inp[i]
+            } else if v.pend[i] == 1 {
+                v.off[i] = v.hold[i] - v.inp[i]
+                v.pend[i] = 0
+            }
+            v.inp[i] = v.inp[i] + v.off[i]
+        }
+    }
 }
 
 /// Run module `m` of one voice for one oversampled tick. DOCK gives the voice's left and right
@@ -2043,6 +2150,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
     }
     if e.shared.need[1] == 1 || e.shared.need[3] == 1 || e.shared.need[4] == 1 || self_playing { e.voices[0].live = 1 }
     for i in 0..n {
+        if e.nglide > 0 { e.glide() }
         e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
         for half in 0..2 {
             if e.shared.need[3] == 1 { e.cadence() }
@@ -2103,6 +2211,16 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                         }
                     } else {
                         e.voices[vi].quiet = 0
+                    }
+                }
+            }
+            if e.shared.fade_left > 0 {
+                e.shared.fade_left = e.shared.fade_left - 1
+                let k = if e.shared.fade_left == 0 { 0.0 } else { e.shared.fade_k }
+                for vi in 0..4 {
+                    for i in 0..NIN {
+                        e.voices[vi].off[i] = e.voices[vi].off[i] * k
+                        if k == 0.0 { e.voices[vi].pend[i] = 0 }
                     }
                 }
             }

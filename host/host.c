@@ -315,7 +315,7 @@ int main(int argc, char **argv) {
         char sp[1100]; snprintf(sp, sizeof sp, "%s/Library/Application Support/SpaceLab/settings", home);
         FILE *sf = fopen(sp, "rb"); if (!sf) { snprintf(sp, sizeof sp, "%s/.config/SpaceLab/settings", home); sf = fopen(sp, "rb"); }
         char line[32] = {0}; if (sf) { if (!fgets(line, sizeof line, sf)) line[0] = 0; fclose(sf); }
-        bool same = fabs(20 * log10(mag[1] / mag[0])) < 0.5 && fabs(20 * log10(rms[1] / rms[0])) < 1.0 && fabs(20 * log10(mag[2] / mag[0])) < 0.5 && abs(first[1] - first[0]) <= 2 && abs(first[2] - first[0]) <= 2;
+        bool same = fabs(20 * log10(mag[1] / mag[0])) < 0.5 && fabs(20 * log10(rms[1] / rms[0])) < 1.0 && fabs(20 * log10(mag[2] / mag[0])) < 0.5 && abs(first[1] - first[0]) <= 16 && abs(first[2] - first[0]) <= 16 /* a cable just plugged fades in live; the offline run resets as it changes rate */;
         bool saved = strcmp(line, "bounce=4\n") == 0 && secs[2] < 0.6 * secs[1];
         printf("offline render: one second live in %.2f s, at 16x in %.2f s, at 4x (chosen on the settings page) in %.2f s; fundamental %+.2f and %+.2f dB against live, level %+.2f dB, first sound at sample %d, %d and %d; settings file: %s\n",
                secs[0], secs[1], secs[2], 20 * log10(mag[1] / mag[0]), 20 * log10(mag[2] / mag[0]), 20 * log10(rms[1] / rms[0]), first[0], first[1], first[2], line[0] ? "written" : "MISSING");

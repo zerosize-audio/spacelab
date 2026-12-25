@@ -332,6 +332,12 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   wakes the first voice, and it sleeps again a second after it falls silent (a test). Before,
   a drone patched from an empty panel stayed silent until a note or a cycling envelope
   started the voice.
+- Moving a knob or a cable while the patch sounds makes no click. A knob set from the editor
+  or the host now reaches its place over 6 ms; before, it jumped once a block, which put a
+  small step in the wave ten or more times a second while it was turned. An input whose
+  cable is plugged or pulled is held where it was for a quarter of a millisecond and then let
+  go over a few milliseconds; before, the wave started or stopped mid-swing. Stepped controls
+  (switches, tables, octaves) and stored presets still change at once. Two tests.
 - The full display pages. RELAY's mono and poly bus pools are replaced by VECTOR's voice
   assignment, as the spec settled.
 - CADENCE does not follow loops when it runs in reverse.
