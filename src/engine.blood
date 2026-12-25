@@ -29,6 +29,7 @@ pub struct Voice {
     held: u64           // oversampled ticks since note-on
     live: u64           // 1 from a note until the voice has been let go and silent for a second
     quiet: u64          // ticks it has been let go and silent
+    idle: u8            // 1 when it runs because the panel was touched, with no note of its own yet
     detune: f64         // semitones, set by UNISON spread
     out: [f64; 87]
     inp: [f64; 89]
@@ -347,6 +348,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.held = 0
     v.live = 0
     v.quiet = 0
+    v.idle = 0
     v.detune = 0.0
     for i in 0..NOUT { v.out[i] = 0.0 }
     for i in 0..NIN { v.inp[i] = 0.0 }
@@ -499,6 +501,7 @@ fn Engine.wake(mut e: Engine) {
     if e.voices[0].live == 0 {
         e.voices[0].live = 1
         e.voices[0].quiet = 0
+        e.voices[0].idle = 1
     }
 }
 
@@ -582,6 +585,9 @@ fn Engine.voice_on(mut e: Engine, key: f64, vel: f64) {
             pick = v
         }
     }
+    // a voice that only runs because the panel was touched takes the first note: otherwise it
+    // would go on sounding beside the voice that got it
+    if e.voices[0].idle == 1 && e.voices[0].gate < 0.5 { pick = 0 }
     e.rotate = (pick + 1) % limit
     e.voices[pick].start(key, vel)
     e.voices[pick].chan = e.chan_in
@@ -595,6 +601,7 @@ fn Voice.start(mut v: Voice, key: f64, vel: f64) {
     v.held = 0
     v.live = 1
     v.quiet = 0
+    v.idle = 0
     for i in 0..3 { v.expr[i] = 0.0 }
 }
 
@@ -2092,6 +2099,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                         if e.voices[vi].quiet > e.shared.sr2.to_u64() && e.shared.need[3] == 0 && !self_playing {
                             e.voices[vi].live = 0
                             e.voices[vi].quiet = 0
+                            e.voices[vi].idle = 0
                         }
                     } else {
                         e.voices[vi].quiet = 0
