@@ -1,0 +1,139 @@
+namespace spacelab.cbexact
+
+/// Each voice's frequency in the reference run, in cycles per tick.
+fn bank_law(v: u64, t: f64) -> f64 {
+    let base: [f64; 4] = [0.0123, 0.21, 0.4567, 1.31]
+    let depth: [f64; 4] = [0.002, 0.15, -0.3, 2.9]
+    base[v] + depth[v] * std.f64.sin(0.9 * t + v.to_f64())
+}
+
+/// Moments 0, 1, 5 and 15 of every voice against the original's, `want[voice * 4 + i]`: the
+/// largest difference.
+fn against(got: [f64; 64], want: [f64; 16]) -> f64 {
+    let pick: [u64; 4] = [0, 1, 5, 15]
+    let worst: f64 = 0.0
+    for v in 0..4 { for i in 0..4 { worst = std.f64.max(worst, std.f64.abs(got[pick[i] * 4 + v] - want[v * 4 + i])) } }
+    worst
+}
+
+fn reference_spans() -> Spans4 {
+    let breaks: [f64; 32] = [0.0; 32]
+    breaks[8] = 0.3
+    breaks[16] = 0.25
+    breaks[17] = 0.8
+    breaks[24] = 0.5
+    spans4(2, breaks, [0, 1, 2, 1])
+}
+
+test "the bank's clock and waveforms give the original's moments" {
+    // From the Rust crate at 68793f2: four voices from 0.012 to 4.2 cycles a tick, one of them
+    // modulated through zero, a tick cut in two and at each voice's own breakpoints. All agree
+    // to 2e-13 or better.
+    let t = bank_tables()
+    let spans = reference_spans()
+    assert spans.n == 4
+    let k = clock4([0.1, 0.35, 0.6, 0.85])
+    let pieces = pieces4()
+    for n in 0..8 { k.tick(n.to_f64(), spans, { (v: u64, time: f64) -> f64 => bank_law(v, time) }, mut pieces) }
+    let phase: [f64; 4] = [0.19927033041215053, 0.17657619447532968, 0.06736773838099208, 0.4415468341528447]
+    for v in 0..4 { assert std.f64.abs(k.phase[v] - phase[v]) < 1.0e-13 }
+    assert against(project4(t, pieces, saw4()), [-0.6148918714240237, 0.004393997562700536, 3.5231112784084306e-09, 3.2959746043559335e-17, 0.00917788737784514, -0.38119146991007125, -0.06235253230122137, 0.012846570473250317, 0.45659761765003715, -0.20937336453763694, 0.04664133522257806, -0.0046438245545495, -0.12734813317392119, 0.13400763620953343, -3.6269057200168445e-06, -3.550458538281731e-14]) < 1.0e-12
+    assert against(project4(t, pieces, sine4()), [0.9352965618232671, 0.004869915554070375, 1.4956033252133683e-08, 4.597017211338539e-17, -0.00898664386882364, 0.3285227847633535, 0.0002621796987758978, -3.437965786622782e-14, -0.46518926991198656, 0.23154911367500763, -0.00023000633756781901, 1.594928074159785e-13, 0.14139717558573175, -0.19765306762652674, 0.011681814472330779, -2.4661093666331e-07]) < 1.0e-12
+    assert against(project4(t, pieces, triangle4(constant4([0.5, 0.2, 0.7, 0.35]))), [-0.22978374284804748, 0.008787995125401009, 7.046222545541159e-09, 6.787105599759258e-17, -0.4488503732244845, 0.21829844560133294, -0.000934756714199219, 0.0001840730415246742, -0.35808488474434563, -0.25262282168334815, 0.0027457967406704226, -0.00042345505556911234, 0.4236211836653572, 0.057520211537600015, -0.002530942961270346, 0.0011665669226115236]) < 1.0e-12
+    assert against(project4(t, pieces, triangle4(ramp4([0.5, 0.2, 0.7, 0.35], [0.4, 0.6, 0.3, 0.9]))), [-0.1395620256178205, 0.041779197920091646, 2.1638402447534538e-07, 5.4752209710517974e-17, -0.7101658402702435, 0.02683350074826965, -7.947200040637308e-05, 0.00010880427972441382, -0.49427939990052383, -0.20048984622858024, 0.003016117301456529, -0.0003841473691800257, 0.3712146941081792, 0.05688248366715146, 0.0013092946022203414, 3.559646304931649e-10]) < 1.0e-12
+    assert against(project4(t, pieces, pulse4(ramp4([0.5, 0.2, 0.7, 0.35], [0.4, 0.6, 0.3, 0.9]), constant4([1.0, 0.5, 0.25, 2.0]), false)), [1.0, 0.0, 0.0, 0.0, -0.00625965864630762, 0.24996081667363174, 0.031176558128861415, -0.00642328523662445, -0.15795954640577212, 0.07509756339856545, -0.011660517202016017, 0.0011609561386374024, 2.0, 0.0, 0.0, 0.0]) < 1.0e-12
+    assert against(project4(t, pieces, pulse4(constant4([0.5, 0.2, 0.7, 0.35]), ramp4([1.0, 0.5, 0.25, 2.0], [0.0, 1.0, 0.5, 1.0]), true)), [0.5, -0.16666666666666669, -6.938893903907228e-18, 1.2576745200831851e-17, 0.5655909203673545, 0.4249410614942825, 0.0467645307350182, -0.009634415986548898, -0.3493905379093754, 0.08546959009770766, -0.02082239339574844, 0.002044084046057967, -0.15850272605112714, -0.568062165844767, 0.10236728450120844, -0.014300980425728188]) < 1.0e-12
+    assert against(project4(t, pieces, folder4([0.5, 2.0, 6.0, 12.0], [0.7, 3.0, 5.0, 17.0], [0.0, 0.3, -1.0, 0.5])), [0.13819536947092392, 0.008294105725931318, 1.1945345025632381e-09, 2.8189256484623115e-18, 0.02886911089922234, -0.032305021038765994, 0.014841521963018724, -0.0018463146581741126, -0.3791549487405176, 0.2137787729011212, -0.005182383790095342, -0.00628269116449813, 0.14131643439864416, -0.23941459470451731, -0.012523798603258342, -0.0038001799571366164]) < 1.0e-12
+
+    // hard sync: each voice starts again when its leader completes a cycle, either way round
+    let lead = clock4([0.9, 0.2, 0.5, 0.7])
+    let leaders = pieces4()
+    lead.tick(7.0, whole_tick(), { (v: u64, time: f64) -> f64 => [0.3f64, 1.7, -0.6, 0.05][v] }, mut leaders)
+    let resets = resets4(leaders, [0.0, 0.25, 0.5, 0.75], true)
+    assert resets.n == 1
+    assert resets.at[3] == std.f64.INFINITY
+    let synced = pieces4()
+    k.reset(pieces, resets, mut synced)
+    let after: [f64; 4] = [0.008959736172061639, 0.439382703362159, 0.5613651014801209, 0.4415468341528447]
+    for v in 0..4 { assert std.f64.abs(k.phase[v] - after[v]) < 1.0e-13 }
+    assert against(project4(t, synced, saw4()), [-0.8686393304108089, -0.08018848876622786, 0.0031326882019604776, 0.0012574984325351007, 0.21610075596540212, -0.24859116085449146, -0.04370186212875209, 0.005911763647667722, 0.6212634053497468, -0.0721518747878789, 0.028218079654323523, -0.006260844934962027, -0.12734813317392119, 0.13400763620953343, -3.6269057200168445e-06, -3.550458538281731e-14]) < 1.0e-12
+}
+
+test "the bank's stream gives the original's samples" {
+    let t = bank_tables()
+    let f = v3_filter()
+    let spans = reference_spans()
+    let k = clock4([0.1, 0.35, 0.6, 0.85])
+    let pieces = pieces4()
+    let s = stream4()
+    let count: u64 = 0
+    let a: [f64; 4] = [0.6845852879533945, 0.376726497750509, 0.1792516794372701, -0.31951123416572924]
+    let b: [f64; 4] = [-1.042018178938384, -0.1856507185586373, -0.15855320261117428, -0.26959131235876144]
+    for n in 0..300 {
+        k.tick(n.to_f64(), spans, { (v: u64, time: f64) -> f64 => bank_law(v, time) }, mut pieces)
+        let y = s.push(f, project4(t, pieces, saw4()))
+        if y.ready {
+            if count == 100 { for v in 0..4 { assert std.f64.abs(y.y[v] - a[v]) < 1.0e-12 } }
+            if count == 149 { for v in 0..4 { assert std.f64.abs(y.y[v] - b[v]) < 1.0e-12 } }
+            count = count + 1
+        }
+    }
+    assert count == 150
+    s.silence(2)
+    let y = s.push(f, [0.0; 64])
+    let z = s.push(f, [0.0; 64])
+    assert z.ready && z.y[2] == 0.0 && z.y[1] != 0.0 && !y.ready
+}
+
+test "the bank's folder is the original's curve" {
+    let x: [f64; 5] = [0.3, 1.7, -4.0, 9.5, 20.0]
+    let want: [f64; 5] = [0.07412893510444526, -0.5184626296861335, -0.11746349549560918, 0.9056981162154673, 1.0]
+    for i in 0..5 { assert std.f64.abs(bank_fold(x[i]) - want[i]) < 1.0e-15 }
+    // odd, and flat past the last clip
+    assert bank_fold(-1.7) == -bank_fold(1.7)
+    assert bank_fold(16.5) == 1.0
+    let t = bank_tables()
+    for i in 1..32 { assert t.levels[i] > t.levels[i - 1] }
+}
+
+test "crossings are found where a phase passes a whole number, steady or turning" {
+    let found = crossed()
+    // a steady phase from 0.2 to 3.7: three wraps, in order
+    crossings([0.2, 3.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0], false, mut found)
+    assert found.n == 3
+    for i in 0..3 {
+        let s = found.at[i]
+        assert std.f64.abs(0.2 + 3.0 * s + 0.5 * s * s - (i + 1).to_f64()) < 1.0e-14
+        assert found.way[i] == 1.0 && found.level[i] == (i + 1).to_f64()
+    }
+    // a phase that rises through 1 and comes back: up, then down
+    crossings([0.8, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0], false, mut found)
+    assert found.n == 2
+    assert found.way[0] == 1.0 && found.way[1] == -1.0
+    for i in 0..2 {
+        let s = found.at[i]
+        assert std.f64.abs(0.8 + s - s * s - 1.0) < 1.0e-12
+    }
+    // nothing to find
+    crossings([0.3, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0], false, mut found)
+    assert found.n == 0
+    // only zero: a curve from -0.5 to 2.5 passes it once, and 1 and 2 do not count
+    crossings([-0.5, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], true, mut found)
+    assert found.n == 1 && std.f64.abs(found.at[0] - 1.0 / 6.0) < 1.0e-15
+}
+
+test "a piece's moments move to its tick's" {
+    // a line over the second half of a tick, as a piece and as the tick sees it
+    let t = bank_tables()
+    let mu: [f64; 16] = [0.0; 16]
+    add_poly8(t, [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], mut mu)
+    let tick: [f64; 16] = [0.0; 16]
+    place(mu, 0.5, 0.5, mut tick)
+    // y = 1 + 2 (2 u - 1) = 4 u - 1 on u in 0.5..1: its mean over the tick and its first moment
+    assert std.f64.abs(tick[0] - 1.0) < 1.0e-15
+    assert std.f64.abs(tick[1] - 7.0 / 12.0) < 1.0e-15
+    // a step at a third is what the rest of the tick holds
+    let step: [f64; 16] = [0.0; 16]
+    add_step(t, 1.0 / 3.0, 1.5, mut step)
+    assert std.f64.abs(step[0] - 1.0) < 1.0e-15
+}

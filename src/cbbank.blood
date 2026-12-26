@@ -1,0 +1,1215 @@
+// CB-SPMP's voice bank: four oscillators at a time. A port of src/bank.rs and of
+// src/bank/{tables, events, project, folder, clock}.rs of github.com/zerosize-audio/cb-spmp at
+// commit 68793f2. No module uses it yet.
+//
+// The bank does what the exact core in cbexact.blood does, by another route that suits a group
+// of voices: a waveform's smooth part goes into Legendre moments through tables, its jumps and
+// corners are added as steps and changes at the instants where they fall, and the moments of a
+// piece are moved to those of its tick by a matrix. The original runs it with a voice in every
+// lane of a four- or eight-lane vector and picks between lanes with masks. Blood's vectors have
+// two lanes and no lane-wise comparison, so here every kernel is written for one voice and the
+// bank's records hold four of them side by side (`[k * 4 + voice]`): the numbers are the
+// original's, the speed is that of one voice at a time. Its folder is the original's own shape
+// (five cells and a final clip), which the exact core here does not have.
+namespace spacelab.cbexact
+
+/// Powers of the piece's time that the tables hold moments for.
+const POWERS: u64 = 15
+/// Pairs of nodes, one each side of the middle, of the rule that smooth stretches are measured by.
+const PAIRS: u64 = 9
+/// Legendre polynomials that a change of a waveform at an instant can need.
+const DEGREES: u64 = 32
+/// The size below which a coefficient of a control's curve counts as nothing.
+const TRIFLE: f64 = 6.938893903907228e-18
+
+/// The positive nodes and the weights of the 18-point Gauss-Legendre rule on -1..1.
+const PAIR_X: [f64; 9] = [0.08477501304173529, 0.2518862256915055, 0.41175116146284263, 0.5597708310739475, 0.6916870430603532, 0.8037049589725231, 0.8926024664975557, 0.9558239495713978, 0.991565168420931]
+const PAIR_W: [f64; 9] = [0.1691423829631439, 0.16427648374583304, 0.15468467512626555, 0.14064291467065093, 0.1225552067114787, 0.10094204410628728, 0.07642573025488957, 0.049714548894969394, 0.021616013526481497]
+
+/// The folder's cells: the level each starts at, its slope and its weight.
+const FOLDER_CELLS: [f64; 15] = [1.0, 2.6, -1.85, 2.15, 2.4, 1.75, 3.45, 2.3, -1.70, 4.85, 2.2, 1.65, 6.35, 2.1, -1.60]
+/// Where the folder's last clip sets in.
+const FOLDER_END: f64 = 16.01010101010101
+
+/// What the bank's kernels look up.
+@repr(C)
+@derive(Copy)
+pub struct BankTables {
+    powers: [f64; 240]      // the moments of s^k on 0..1: [k * 16 + d]
+    weights: [f64; 144]     // half the rule's weight times each Legendre polynomial at a pair's node: [i * 16 + d]
+    two_steps: [f64; 96]    // the Legendre recurrence two degrees at a time: [n * 3 + part]
+    halved: [f64; 32]       // 1 / (2 (2 d + 1))
+    levels: [f64; 32]       // where the folder's curve has a corner or bends sharply, in rising order
+}
+
+/// The Legendre polynomials of degree 0 to 15 at `x`.
+fn legendre16(x: f64) -> [f64; 16] {
+    let p: [f64; 16] = [0.0; 16]
+    p[0] = 1.0
+    p[1] = x
+    for n in 1..15 {
+        let k = n.to_f64()
+        p[n + 1] = ((2.0 * k + 1.0) * x * p[n] - k * p[n - 1]) / (k + 1.0)
+    }
+    p
+}
+
+pub fn bank_tables() -> BankTables {
+    let t = BankTables { powers: [0.0; 240], weights: [0.0; 144], two_steps: [0.0; 96], halved: [0.0; 32], levels: [0.0; 32] }
+    for k in 0..POWERS {
+        // k!^2 / ((k - d)! (k + d + 1)!)
+        let value: f64 = 1.0 / (k + 1).to_f64()
+        for d in 0..(k + 1) {
+            t.powers[k * 16 + d] = value
+            value = value * (k - d).to_f64() / (k + d + 2).to_f64()
+        }
+    }
+    for i in 0..PAIRS {
+        let p = legendre16(PAIR_X[i])
+        for d in 0..16 { t.weights[i * 16 + d] = 0.5 * PAIR_W[i] * p[d] }
+    }
+    for n in 0..DEGREES {
+        // x P_n = up_n P_{n+1} + down_n P_{n-1}
+        let k = n.to_f64()
+        let up = (k + 1.0) / (2.0 * k + 1.0)
+        let down = k / (2.0 * k + 1.0)
+        let up_next = (k + 2.0) / (2.0 * k + 3.0)
+        let down_next = (k + 1.0) / (2.0 * k + 3.0)
+        // for n = 0 the terms with P_{-1} and P_{-2} vanish
+        let up_last = if n == 0 { 0.0 } else { k / (2.0 * k - 1.0) }
+        let down_last = if n == 0 { 0.0 } else { (k - 1.0) / (2.0 * k - 1.0) }
+        let rise = 1.0 / (up * up_next)
+        t.two_steps[n * 3] = rise
+        t.two_steps[n * 3 + 1] = rise * (up * down_next + down * up_last)
+        t.two_steps[n * 3 + 2] = rise * down * down_last
+        t.halved[n] = 0.5 / (2 * n + 1).to_f64()
+    }
+    // The folder's levels: each cell's threshold, where its clip ends and where it bends most,
+    // and the last clip, on both sides of zero.
+    let n: u64 = 0
+    for cell in 0..5 {
+        let threshold = FOLDER_CELLS[cell * 3]
+        let slope = FOLDER_CELLS[cell * 3 + 1]
+        for level in [threshold, threshold + 3.0 / slope, threshold + 1.1 / slope] {
+            t.levels[n] = level
+            t.levels[n + 1] = -level
+            n = n + 2
+        }
+    }
+    t.levels[30] = FOLDER_END
+    t.levels[31] = -FOLDER_END
+    for i in 1..32 {
+        let v = t.levels[i]
+        let j: u64 = i
+        loop {
+            if j == 0 || !(t.levels[j - 1] > v) { break }
+            t.levels[j] = t.levels[j - 1]
+            j = j - 1
+        }
+        t.levels[j] = v
+    }
+    t
+}
+
+// ---- polynomials of a piece's time ---------------------------------------------------------
+
+/// `sin(2 pi x)`.
+@inline pub fn sin_cycles(x: f64) -> f64 {
+    let y: f64 = x - std.f64.floor(x + 0.5)     // -1/2 to 1/2
+    if y > 0.25 { y = 0.5 - y }
+    if y < -0.25 { y = -0.5 - y }
+    std.f64.sin(2.0 * std.f64.PI * y)
+}
+
+@inline fn p_value(c: [f64; 8], s: f64) -> f64 {
+    let x: f64 = c[7]
+    for q in 0..7 { x = x * s + c[6 - q] }
+    x
+}
+
+/// The same polynomial in powers of the time since `at`.
+@inline fn p_about(g: [f64; 8], at: f64) -> [f64; 8] {
+    let c = g
+    for i in 0..7 {
+        for q in 0..(7 - i) {
+            let k = 6 - q
+            c[k] = c[k + 1] * at + c[k]
+        }
+    }
+    c
+}
+
+/// The part from `from` on that is `size` long, in its own time from 0 to 1.
+@inline fn p_part(g: [f64; 8], from: f64, size: f64) -> [f64; 8] {
+    let c = p_about(g, from)
+    let scale: f64 = size
+    for k in 1..8 {
+        c[k] = c[k] * scale
+        scale = scale * size
+    }
+    c
+}
+
+/// In powers of the distance from the middle, which runs from -1 to 1.
+@inline fn p_centred(g: [f64; 8]) -> [f64; 8] {
+    let c = p_about(g, 0.5)
+    let scale: f64 = 0.5
+    for k in 1..8 {
+        c[k] = c[k] * scale
+        scale = scale * 0.5
+    }
+    c
+}
+
+/// A centred polynomial at `x` and at `-x`.
+@inline fn p_pair(middle: [f64; 8], x: f64) -> [f64; 2] {
+    let x2 = x * x
+    let even: f64 = middle[6]
+    let odd: f64 = middle[7]
+    for k in [4u64, 2, 0] {
+        even = even * x2 + middle[k]
+        odd = odd * x2 + middle[k + 1]
+    }
+    [even + odd * x, even - odd * x]
+}
+
+/// The polynomial through seven values at the stages, as coefficients.
+fn through(y: [f64; 7]) -> [f64; 8] {
+    let mean: f64 = 0.0
+    for j in 0..7 { mean += y[j] }
+    // divided, not multiplied by 1/7: that would be a systematic error of the pitch
+    mean = mean / 7.0
+    let c: [f64; 8] = [0.0; 8]
+    c[0] = mean
+    for j in 0..7 {
+        let rest = y[j] - mean
+        // the slope of the integral
+        for k in 0..7 { c[k] += rest * (STAGE_W[j * 8 + k + 1] * (k + 1).to_f64()) }
+    }
+    c
+}
+
+// ---- when a phase passes a whole number ----------------------------------------------------
+
+/// The instants in a piece at which a phase passes a whole number: when (0 to 1 in the piece),
+/// which way (1 up, -1 down) and the number.
+@repr(C)
+@derive(Copy)
+pub struct Crossed {
+    at: [f64; 64]
+    way: [f64; 64]
+    level: [f64; 64]
+    n: u64
+}
+
+pub fn crossed() -> Crossed { Crossed { at: [0.0; 64], way: [0.0; 64], level: [0.0; 64], n: 0 } }
+
+fn Crossed.push(mut x: Crossed, at: f64, way: f64, level: f64) {
+    if x.n < 64 {
+        x.at[x.n] = at
+        x.way[x.n] = way
+        x.level[x.n] = level
+        x.n = x.n + 1
+    }
+}
+
+/// The whole number at or below `x`; with `only_zero`, whether `x` is below zero (-1) or not (0).
+@inline fn step_of(x: f64, only_zero: bool) -> f64 {
+    if only_zero { std.f64.floor(std.f64.clamp(x, -1.0, 0.0)) } else { std.f64.floor(x) }
+}
+
+/// Finds every instant from 0 to 1 at which `g` passes a whole number (with `only_zero`: zero).
+/// At most 64 are kept.
+pub fn crossings(g: [f64; 8], only_zero: bool, mut out: Crossed) {
+    out.n = 0
+    // the phase stays within `reach` of where it starts
+    let reach: f64 = 0.0
+    for k in 1..8 { reach += std.f64.abs(g[k]) }
+    reach = reach * (1.0 + 1.0e-14) + std.f64.abs(g[0]) * 1.0e-15
+    if step_of(g[0] + reach, only_zero) <= step_of(g[0] - reach, only_zero) { return }
+    // Whether the phase keeps its direction: its slope, a polynomial of degree six, lies between
+    // the lowest and the highest of its Bernstein coefficients.
+    let sixth: [f64; 7] = [1.0, 6.0, 15.0, 20.0, 15.0, 6.0, 1.0]
+    let low: f64 = g[1]
+    let high: f64 = g[1]
+    for i in 1..7 {
+        let b: f64 = g[1]
+        let choose: f64 = i.to_f64()
+        for k in 1..(i + 1) {
+            b += g[k + 1] * (choose / sixth[k] * (k + 1).to_f64())
+            choose = choose * (i - k).to_f64() / (k + 1).to_f64()
+        }
+        low = std.f64.min(low, b)
+        high = std.f64.max(high, b)
+    }
+    let slowest = std.f64.max(low, -high)
+    let end: f64 = 0.0
+    for q in 0..8 { end += g[7 - q] }
+    if slowest > 0.0 {
+        let from = step_of(g[0], only_zero)
+        let to = step_of(end, only_zero)
+        let up = from < to
+        let count = std.f64.abs(to - from).to_u64()
+        let way = if up { 1.0 } else { -1.0 }
+        let level: f64 = if up { from + 1.0 } else { from }
+        let chord = 1.0 / (end - g[0])
+        // |g''| <= sum k (k - 1) |c_k|, and Newton from s lands within |g''| / (2 |g'|) (s - root)^2
+        let bend: f64 = std.f64.abs(g[2]) * 2.0
+        for k in 3..8 { bend += std.f64.abs(g[k]) * (k * (k - 1)).to_f64() }
+        let sharpness = bend / (slowest * slowest * slowest * 2.0)
+        for i in 0..count {
+            let g0 = g[0] - level
+            let s: f64 = -g0 * chord
+            let lo: f64 = 0.0
+            let hi: f64 = 1.0
+            for it in 0..64 {
+                // the phase left and the slope, both by Horner's scheme
+                let left: f64 = g[7] * s + g[6]
+                let slope: f64 = g[7]
+                for q in 0..6 {
+                    let k = 6 - q
+                    slope = slope * s + left
+                    left = left * s + (if k == 1 { g0 } else { g[k - 1] })
+                }
+                if left * way < 0.0 { lo = s } else { hi = s }
+                let newton = s - left / slope
+                let inside = lo <= newton && newton <= hi
+                let next = if inside { newton } else { (lo + hi) * 0.5 }
+                // a bound of the next step's distance from the root
+                let miss = if inside { sharpness * (left * left) } else { 1.0 }
+                let moved = std.f64.abs(next - s) > 1.2e-16
+                s = next
+                if !(miss > 5.0e-17 && moved) { break }
+            }
+            out.push(s, way, level)
+            level = level + way
+        }
+        return
+    }
+    // The phase turns: between its turning points it keeps its direction.
+    let poly = unit(g)
+    let turn: [f64; 9] = [0.0; 9]
+    let n: u64 = 1
+    let u0: f64 = 0.0
+    let r0: f64 = poly.rate(0.0)
+    for i in 1..33 {
+        let u1 = i.to_f64() / 32.0
+        let r1 = poly.rate(u1)
+        if (r0 < 0.0 && r1 > 0.0) || (r0 > 0.0 && r1 < 0.0) {
+            let lo: f64 = u0
+            let hi: f64 = u1
+            let rlo: f64 = r0
+            for it in 0..64 {
+                let mid = 0.5 * (lo + hi)
+                let rm = poly.rate(mid)
+                if (rm < 0.0) == (rlo < 0.0) {
+                    lo = mid
+                    rlo = rm
+                } else { hi = mid }
+                if hi - lo < 1.0e-16 { break }
+            }
+            if n < 8 {
+                turn[n] = 0.5 * (lo + hi)
+                n = n + 1
+            }
+        }
+        // a slope of exactly nothing at a sample is on neither side
+        if r1 != 0.0 {
+            u0 = u1
+            r0 = r1
+        }
+    }
+    turn[n] = 1.0
+    for w in 0..n {
+        let from = step_of(poly.eval(turn[w]), only_zero)
+        let to = step_of(poly.eval(turn[w + 1]), only_zero)
+        let count = std.f64.abs(to - from).to_u64()
+        for before in 0..count {
+            let way = if from < to { 1.0 } else { -1.0 }
+            let level = if from < to { from + 1.0 + before.to_f64() } else { from - before.to_f64() }
+            // the level is taken off first, so that the search has all digits near a turning point
+            let left = poly
+            left.c[0] = left.c[0] - level
+            out.push(solve_on_arc(left, 0.0, turn[w], turn[w + 1]), way, level)
+        }
+    }
+}
+
+// ---- sums in the Legendre basis ------------------------------------------------------------
+
+/// Adds the moments of the polynomial with the first `n` coefficients of `c`.
+fn add_polynomial(t: BankTables, c: [f64; 15], n: u64, mut mu: [f64; 16]) {
+    for d in 0..n {
+        let sum: f64 = 0.0
+        for k in d..n { sum += c[k] * t.powers[k * 16 + d] }
+        mu[d] += sum
+    }
+}
+
+fn add_poly8(t: BankTables, c: [f64; 8], mut mu: [f64; 16]) {
+    let wide: [f64; 15] = [0.0; 15]
+    for k in 0..8 { wide[k] = c[k] }
+    add_polynomial(t, wide, 8, mut mu)
+}
+
+/// Adds the moments of `a` times the first `degree + 1` coefficients of `b`.
+fn add_product(t: BankTables, a: [f64; 8], b: [f64; 8], degree: u64, mut mu: [f64; 16]) {
+    let c: [f64; 15] = [0.0; 15]
+    for i in 0..(degree + 1) { for k in 0..8 { c[i + k] += b[i] * a[k] } }
+    add_polynomial(t, c, 8 + degree, mut mu)
+}
+
+/// `p[i]` is the Legendre polynomial of degree `i - 1` at the instant `s` of 0..1, and `p[0]` is 1.
+fn legendre_from(t: BankTables, s: f64, n: u64) -> [f64; 32] {
+    let x = 2.0 * s - 1.0
+    let x2 = x * x
+    let p: [f64; 32] = [1.0; 32]
+    p[2] = x
+    for i in 0..(n - 3) {
+        let slope = x2 * t.two_steps[i * 3] - t.two_steps[i * 3 + 1]
+        // the polynomial two degrees down does not count for the first two
+        let before = if i < 2 { 0.0 } else { p[i - 1] }
+        p[i + 3] = slope * p[i + 1] - t.two_steps[i * 3 + 2] * before
+    }
+    p
+}
+
+/// Adds the moments of a step of `height` at `at`: nothing before it, `height` from it on.
+fn add_step(t: BankTables, at: f64, height: f64, mut mu: [f64; 16]) {
+    let p = legendre_from(t, at, 18)
+    for d in 0..16 { mu[d] += height * (p[d] - p[d + 2]) * t.halved[d] }
+}
+
+/// Adds the moments of a change at `at`: nothing before it, and from it on the polynomial
+/// `change` of the time since, of degree `degree`.
+fn add_change(t: BankTables, at: f64, change: [f64; 15], degree: u64, mut mu: [f64; 16]) {
+    let p = legendre_from(t, at, DEGREES)
+    let m: [f64; 30] = [0.0; 30]
+    let top: u64 = 16 + degree
+    for d in 0..top { m[d] = (p[d] - p[d + 2]) * t.halved[d] }
+    for k in 0..(degree + 1) {
+        for d in 0..16 { mu[d] += change[k] * m[d] }
+        if k == degree { break }
+        top = top - 1
+        let below: f64 = m[0]
+        for d in 0..top {
+            let next = (below - m[d + 1]) * ((k + 1).to_f64() * t.halved[d])
+            below = m[d]
+            m[d] = next
+        }
+    }
+}
+
+/// The moments of a stretch that was measured at the rule's nodes: `above[i]` at the i-th node
+/// above the middle, `below[i]` at the one below.
+fn pair_moments(t: BankTables, above: [f64; 9], below: [f64; 9]) -> [f64; 16] {
+    let mu: [f64; 16] = [0.0; 16]
+    for i in 0..PAIRS {
+        let sum = above[i] + below[i]
+        let difference = above[i] - below[i]
+        for d in 0..8 {
+            mu[2 * d] += sum * t.weights[i * 16 + 2 * d]
+            mu[2 * d + 1] += difference * t.weights[i * 16 + 2 * d + 1]
+        }
+    }
+    mu
+}
+
+/// Adds a piece's moments, taken over the piece's own time, to those of the tick in which the
+/// piece starts at `start` and is `length` long.
+fn place(mu: [f64; 16], start: f64, length: f64, mut tick: [f64; 16]) {
+    if start <= 0.0 && length >= 1.0 {
+        for d in 0..16 { tick[d] += mu[d] }
+        return
+    }
+    // The Legendre polynomials of the tick's time as sums of those of the piece's time, built
+    // by their recurrence: t[d * 16 + j].
+    let shift = 2.0 * start + length - 1.0
+    let t: [f64; 256] = [0.0; 256]
+    t[0] = length
+    t[16] = shift * length
+    t[17] = length * length
+    for d in 1..15 {
+        let n = d.to_f64()
+        let forward = (2.0 * n + 1.0) / (n + 1.0)
+        let back = n / (n + 1.0)
+        for j in 0..(d + 2) {
+            // coefficient of P_j in x times the row
+            let turned: f64 = 0.0
+            if j > 0 { turned = t[d * 16 + j - 1] * (j.to_f64() / (2 * j - 1).to_f64()) }
+            if j < d { turned += t[d * 16 + j + 1] * ((j + 1).to_f64() / (2 * j + 3).to_f64()) }
+            let moved = shift * t[d * 16 + j] + length * turned
+            t[(d + 1) * 16 + j] = moved * forward - back * t[(d - 1) * 16 + j]
+        }
+    }
+    for d in 0..16 {
+        let sum: f64 = 0.0
+        for j in 0..(d + 1) { sum += mu[j] * t[d * 16 + j] }
+        tick[d] += sum
+    }
+}
+
+// ---- waveforms -----------------------------------------------------------------------------
+
+/// A saw, `2 frac(phase) - 1`, over a piece.
+fn bank_saw(t: BankTables, g: [f64; 8]) -> [f64; 16] {
+    let mu: [f64; 16] = [0.0; 16]
+    let line: [f64; 8] = [0.0; 8]
+    for k in 1..8 { line[k] = 2.0 * g[k] }
+    line[0] = 2.0 * (g[0] - std.f64.floor(g[0])) - 1.0
+    add_poly8(t, line, mut mu)
+    let wraps = crossed()
+    crossings(g, false, mut wraps)
+    for i in 0..wraps.n { add_step(t, wraps.at[i], -2.0 * wraps.way[i], mut mu) }
+    mu
+}
+
+/// A pulse: high while `frac(phase) < duty`, times the level. Balanced, it has no mean.
+fn bank_pulse(t: BankTables, g: [f64; 8], duty: [f64; 8], level_in: [f64; 8], balanced: bool) -> [f64; 16] {
+    let edge: [f64; 8] = [0.0; 8]
+    for k in 0..8 { edge[k] = g[k] - duty[k] }
+    let high = std.f64.floor(g[0]) - std.f64.floor(edge[0])
+    // the waveform for a level of 1, and with the level
+    let one: [f64; 8] = [0.0; 8]
+    if balanced {
+        for k in 1..8 { one[k] = -2.0 * duty[k] }
+        one[0] = 2.0 * (high - duty[0])
+    } else { one[0] = 2.0 * high - 1.0 }
+    let level = level_in
+    let degree: u64 = 0
+    for k in 1..8 {
+        if std.f64.abs(level[k]) > TRIFLE { degree = k } else { level[k] = 0.0 }
+    }
+    let mu: [f64; 16] = [0.0; 16]
+    add_product(t, one, level, degree, mut mu)
+    let found = crossed()
+    for which in 0..2 {
+        let phase = if which == 0 { g } else { edge }
+        let height = if which == 0 { 2.0 } else { -2.0 }
+        crossings(phase, false, mut found)
+        for i in 0..found.n {
+            let h = height * found.way[i]
+            if degree == 0 {
+                add_step(t, found.at[i], h * level[0], mut mu)
+            } else {
+                let change: [f64; 15] = [0.0; 15]
+                let taylor = p_about(level, found.at[i])
+                for k in 0..(degree + 1) { change[k] = h * taylor[k] }
+                add_change(t, found.at[i], change, degree, mut mu)
+            }
+        }
+    }
+    mu
+}
+
+/// A triangle whose corner stays where it is: rising from -1 to 1 while `frac(phase)` goes from
+/// 0 to `symmetry`, falling for the rest of the cycle.
+fn bank_steady_triangle(t: BankTables, g: [f64; 8], symmetry: f64) -> [f64; 16] {
+    let corner = g
+    corner[0] = g[0] - symmetry
+    let turn = std.f64.floor(g[0])
+    let up = std.f64.floor(corner[0]) < turn
+    let slope = 2.0 / (if up { symmetry } else { symmetry - 1.0 })
+    let line: [f64; 8] = [0.0; 8]
+    for k in 1..8 { line[k] = slope * g[k] }
+    line[0] = slope * ((if up { g[0] } else { corner[0] }) - turn) + (if up { -1.0 } else { 1.0 })
+    let mu: [f64; 16] = [0.0; 16]
+    add_poly8(t, line, mut mu)
+    let bend_size = 2.0 / (symmetry * (1.0 - symmetry))
+    let found = crossed()
+    for which in 0..2 {
+        let phase = if which == 0 { g } else { corner }
+        crossings(phase, false, mut found)
+        for i in 0..found.n {
+            let bend = (if which == 0 { bend_size } else { -bend_size }) * found.way[i]
+            let change: [f64; 15] = [0.0; 15]
+            let since = p_about(phase, found.at[i])
+            change[0] = bend * (since[0] - found.level[i])
+            for k in 1..8 { change[k] = bend * since[k] }
+            add_change(t, found.at[i], change, 7, mut mu)
+        }
+    }
+    mu
+}
+
+/// A part of a triangle whose corner moves, short enough that the corner moves little in it.
+fn triangle_part(t: BankTables, g: [f64; 8], symmetry: [f64; 8], start: f64, length: f64, mut tick: [f64; 16]) {
+    let corner: [f64; 8] = [0.0; 8]
+    for k in 0..8 { corner[k] = g[k] - symmetry[k] }
+    // the waveform as it starts, on to the end of the piece
+    let turn = std.f64.floor(g[0])
+    let up = std.f64.floor(corner[0]) < turn
+    let side = if up { 2.0 } else { -2.0 }
+    let phase = p_centred(g)
+    phase[0] = phase[0] - turn
+    let width = p_centred(symmetry)
+    let above: [f64; 9] = [0.0; 9]
+    let below: [f64; 9] = [0.0; 9]
+    for i in 0..PAIRS {
+        let p = p_pair(phase, PAIR_X[i])
+        let s = p_pair(width, PAIR_X[i])
+        above[i] = side * (if up { p[0] } else { p[0] - s[0] }) / (if up { s[0] } else { 1.0 - s[0] })
+        below[i] = side * (if up { p[1] } else { p[1] - s[1] }) / (if up { s[1] } else { 1.0 - s[1] })
+    }
+    let whole = pair_moments(t, above, below)
+    whole[0] += if up { -1.0 } else { 1.0 }
+    place(whole, start, length, mut tick)
+    // and how it bends at each corner
+    let found = crossed()
+    for which in 0..2 {
+        let line = if which == 0 { g } else { corner }
+        crossings(line, false, mut found)
+        for c in 0..found.n {
+            let rest = 1.0 - found.at[c]
+            let bend = (if which == 0 { 2.0 } else { -2.0 }) * found.way[c]
+            let since = p_centred(p_part(line, found.at[c], rest))
+            since[0] = since[0] - found.level[c]
+            let wide = p_centred(p_part(symmetry, found.at[c], rest))
+            for i in 0..PAIRS {
+                let p = p_pair(since, PAIR_X[i])
+                let s = p_pair(wide, PAIR_X[i])
+                above[i] = bend * p[0] / (s[0] * (1.0 - s[0]))
+                below[i] = bend * p[1] / (s[1] * (1.0 - s[1]))
+            }
+            place(pair_moments(t, above, below), found.at[c] * length + start, rest * length, mut tick)
+        }
+    }
+}
+
+/// A triangle whose corner moves along `symmetry`, a curve over the piece.
+fn bank_triangle(t: BankTables, g: [f64; 8], symmetry: [f64; 8], start: f64, length: f64, mut tick: [f64; 16]) {
+    let reach = (8.0 + 1.0 / 8.0) / 2.0
+    let from: f64 = 0.0
+    let size: f64 = 1.0
+    loop {
+        let here = p_part(symmetry, from, size)
+        let middle = p_centred(here)
+        let moves: f64 = std.f64.abs(middle[7])
+        for q in 0..6 { moves = moves * reach + std.f64.abs(middle[6 - q]) }
+        moves = moves * reach
+        let least = std.f64.min(middle[0], 1.0 - middle[0]) * 0.9
+        if least < moves && size > 1.0 / 64.0 {
+            size = size * 0.5
+            continue
+        }
+        triangle_part(t, p_part(g, from, size), here, from * length + start, size * length, mut tick)
+        // on to the rest, in steps of the same size
+        from = from + size
+        if !(from < 1.0) { break }
+        size = std.f64.min(size, 1.0 - from)
+    }
+}
+
+/// The moments of `sin(2 pi phase)` over a stretch whose phase is given about its middle.
+fn sine_part(t: BankTables, middle: [f64; 8]) -> [f64; 16] {
+    let above: [f64; 9] = [0.0; 9]
+    let below: [f64; 9] = [0.0; 9]
+    for i in 0..PAIRS {
+        let p = p_pair(middle, PAIR_X[i])
+        above[i] = sin_cycles(p[0])
+        below[i] = sin_cycles(p[1])
+    }
+    pair_moments(t, above, below)
+}
+
+/// A sine over a piece, in as many parts as its phase needs to turn no more than three cycles
+/// in one.
+fn bank_sine(t: BankTables, g: [f64; 8], start: f64, length: f64, mut tick: [f64; 16]) {
+    let middle = p_centred(g)
+    let reach = (16.0 + 1.0 / 16.0) / 2.0
+    let bound: f64 = std.f64.abs(middle[7])
+    for q in 0..6 { bound = bound * reach + std.f64.abs(middle[6 - q]) }
+    let wanted = bound * (reach / 3.0)
+    let whole = std.f64.floor(wanted)
+    let parts = std.f64.clamp(if whole < wanted { whole + 1.0 } else { whole }, 1.0, 512.0)
+    if !(parts > 1.0) {
+        place(sine_part(t, middle), start, length, mut tick)
+        return
+    }
+    let size = 1.0 / parts
+    let half = 0.5 * size
+    for i in 0..parts.to_u64() {
+        let from = i.to_f64() * size
+        let c = p_about(g, from + half)
+        let scale: f64 = half
+        for k in 1..8 {
+            c[k] = c[k] * scale
+            scale = scale * half
+        }
+        place(sine_part(t, c), from * length + start, size * length, mut tick)
+    }
+}
+
+/// One cell's clip: a smooth curve that is flat from 3 on.
+@inline fn cell_clip(x: f64) -> f64 {
+    let u = std.f64.clamp(x, -3.0, 3.0)
+    let u2 = u * u
+    u * (27.0 + u2) / (u2 * 9.0 + 27.0)
+}
+
+/// The folder's curve: five cells that each fold back what is over their level, and a last clip.
+pub fn bank_fold(x: f64) -> f64 {
+    let size = std.f64.abs(x)
+    let sum: f64 = size * 0.45
+    for cell in 0..5 {
+        let over = size - FOLDER_CELLS[cell * 3]
+        // the thresholds rise
+        if !(over > 0.0) { break }
+        sum += cell_clip(over * FOLDER_CELLS[cell * 3 + 1]) * FOLDER_CELLS[cell * 3 + 2]
+    }
+    let y = cell_clip(sum * 0.55)
+    if x < 0.0 { -y } else { y }
+}
+
+/// What goes into the folder at `s`: the drive, a straight line, times the sine, plus the bias.
+@inline fn folder_input(phase: [f64; 8], drive: [f64; 2], bias: f64, s: f64) -> f64 {
+    (drive[1] * s + drive[0]) * sin_cycles(p_value(phase, s)) + bias
+}
+
+/// A sine through the folder over a piece. The folder's input is followed by a polynomial,
+/// over parts short enough for that; the instants at which it passes one of the curve's levels
+/// are found on it, and between them the output is smooth and measured by the rule.
+fn bank_folder(t: BankTables, g: [f64; 8], drive_from: f64, drive_to: f64, bias: f64, start: f64, length: f64, mut tick: [f64; 16]) {
+    // the drive is a straight line over the tick
+    let climb = drive_to - drive_from
+    let whole: [f64; 2] = [climb * start + drive_from, climb * length]
+    let from: f64 = 0.0
+    let size: f64 = 1.0
+    let found = crossed()
+    loop {
+        let phase = p_part(g, from, size)
+        let drive: [f64; 2] = [whole[1] * from + whole[0], whole[1] * size]
+        let at_stages: [f64; 7] = [0.0; 7]
+        for j in 0..7 { at_stages[j] = folder_input(phase, drive, bias, STAGE[j]) }
+        let x = through(at_stages)
+        // between Gauss nodes the error is largest at the ends
+        let off = std.f64.max(std.f64.abs(x[0] - folder_input(phase, drive, bias, 0.0)), std.f64.abs(p_value(x, 1.0) - folder_input(phase, drive, bias, 1.0)))
+        if off > 3.0e-11 && size > 1.0 / 512.0 {
+            size = size * 0.5
+            continue
+        }
+        // when the input passes a level that it may reach
+        let reach: f64 = 0.0
+        for k in 1..8 { reach += std.f64.abs(x[k]) }
+        let cuts: [f64; 65] = [1.0; 65]
+        let count: u64 = 0
+        for i in 0..32 {
+            if t.levels[i] < x[0] - reach || t.levels[i] > x[0] + reach { continue }
+            let above = x
+            above[0] = x[0] - t.levels[i]
+            crossings(above, true, mut found)
+            for c in 0..found.n {
+                if found.way[c] != 0.0 && count < 64 {
+                    cuts[count] = found.at[c]
+                    count = count + 1
+                }
+            }
+        }
+        for i in 1..count {
+            let v = cuts[i]
+            let j: u64 = i
+            loop {
+                if j == 0 || !(cuts[j - 1] > v) { break }
+                cuts[j] = cuts[j - 1]
+                j = j - 1
+            }
+            cuts[j] = v
+        }
+        let piece_start = from * length + start
+        let piece_length = size * length
+        let begin: f64 = 0.0
+        for i in 0..(count + 1) {
+            let to = if i == count { 1.0 } else { cuts[i] }
+            let span = to - begin
+            let middle_phase = p_centred(p_part(phase, begin, span))
+            let half = 0.5 * span
+            let middle = drive[1] * (begin + half) + drive[0]
+            let above: [f64; 9] = [0.0; 9]
+            let below: [f64; 9] = [0.0; 9]
+            for k in 0..PAIRS {
+                let turn = drive[1] * half * PAIR_X[k]
+                let p = p_pair(middle_phase, PAIR_X[k])
+                above[k] = bank_fold((middle + turn) * sin_cycles(p[0]) + bias)
+                below[k] = bank_fold((middle - turn) * sin_cycles(p[1]) + bias)
+            }
+            place(pair_moments(t, above, below), begin * piece_length + piece_start, span * piece_length, mut tick)
+            begin = to
+        }
+        // on to the rest, in steps of the same size
+        from = from + size
+        if !(from < 1.0) { break }
+        size = std.f64.min(size, 1.0 - from)
+    }
+}
+
+// ---- four voices side by side --------------------------------------------------------------
+
+/// A piece of each voice's phase: a polynomial of the piece's own time, 0 to 1, and where in
+/// the tick the piece lies. A voice with nothing here has a piece of no length.
+@repr(C)
+@derive(Copy)
+pub struct Piece4 {
+    c: [f64; 32]        // [k * 4 + voice]
+    start: [f64; 4]
+    length: [f64; 4]
+}
+
+pub fn piece4() -> Piece4 { Piece4 { c: [0.0; 32], start: [1.0; 4], length: [0.0; 4] } }
+
+/// One voice's phase on a piece, as the exact core takes it. Ask only where the piece has a
+/// length for that voice.
+pub fn Piece4.voice(p: Piece4, voice: u64) -> PhasePoly {
+    let c: [f64; 8] = [0.0; 8]
+    for k in 0..8 { c[k] = p.c[k * 4 + voice] }
+    PhasePoly { c: c, a: p.start[voice], inv_l: 1.0 / p.length[voice] }
+}
+
+@inline fn Piece4.lane(p: Piece4, voice: u64) -> [f64; 8] {
+    [p.c[voice], p.c[4 + voice], p.c[8 + voice], p.c[12 + voice], p.c[16 + voice], p.c[20 + voice], p.c[24 + voice], p.c[28 + voice]]
+}
+
+@inline fn Piece4.set_lane(mut p: Piece4, voice: u64, c: [f64; 8], start: f64, length: f64) {
+    for k in 0..8 { p.c[k * 4 + voice] = c[k] }
+    p.start[voice] = start
+    p.length[voice] = length
+}
+
+/// The pieces of a tick, in the order of time. Up to 32.
+@repr(C)
+@derive(Copy)
+pub struct Pieces4 {
+    p: [Piece4; 32]
+    n: u64
+}
+
+pub fn pieces4() -> Pieces4 { Pieces4 { p: [piece4(); 32], n: 0 } }
+
+/// Makes room for piece `i` and returns whether there is any.
+fn Pieces4.reach(mut ps: Pieces4, i: u64) -> bool {
+    if i >= 32 { return false }
+    loop {
+        if ps.n > i { break }
+        ps.p[ps.n] = piece4()
+        ps.n = ps.n + 1
+    }
+    true
+}
+
+/// How a tick is cut for each voice: where each part starts and how long it is. A voice with
+/// fewer parts than another ends with parts of no length.
+@repr(C)
+@derive(Copy)
+pub struct Spans4 {
+    start: [f64; 128]   // [i * 4 + voice]
+    length: [f64; 128]
+    n: u64
+}
+
+/// The whole tick in one part.
+pub fn whole_tick() -> Spans4 {
+    let s = Spans4 { start: [1.0; 128], length: [0.0; 128], n: 1 }
+    for v in 0..4 {
+        s.start[v] = 0.0
+        s.length[v] = 1.0
+    }
+    s
+}
+
+/// Cuts a tick into `parts` equal parts and again at each voice's own breakpoints:
+/// `breaks[voice * 8 + i]`, of which voice `voice` has `counts[voice]`.
+pub fn spans4(parts_in: u64, breaks: [f64; 32], counts: [u64; 4]) -> Spans4 {
+    let s = Spans4 { start: [1.0; 128], length: [0.0; 128], n: 0 }
+    let parts = std.num.max(parts_in, 1)
+    for v in 0..4 {
+        let from: f64 = 0.0
+        let n: u64 = 0
+        loop {
+            if !(from < 1.0) || n >= 32 { break }
+            // the next cut: a part's end or a breakpoint, whichever comes first
+            let to: f64 = 1.0
+            for i in 1..(parts + 1) {
+                let cut = i.to_f64() / parts.to_f64()
+                if cut > from + 1.0e-12 { to = std.f64.min(to, cut) }
+            }
+            for i in 0..counts[v] {
+                let cut = breaks[v * 8 + i]
+                if cut < 1.0 - 1.0e-12 && cut > from + 1.0e-12 { to = std.f64.min(to, cut) }
+            }
+            s.start[n * 4 + v] = from
+            s.length[n * 4 + v] = to - from
+            from = to
+            n = n + 1
+        }
+        s.n = std.num.max(s.n, n)
+    }
+    s
+}
+
+/// A control that moves within the tick, for every voice: a curve of the tick's time.
+@repr(C)
+@derive(Copy)
+pub struct Control4 {
+    c: [f64; 32]        // [k * 4 + voice]
+    still: bool
+}
+
+pub fn constant4(value: [f64; 4]) -> Control4 {
+    let c = ramp4(value, value)
+    c.still = true
+    c
+}
+
+pub fn ramp4(from: [f64; 4], to: [f64; 4]) -> Control4 {
+    let c = Control4 { c: [0.0; 32], still: false }
+    for v in 0..4 {
+        c.c[v] = from[v]
+        c.c[4 + v] = to[v] - from[v]
+    }
+    c
+}
+
+/// The curve through a law's values at the seven stages of the tick that starts at `start`:
+/// `law(voice, time)`.
+pub fn follow4(start: f64, law: (u64, f64) -> f64) -> Control4 {
+    let c = Control4 { c: [0.0; 32], still: false }
+    for v in 0..4 {
+        let y: [f64; 7] = [0.0; 7]
+        for j in 0..7 { y[j] = law(v, start + STAGE[j]) }
+        let curve = through(y)
+        for k in 0..8 { c.c[k * 4 + v] = curve[k] }
+    }
+    c
+}
+
+/// One voice's curve over the part of the tick that a piece covers.
+fn Control4.on(c: Control4, voice: u64, start: f64, length: f64) -> [f64; 8] {
+    let curve: [f64; 8] = [c.c[voice], c.c[4 + voice], c.c[8 + voice], c.c[12 + voice], c.c[16 + voice], c.c[20 + voice], c.c[24 + voice], c.c[28 + voice]]
+    // a control's curve spans the whole tick
+    if c.still { curve } else { p_part(curve, start, length) }
+}
+
+pub const BANK_SAW: u8 = 0
+pub const BANK_TRIANGLE: u8 = 1
+pub const BANK_PULSE: u8 = 2
+pub const BANK_SINE: u8 = 3
+pub const BANK_FOLDER: u8 = 4
+
+/// What the voices' phases are turned into.
+@repr(C)
+@derive(Copy)
+pub struct Shape4 {
+    kind: u8
+    first: Control4     // a triangle's symmetry, a pulse's duty
+    second: Control4    // a pulse's level
+    balanced: bool      // a pulse without a mean
+    drive: [f64; 8]     // the folder's drive at the tick's start ([voice]) and at its end ([4 + voice])
+    bias: [f64; 4]
+}
+
+pub fn saw4() -> Shape4 { Shape4 { kind: BANK_SAW, first: constant4([0.5; 4]), second: constant4([1.0; 4]), balanced: false, drive: [0.0; 8], bias: [0.0; 4] } }
+pub fn sine4() -> Shape4 { Shape4 { kind: BANK_SINE, first: constant4([0.5; 4]), second: constant4([1.0; 4]), balanced: false, drive: [0.0; 8], bias: [0.0; 4] } }
+pub fn triangle4(symmetry: Control4) -> Shape4 { Shape4 { kind: BANK_TRIANGLE, first: symmetry, second: constant4([1.0; 4]), balanced: false, drive: [0.0; 8], bias: [0.0; 4] } }
+pub fn pulse4(duty: Control4, level: Control4, balanced: bool) -> Shape4 { Shape4 { kind: BANK_PULSE, first: duty, second: level, balanced: balanced, drive: [0.0; 8], bias: [0.0; 4] } }
+pub fn folder4(drive_from: [f64; 4], drive_to: [f64; 4], bias: [f64; 4]) -> Shape4 {
+    Shape4 { kind: BANK_FOLDER, first: constant4([0.5; 4]), second: constant4([1.0; 4]), balanced: false,
+             drive: [drive_from[0], drive_from[1], drive_from[2], drive_from[3], drive_to[0], drive_to[1], drive_to[2], drive_to[3]], bias: bias }
+}
+
+/// The moments of every voice's waveform over a tick: `[d * 4 + voice]`.
+pub fn project4(t: BankTables, pieces: Pieces4, shape: Shape4) -> [f64; 64] {
+    let out: [f64; 64] = [0.0; 64]
+    for v in 0..4 {
+        let tick: [f64; 16] = [0.0; 16]
+        for i in 0..pieces.n {
+            let start = pieces.p[i].start[v]
+            let length = pieces.p[i].length[v]
+            if !(length > 0.0) { continue }
+            let g = pieces.p[i].lane(v)
+            if shape.kind == BANK_SAW {
+                place(bank_saw(t, g), start, length, mut tick)
+            } else if shape.kind == BANK_SINE {
+                bank_sine(t, g, start, length, mut tick)
+            } else if shape.kind == BANK_PULSE {
+                place(bank_pulse(t, g, shape.first.on(v, start, length), shape.second.on(v, start, length), shape.balanced), start, length, mut tick)
+            } else if shape.kind == BANK_TRIANGLE {
+                if shape.first.still {
+                    place(bank_steady_triangle(t, g, shape.first.c[v]), start, length, mut tick)
+                } else {
+                    bank_triangle(t, g, shape.first.on(v, start, length), start, length, mut tick)
+                }
+            } else {
+                bank_folder(t, g, shape.drive[v], shape.drive[4 + v], shape.bias[v], start, length, mut tick)
+            }
+        }
+        for d in 0..16 { out[d * 4 + v] = tick[d] }
+    }
+    out
+}
+
+// ---- the clock -----------------------------------------------------------------------------
+
+/// Every voice's phase at the start of a tick, in cycles, and what rounding has left out of it.
+@repr(C)
+@derive(Copy)
+pub struct Clock4 {
+    phase: [f64; 4]
+    lost: [f64; 4]
+}
+
+pub fn clock4(phase: [f64; 4]) -> Clock4 { Clock4 { phase: phase, lost: [0.0; 4] } }
+
+/// The integral of a frequency known at a span's seven stages, as a polynomial of the span's
+/// time. Its constant is left at 0.
+fn integral(length: f64, slopes: [f64; 7]) -> [f64; 8] {
+    let mean: f64 = 0.0
+    for j in 0..7 { mean += slopes[j] }
+    mean = mean / 7.0
+    let c: [f64; 8] = [0.0; 8]
+    c[1] = length * mean
+    for j in 0..7 {
+        let rest = length * (slopes[j] - mean)
+        for k in 1..8 { c[k] += rest * STAGE_W[j * 8 + k] }
+    }
+    c
+}
+
+/// Runs the voices' phases through a tick that starts at `start` (in ticks) and is cut as
+/// `spans` say, each at its own frequency `law(voice, time)` in cycles per tick. The pieces come
+/// out one for each span.
+pub fn Clock4.tick(mut k: Clock4, start: f64, spans: Spans4, law: (u64, f64) -> f64, mut pieces: Pieces4) {
+    pieces.n = 0
+    for i in 0..spans.n {
+        if !pieces.reach(i) { break }
+        for v in 0..4 {
+            let begin = spans.start[i * 4 + v]
+            let length = spans.length[i * 4 + v]
+            let slopes: [f64; 7] = [0.0; 7]
+            for j in 0..7 { slopes[j] = law(v, length * STAGE[j] + (start + begin)) }
+            let c = integral(length, slopes)
+            c[0] = k.phase[v]
+            if length > 0.0 {
+                let step: f64 = c[7]
+                for q in 0..6 { step = step + c[6 - q] }
+                step = step - k.lost[v]
+                let to = k.phase[v] + step
+                k.lost[v] = (to - k.phase[v]) - step
+                k.phase[v] = to
+            }
+            pieces.p[i].set_lane(v, c, begin, length)
+        }
+    }
+    for v in 0..4 { k.phase[v] = k.phase[v] - std.f64.floor(k.phase[v]) }
+}
+
+/// Instants in a tick at which voices' phases are set anew: `at[i * 4 + voice]`, in the order of
+/// time for each voice and infinite where a voice has no more, and the phase each is set to.
+@repr(C)
+@derive(Copy)
+pub struct Resets4 {
+    at: [f64; 128]
+    phase: [f64; 4]
+    n: u64
+}
+
+pub fn resets_none() -> Resets4 { Resets4 { at: [std.f64.INFINITY; 128], phase: [0.0; 4], n: 0 } }
+
+/// The instants at which each voice's leader completes a cycle: there the follower starts
+/// again at `phase`. A leader that runs backwards resets it too if `both_ways`.
+pub fn resets4(leaders: Pieces4, phase: [f64; 4], both_ways: bool) -> Resets4 {
+    let out = resets_none()
+    out.phase = phase
+    let found = crossed()
+    for v in 0..4 {
+        let count: u64 = 0
+        for i in 0..leaders.n {
+            if !(leaders.p[i].length[v] > 0.0) { continue }
+            crossings(leaders.p[i].lane(v), false, mut found)
+            for c in 0..found.n {
+                if (found.way[c] > 0.0 || (found.way[c] < 0.0 && both_ways)) && count < 32 {
+                    out.at[count * 4 + v] = found.at[c] * leaders.p[i].length[v] + leaders.p[i].start[v]
+                    count = count + 1
+                }
+            }
+        }
+        out.n = std.num.max(out.n, count)
+    }
+    out
+}
+
+/// Cuts a tick's pieces at the resets and starts each voice's phase again at each of its own.
+/// The clock ends where the last piece does.
+pub fn Clock4.reset(mut k: Clock4, pieces: Pieces4, resets: Resets4, mut out: Pieces4) {
+    out.n = 0
+    for v in 0..4 {
+        // what the resets so far have added to the phase, and where that leaves it in the end
+        let offset: f64 = 0.0
+        let end: f64 = 0.0
+        let taken: u64 = 0
+        let made: u64 = 0
+        for i in 0..pieces.n {
+            let start = pieces.p[i].start[v]
+            let length = pieces.p[i].length[v]
+            if !(length > 0.0) { continue }
+            let g = pieces.p[i].lane(v)
+            let from: f64 = 0.0
+            loop {
+                // the next reset on this piece
+                let to: f64 = 1.0
+                let phase: f64 = 0.0
+                let any = false
+                if taken < resets.n && resets.at[taken * 4 + v] <= start + length {
+                    to = std.f64.max(std.f64.clamp((resets.at[taken * 4 + v] - start) / length, 0.0, 1.0), from)
+                    phase = resets.phase[v]
+                    taken = taken + 1
+                    any = true
+                }
+                let size = to - from
+                let c = p_part(g, from, size)
+                c[0] = c[0] + offset
+                if out.reach(made) {
+                    out.p[made].set_lane(v, c, from * length + start, size * length)
+                    made = made + 1
+                }
+                let there = p_value(g, to)
+                if any { offset = phase - there }
+                end = there + offset
+                if !any { break }
+                from = to
+            }
+        }
+        // the others have not moved
+        if taken > 0 {
+            k.phase[v] = end - std.f64.floor(end)
+            k.lost[v] = 0.0
+        }
+    }
+}
+
+// ---- from moments to samples ---------------------------------------------------------------
+
+/// The kernel that turns a tick's moments into its share of the 32 samples around it, and the
+/// half-band filter of 255 coefficients that takes two of those to one.
+@repr(C)
+@derive(Copy)
+pub struct V3Filter {
+    b: [f64; 512]       // [m * 16 + d]
+    hb: [f64; 255]
+}
+
+fn v3_kernel(tau: f64) -> f64 {
+    let x = tau - 16.0
+    let r = std.f64.clamp(x / 16.0, -1.0, 1.0)
+    let win = spacelab.cbspmp.bessel_i0(21.0 * std.f64.sqrt(std.f64.max(1.0 - r * r, 0.0))) / spacelab.cbspmp.bessel_i0(21.0)
+    let sinc = if std.f64.abs(x) < 1.0e-12 { 1.0 } else { std.f64.sin(std.f64.PI * x) / (std.f64.PI * x) }
+    sinc * win
+}
+
+pub fn v3_filter() -> V3Filter {
+    let f = V3Filter { b: [0.0; 512], hb: [0.0; 255] }
+    for m in 0..32 {
+        // 48 nodes: the 16-point rule on each third of the tick
+        for third in 0..3 {
+            for i in 0..16 {
+                let u = (third.to_f64() + 0.5 * (GX[i] + 1.0)) / 3.0
+                let h = v3_kernel(m.to_f64() + 1.0 - u)
+                let p = legendre16(2.0 * u - 1.0)
+                for d in 0..16 { f.b[m * 16 + d] += (2 * d + 1).to_f64() * (0.5 * GW[i] / 3.0) * h * p[d] }
+            }
+        }
+    }
+    let dc: f64 = 0.0
+    for m in 0..32 { dc += f.b[m * 16] }
+    for i in 0..512 { f.b[i] = f.b[i] / dc }
+    let i0 = spacelab.cbspmp.bessel_i0(21.0)
+    let sum: f64 = 0.0
+    for i in 0..255 {
+        let k = i.to_f64() - 127.0
+        let r = k / 128.0
+        let win = spacelab.cbspmp.bessel_i0(21.0 * std.f64.sqrt(std.f64.max(1.0 - r * r, 0.0))) / i0
+        let z = 0.5 * k
+        let sinc = if i == 127 { 1.0 } else if (i + 1) % 2 == 0 { 0.0 } else { std.f64.sin(std.f64.PI * z) / (std.f64.PI * z) }
+        f.hb[i] = 0.5 * sinc * win
+        sum += f.hb[i]
+    }
+    for i in 0..255 { f.hb[i] = f.hb[i] / sum }
+    f
+}
+
+/// Four voices' way from moments to samples: what is still to come of the ticks so far, and the
+/// last 256 samples at twice the rate.
+@repr(C)
+@derive(Copy)
+pub struct Stream4 {
+    coming: [f64; 128]      // [slot * 4 + voice]
+    now: u64
+    past: [f64; 2048]       // [slot * 4 + voice], every sample twice, 256 slots apart
+    next: u64
+    odd: bool
+}
+
+pub fn stream4() -> Stream4 { Stream4 { coming: [0.0; 128], now: 0, past: [0.0; 2048], next: 0, odd: false } }
+
+/// Every second tick, a sample at the output's rate for each voice.
+@repr(C)
+@derive(Copy)
+pub struct Sample4 {
+    ready: bool
+    y: [f64; 4]
+}
+
+/// Takes a tick's moments, `[d * 4 + voice]`. The delay is 16 ticks and 127 more for the
+/// half-band.
+pub fn Stream4.push(mut s: Stream4, f: V3Filter, moments: [f64; 64]) -> Sample4 {
+    // without an event the moments end with the degree of the phase
+    let rest: f64 = 0.0
+    for i in 32..64 { rest += std.f64.abs(moments[i]) }
+    let pairs: u64 = if rest == 0.0 { 4 } else { 8 }
+    for ahead in 0..16 {
+        // the kernel's rows mirror each other: the even moments with the same sign, the odd
+        // ones with the other
+        let near = ((s.now & 31) + 32 - ahead) & 31
+        let far = ((s.now & 31) + 32 - (31 - ahead)) & 31
+        for v in 0..4 {
+            let even: f64 = 0.0
+            let odd: f64 = 0.0
+            for d in 0..pairs {
+                even += moments[(2 * d) * 4 + v] * f.b[ahead * 16 + 2 * d]
+                odd += moments[(2 * d + 1) * 4 + v] * f.b[ahead * 16 + 2 * d + 1]
+            }
+            s.coming[near * 4 + v] += even + odd
+            s.coming[far * 4 + v] += even - odd
+        }
+    }
+    let here = s.now & 31
+    let out = Sample4 { ready: false, y: [0.0; 4] }
+    for v in 0..4 {
+        let sample = s.coming[here * 4 + v]
+        s.coming[here * 4 + v] = 0.0
+        s.past[s.next * 4 + v] = sample
+        s.past[(s.next + 256) * 4 + v] = sample
+    }
+    s.now = (s.now + 31) & 31
+    s.next = (s.next + 1) % 256
+    s.odd = !s.odd
+    if s.odd { return out }
+    // the last 255 samples, which lie in one piece; the half band has a tap in the middle and
+    // one at every odd distance from it
+    let base = (s.next & 255) + 128
+    let oldest = base - 127
+    out.ready = true
+    for v in 0..4 {
+        let sum: f64 = s.past[(oldest + 127) * 4 + v] * f.hb[127]
+        for q in 0..64 {
+            let k = 2 * q + 1
+            sum += (s.past[(oldest + 127 - k) * 4 + v] + s.past[(oldest + 127 + k) * 4 + v]) * f.hb[127 - k]
+        }
+        out.y[v] = sum
+    }
+    out
+}
+
+/// Empties one voice's stream.
+pub fn Stream4.silence(mut s: Stream4, voice: u64) {
+    for slot in 0..32 { s.coming[slot * 4 + voice] = 0.0 }
+    for slot in 0..512 { s.past[slot * 4 + voice] = 0.0 }
+}
