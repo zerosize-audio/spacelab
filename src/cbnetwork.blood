@@ -1,0 +1,563 @@
+// Oscillator networks given by their differential equation: self-FM, cross-FM, stacks and
+// rings, for any equation of up to four variables. A port of the general collocation solver
+// of src/exact.rs (`collocate_warm`) and of the bank's group of four (src/bank/network.rs) of
+// github.com/zerosize-audio/cb-spmp at commit 68793f2. No module uses it yet.
+//
+// The pair and the four-operator solvers in cbexact.blood have their matrices worked out by
+// hand for oscillators that modulate each other through their sines. Here the network is a
+// function, `field(time, y) -> dy/dt` per tick, as in the original, and Blood takes it as a
+// closure. The group iterates the stage equations without a matrix, which converges by about a
+// tenth of the piece's length times the network's stiffness, and hands a voice for which that
+// is too slow to Newton's method, whose matrix comes from differences of the function. As
+// everywhere in the bank here, the kernels are written for one voice and a group holds four.
+namespace spacelab.cbexact
+
+/// Newton steps a piece may take, a restart included. Typical pieces take about three.
+const NEWTON_MOST: u64 = 64
+/// Iterations before a voice is called stiff.
+const PATIENCE: u64 = 32
+/// Pieces that a stiff voice is left to Newton's method before iterating is tried again.
+const STIFF_FOR: u64 = 256
+/// The bound of a phase's defect at the end of a piece, in units of rounding.
+const DEFECT_BOUND: f64 = 1600.0
+const EPSILON: f64 = 2.220446049250313e-16
+
+/// What Newton's method carries from one piece to the next: the last piece, whose continuation
+/// starts the next solution, and the inverse of its matrix, by columns of 28.
+@repr(C)
+@derive(Copy)
+pub struct Warm {
+    has: bool
+    prev: [PhasePoly; 4]
+    inv: [f64; 784]         // [column * 28 + row]
+    inv_n: u64
+    inv_l: f64
+}
+
+pub fn warm() -> Warm { Warm { has: false, prev: [level(0.0); 4], inv: [0.0; 784], inv_n: 0, inv_l: 0.0 } }
+
+pub fn Warm.forget(mut w: Warm) {
+    w.has = false
+    w.inv_n = 0
+}
+
+/// A new tick: the last piece now lies one tick back.
+pub fn Warm.next_tick(mut w: Warm) {
+    if w.has { for i in 0..4 { w.prev[i].a = w.prev[i].a - 1.0 } }
+}
+
+/// The states at the seven stages for stage slopes `k[j * 4 + variable]`. The mean slope goes
+/// in exactly; the weights only see how the slopes differ from it.
+fn stage_states(n: u64, y0: [f64; 4], l: f64, k: [f64; 28]) -> [f64; 28] {
+    let ys: [f64; 28] = [0.0; 28]
+    for v in 0..n {
+        let mean: f64 = 0.0
+        for j in 0..7 { mean += k[j * 4 + v] }
+        mean = mean / 7.0
+        for i in 0..7 {
+            let acc: f64 = STAGE[i] * mean
+            for j in 0..7 { acc += STAGE_A[i * 7 + j] * (k[j * 4 + v] - mean) }
+            ys[i * 4 + v] = l * acc + y0[v]
+        }
+    }
+    ys
+}
+
+/// Factors `m`, `n` by `n` by rows, in place, with the largest pivot of each column.
+fn lu_factor(mut m: [f64; 784], n: u64, mut piv: [u64; 28]) {
+    for col in 0..n {
+        let p: u64 = col
+        for r in (col + 1)..n { if std.f64.abs(m[r * n + col]) > std.f64.abs(m[p * n + col]) { p = r } }
+        piv[col] = p
+        if p != col {
+            for c in 0..n {
+                let t = m[col * n + c]
+                m[col * n + c] = m[p * n + c]
+                m[p * n + c] = t
+            }
+        }
+        let d = m[col * n + col]
+        for r in (col + 1)..n {
+            let f = m[r * n + col] / d
+            m[r * n + col] = f
+            if f != 0.0 { for c in (col + 1)..n { m[r * n + c] = m[r * n + c] - f * m[col * n + c] } }
+        }
+    }
+}
+
+fn lu_solve(m: [f64; 784], piv: [u64; 28], mut b: [f64; 28], n: u64) {
+    // the factorisation swapped whole rows, multipliers included: permute first
+    for col in 0..n {
+        let t = b[col]
+        b[col] = b[piv[col]]
+        b[piv[col]] = t
+    }
+    for col in 0..n {
+        let bc = b[col]
+        for r in (col + 1)..n { b[r] = b[r] - m[r * n + col] * bc }
+    }
+    for q in 0..n {
+        let r = n - 1 - q
+        let acc: f64 = b[r]
+        for c in (r + 1)..n { acc = acc - m[r * n + c] * b[c] }
+        b[r] = acc / m[r * n + r]
+    }
+}
+
+/// The stage slopes along the tangent at the piece's start: what a solution starts from when
+/// nothing is carried over.
+fn tangent_slopes(n: u64, y0: [f64; 4], a: f64, l: f64, field: (f64, [f64; 4]) -> [f64; 4]) -> [f64; 28] {
+    let k: [f64; 28] = [0.0; 28]
+    let f0 = field(a, y0)
+    for i in 0..7 {
+        let yi = y0
+        for v in 0..n { yi[v] = l * STAGE[i] * f0[v] + y0[v] }
+        let fi = field(a + l * STAGE[i], yi)
+        for v in 0..n { k[i * 4 + v] = fi[v] }
+    }
+    k
+}
+
+/// The inverse of Newton's matrix `I - l (A (x) J_i)` at the slopes `k`, each stage with its
+/// own Jacobian, which comes from differences of the function.
+fn newton_matrix(n: u64, y0: [f64; 4], a: f64, l: f64, k: [f64; 28], mut inv: [f64; 784], field: (f64, [f64; 4]) -> [f64; 4]) {
+    let ns = n * 7
+    let ys = stage_states(n, y0, l, k)
+    let m: [f64; 784] = [0.0; 784]
+    for i in 0..7 {
+        let u = a + l * STAGE[i]
+        let y: [f64; 4] = [ys[i * 4], ys[i * 4 + 1], ys[i * 4 + 2], ys[i * 4 + 3]]
+        for v in 0..n {
+            let h = 1.0e-7 * (1.0 + std.f64.abs(y[v]))
+            let yp = y
+            let yn = y
+            yp[v] = yp[v] + h
+            yn[v] = yn[v] - h
+            let fp = field(u, yp)
+            let fm = field(u, yn)
+            for r in 0..n {
+                let slope = (fp[r] - fm[r]) / (2.0 * h)
+                for j in 0..7 { m[(n * i + r) * ns + n * j + v] = (if i == j && r == v { 1.0 } else { 0.0 }) - slope * (l * STAGE_A[i * 7 + j]) }
+            }
+        }
+    }
+    let piv: [u64; 28] = [0; 28]
+    lu_factor(mut m, ns, mut piv)
+    for c in 0..ns {
+        let e: [f64; 28] = [0.0; 28]
+        e[c] = 1.0
+        lu_solve(m, piv, mut e, ns)
+        for r in 0..ns { inv[c * 28 + r] = e[r] }
+    }
+}
+
+/// One piece `[a, b]` of the solution of `dy/dt = field(t, y)` that starts in `y0`, for `n`
+/// variables: seven-stage Gauss collocation (order 14, symplectic), each variable as a
+/// polynomial on the piece. Newton's method on the stage slopes; the matrix is kept while the
+/// iteration contracts fast and made again when it does not. It continues from `w`, whose last
+/// piece must end where this one starts.
+pub fn collocate(n: u64, y0: [f64; 4], a: f64, b: f64, mut w: Warm, field: (f64, [f64; 4]) -> [f64; 4]) -> [PhasePoly; 4] {
+    let ns = n * 7
+    let l = b - a
+    // First guess: the last piece's slopes, continued, if that piece was at least a quarter as
+    // long as this one; else the slopes along the tangent.
+    let k: [f64; 28] = [0.0; 28]
+    if w.has && w.prev[0].inv_l * l <= 4.0 {
+        for i in 0..7 {
+            let u = a + l * STAGE[i]
+            for v in 0..n { k[i * 4 + v] = w.prev[v].rate(u) }
+        }
+    } else { k = tangent_slopes(n, y0, a, l, field) }
+    if w.inv_n != ns || std.f64.abs(w.inv_l - l) > 1.0e-12 * l {
+        newton_matrix(n, y0, a, l, k, mut w.inv, field)
+        w.inv_n = ns
+    }
+    let ysz: f64 = 0.0
+    for v in 0..n { ysz = std.f64.max(ysz, std.f64.abs(y0[v])) }
+    let prev: f64 = std.f64.INFINITY
+    let prev_rho: f64 = std.f64.INFINITY
+    let restarted = false
+    let it: u64 = 0
+    let budget: u64 = NEWTON_MOST
+    loop {
+        if !(it < NEWTON_MOST && budget > 0) { break }
+        budget = budget - 1
+        let ys = stage_states(n, y0, l, k)
+        let g: [f64; 28] = [0.0; 28]
+        for i in 0..7 {
+            let fy = field(a + l * STAGE[i], [ys[i * 4], ys[i * 4 + 1], ys[i * 4 + 2], ys[i * 4 + 3]])
+            for r in 0..n { g[n * i + r] = k[i * 4 + r] - fy[r] }
+        }
+        let step: f64 = 0.0
+        let size: f64 = 0.0
+        let broken = false
+        for i in 0..7 {
+            for v in 0..n {
+                let dg: f64 = 0.0
+                for c in 0..ns { dg += w.inv[c * 28 + n * i + v] * g[c] }
+                k[i * 4 + v] = k[i * 4 + v] - dg
+                if !(std.f64.abs(dg) < std.f64.INFINITY) { broken = true }
+                step = std.f64.max(step, std.f64.abs(dg))
+                size = std.f64.max(size, std.f64.abs(k[i * 4 + v]))
+            }
+        }
+        // settled to rounding, or no longer contracting at the rounding floor of the function,
+        // which scales with the state and not with the slopes
+        let floor = 1.0e-13 * (1.0 + size + ysz)
+        // a slope error of this much per tick moves a piece's phase by under two roundings of
+        // its length, even where the slopes vanish
+        let tol = 4.0 * EPSILON * (size + 1.0 / 64.0)
+        // It runs away, from a guess carried across a jump of the function or a matrix from a
+        // very different state: start once more from the tangent with a fresh matrix.
+        if !restarted && (broken || (it >= 2 && step > 4.0 * prev && step > floor)) {
+            restarted = true
+            k = tangent_slopes(n, y0, a, l, field)
+            newton_matrix(n, y0, a, l, k, mut w.inv, field)
+            prev = std.f64.INFINITY
+            prev_rho = std.f64.INFINITY
+            it = 0
+            continue
+        }
+        // the worse of the last two ratios, so that one lucky small step is not taken for
+        // convergence: what is left is below rho / (1 - rho) times the step
+        let rho = std.f64.max(step / prev, prev_rho)
+        if step <= tol || (it >= 2 && rho < 0.5 && rho / (1.0 - rho) * step <= tol) || (it >= 2 && step >= 0.5 * prev && step <= floor) { break }
+        // slow: the matrix is stale or the function turns within the piece
+        if it >= 1 && step > 0.1 * prev && step > floor { newton_matrix(n, y0, a, l, k, mut w.inv, field) }
+        prev_rho = step / prev
+        prev = step
+        it = it + 1
+    }
+    let out: [PhasePoly; 4] = [PhasePoly { c: [0.0; 8], a: a, inv_l: 1.0 / l }; 4]
+    for v in 0..n {
+        let slopes: [f64; 7] = [k[v], k[4 + v], k[8 + v], k[12 + v], k[16 + v], k[20 + v], k[24 + v]]
+        let c = integral(l, slopes)
+        c[0] = y0[v]
+        out[v].c = c
+    }
+    w.prev = out
+    w.has = true
+    w.inv_l = l
+    out
+}
+
+// ---- four voices of a network ----------------------------------------------------------------
+
+/// The pieces of a tick for each variable of a network.
+@repr(C)
+@derive(Copy)
+pub struct NetPieces {
+    v: [Pieces4; 4]
+}
+
+pub fn net_pieces() -> NetPieces { NetPieces { v: [pieces4(); 4] } }
+
+/// Four voices of a network with up to four variables each.
+@repr(C)
+@derive(Copy)
+pub struct Coupled4 {
+    n: u64                  // variables
+    state: [f64; 16]        // [variable * 4 + voice]
+    lost: [f64; 16]
+    phases: [bool; 4]       // which variables are phases: they are kept in one cycle between ticks
+    adaptive: bool          // split the spans further where the solution's defect asks for it
+    max_level: u64          // a span is split into at most this power of two pieces, up to 12
+    level: [u64; 4]
+    parts: [u64; 4]
+    recoveries: [u64; 4]    // how often each voice's solution failed: it then starts the tick again
+    last: [f64; 128]        // the last piece, [variable * 32 + k * 4 + voice]; length 0 if there is none
+    last_length: [f64; 4]
+    newton: [Warm; 4]
+    stays: [u64; 4]         // pieces for which each voice stays with Newton's method
+}
+
+/// Four voices that start in `state[variable * 4 + voice]`.
+pub fn coupled4(n: u64, state: [f64; 16], phases: [bool; 4]) -> Coupled4 {
+    Coupled4 { n: n, state: state, lost: [0.0; 16], phases: phases, adaptive: true, max_level: 4, level: [0; 4], parts: [1; 4],
+               recoveries: [0; 4], last: [0.0; 128], last_length: [0.0; 4], newton: [warm(); 4], stays: [0; 4] }
+}
+
+fn Coupled4.forget(mut g: Coupled4, voice: u64) {
+    for i in 0..4 { g.lost[i * 4 + voice] = 0.0 }
+    g.last_length[voice] = 0.0
+    g.newton[voice].forget()
+    g.stays[voice] = 0
+}
+
+/// Puts one voice into a new state, for a voice that starts anew. The others go on.
+pub fn Coupled4.restart(mut g: Coupled4, voice: u64, state: [f64; 4]) {
+    for i in 0..4 { g.state[i * 4 + voice] = state[i] }
+    g.forget(voice)
+    g.level[voice] = 0
+    g.parts[voice] = 1
+}
+
+/// The slope of a polynomial of a piece's time.
+@inline fn p_slope(c: [f64; 8], s: f64) -> f64 {
+    let x: f64 = c[7] * 7.0
+    for q in 0..6 {
+        let k = 6 - q
+        x = x * s + c[k] * k.to_f64()
+    }
+    x
+}
+
+/// The states at the stages for given slopes, `[node * 4 + variable]`. The method's matrix is
+/// taken in halves about its middle row, as the original takes it.
+fn net_stages(n: u64, size: f64, slopes: [f64; 28], y: [f64; 4]) -> [f64; 28] {
+    let out: [f64; 28] = [0.0; 28]
+    for v in 0..n {
+        let k: [f64; 7] = [slopes[v], slopes[4 + v], slopes[8 + v], slopes[12 + v], slopes[16 + v], slopes[20 + v], slopes[24 + v]]
+        let sums: [f64; 3] = [k[6] + k[0], k[5] + k[1], k[4] + k[2]]
+        let differences: [f64; 3] = [k[6] - k[0], k[5] - k[1], k[4] - k[2]]
+        let middle: f64 = k[3] * STAGE_A[24]
+        for j in 0..3 {
+            middle += sums[j] * (0.5 * (STAGE_A[21 + 6 - j] + STAGE_A[21 + j]))
+            middle += differences[j] * (0.5 * (STAGE_A[21 + 6 - j] - STAGE_A[21 + j]))
+        }
+        out[12 + v] = size * middle + y[v]
+        for i in 0..3 {
+            let row = (6 - i) * 7
+            let up: f64 = k[3] * (STAGE_A[row + 3] - STAGE_A[24])
+            let both: f64 = middle
+            for j in 0..3 {
+                up += sums[j] * (0.5 * (STAGE_A[row + 6 - j] + STAGE_A[row + j]) - 0.5 * (STAGE_A[21 + 6 - j] + STAGE_A[21 + j]))
+                both += differences[j] * (0.5 * (STAGE_A[row + 6 - j] - STAGE_A[row + j]) - 0.5 * (STAGE_A[21 + 6 - j] - STAGE_A[21 + j]))
+            }
+            out[(6 - i) * 4 + v] = size * (both + up) + y[v]
+            out[i * 4 + v] = size * (both - up) + y[v]
+        }
+    }
+    out
+}
+
+/// The collocation polynomials of one voice on the piece that starts at `at` in the tick and is
+/// `size` long, from the state `y`: `[variable * 8 + k]`. For an empty piece the constant `y`.
+fn Coupled4.piece(mut g: Coupled4, voice: u64, start: f64, at: f64, size: f64, y: [f64; 4], field: (u64, f64, [f64; 4]) -> [f64; 4]) -> [f64; 32] {
+    let n = g.n
+    let some = size > 0.0
+    // First guess of the slopes at the stages: the last piece's polynomials, continued; without
+    // a usable last piece the slopes along the tangent. A much shorter piece says nothing.
+    let slopes: [f64; 28] = [0.0; 28]
+    let last_length = g.last_length[voice]
+    if last_length > 0.0 && size <= last_length * 4.0 {
+        let ratio = size / last_length
+        for v in 0..n {
+            let last: [f64; 8] = [0.0; 8]
+            for k in 0..8 { last[k] = g.last[v * 32 + k * 4 + voice] }
+            for j in 0..7 { slopes[j * 4 + v] = p_slope(last, ratio * STAGE[j] + 1.0) / last_length }
+        }
+    } else {
+        let tangent = field(voice, start + at, y)
+        for j in 0..7 {
+            let along = y
+            for v in 0..n { along[v] = (size * STAGE[j]) * tangent[v] + y[v] }
+            let own = field(voice, start + (size * STAGE[j] + at), along)
+            for v in 0..n { slopes[j * 4 + v] = own[v] }
+        }
+    }
+    let stiff = g.stays[voice] > 0
+    let on: bool = some && !stiff
+    // the slopes' own rounding, and that of the network's evaluation
+    let largest: f64 = 0.0
+    let most: f64 = 0.0
+    for v in 0..n {
+        largest = std.f64.max(largest, std.f64.abs(y[v]))
+        for j in 0..7 { most = std.f64.max(most, std.f64.abs(slopes[j * 4 + v])) }
+    }
+    let fine = (most + 1.0 / 64.0) * (4.0 * EPSILON)
+    let noise = (1.0 + most + largest) * 1.0e-13
+    let last_step: f64 = std.f64.INFINITY
+    let last_rate: f64 = std.f64.INFINITY
+    for round in 0..PATIENCE {
+        if !on { break }
+        let stages = net_stages(n, size, slopes, y)
+        let step: f64 = 0.0
+        for j in 0..7 {
+            let new = field(voice, start + (size * STAGE[j] + at), [stages[j * 4], stages[j * 4 + 1], stages[j * 4 + 2], stages[j * 4 + 3]])
+            for v in 0..n {
+                let moved = std.f64.abs(new[v] - slopes[j * 4 + v])
+                // a slope that is not a number must not pass for a small step
+                if !(moved <= step) { step = moved }
+                slopes[j * 4 + v] = new[v]
+            }
+        }
+        let ratio = step / last_step
+        // strictly below, so that a voice that ran off to infinity does not pass
+        let done: bool = step < fine
+        if round >= 2 {
+            // what is left is below rate / (1 - rate) times the step; the worse of two rates, so
+            // that one lucky step does not pass for convergence
+            let rate = std.f64.max(ratio, last_rate)
+            let close = rate < 0.5 && rate * step <= (1.0 - rate) * fine
+            let stalled = last_step * 0.5 <= step && step < noise
+            done = done || close || stalled
+        }
+        if done { on = false }
+        last_step = step
+        last_rate = ratio
+    }
+    let c: [f64; 32] = [0.0; 32]
+    for v in 0..n {
+        let own: [f64; 7] = [slopes[v], slopes[4 + v], slopes[8 + v], slopes[12 + v], slopes[16 + v], slopes[20 + v], slopes[24 + v]]
+        let poly = integral(size, own)
+        poly[0] = y[v]
+        for k in 0..8 { c[v * 8 + k] = poly[k] }
+    }
+    if on || (some && stiff) {
+        // too stiff to iterate: the solver for one voice, with a matrix
+        if g.stays[voice] == 0 {
+            // new to this solver: nothing that it carries over is of use
+            g.newton[voice].forget()
+            g.stays[voice] = STIFF_FOR
+        } else { g.stays[voice] = g.stays[voice] - 1 }
+        let w = g.newton[voice]
+        // its pieces are on one time axis, so that it can continue from one to the next
+        let solved = collocate(n, y, at, at + size, mut w, { (u: f64, state: [f64; 4]) -> [f64; 4] => field(voice, start + u, state) })
+        g.newton[voice] = w
+        for v in 0..n { for k in 0..8 { c[v * 8 + k] = solved[v].c[k] } }
+    }
+    if some {
+        for v in 0..n { for k in 0..8 { g.last[v * 32 + k * 4 + voice] = c[v * 8 + k] } }
+        g.last_length[voice] = size
+    }
+    c
+}
+
+/// How far a piece's polynomials are from solving the equation at its end, for the worst phase,
+/// in units of the bound. It looks just inside the piece, where a control that jumps at its end
+/// has not jumped yet.
+fn Coupled4.defect(g: Coupled4, voice: u64, c: [f64; 32], time: f64, size: f64, field: (u64, f64, [f64; 4]) -> [f64; 4]) -> f64 {
+    if !(size > 0.0) { return 0.0 }
+    let end = 1.0 - 1.0 / 1048576.0
+    let y: [f64; 4] = [0.0; 4]
+    for v in 0..g.n { y[v] = p_value([c[v * 8], c[v * 8 + 1], c[v * 8 + 2], c[v * 8 + 3], c[v * 8 + 4], c[v * 8 + 5], c[v * 8 + 6], c[v * 8 + 7]], end) }
+    let own = field(voice, size * end + time, y)
+    let worst: f64 = 0.0
+    for v in 0..g.n {
+        if g.phases[v] {
+            let slope = p_slope([c[v * 8], c[v * 8 + 1], c[v * 8 + 2], c[v * 8 + 3], c[v * 8 + 4], c[v * 8 + 5], c[v * 8 + 6], c[v * 8 + 7]], end) / size
+            let bound = (std.f64.abs(slope) + 1.0 / 64.0) * (DEFECT_BOUND * EPSILON)
+            worst = std.f64.max(worst, std.f64.abs(slope - own[v]) / bound)
+        }
+    }
+    worst
+}
+
+/// One tick of one voice. Gives its worst defect, in units of the bound.
+fn Coupled4.solve(mut g: Coupled4, voice: u64, start: f64, spans: Spans4, mut out: NetPieces, field: (u64, f64, [f64; 4]) -> [f64; 4]) -> f64 {
+    let n = g.n
+    let y: [f64; 4] = [g.state[voice], g.state[4 + voice], g.state[8 + voice], g.state[12 + voice]]
+    let lost: [f64; 4] = [g.lost[voice], g.lost[4 + voice], g.lost[8 + voice], g.lost[12 + voice]]
+    let parts = g.parts[voice]
+    let excess: f64 = 0.0
+    for i in 0..spans.n {
+        let from = spans.start[i * 4 + voice]
+        let length = spans.length[i * 4 + voice]
+        let size = length / parts.to_f64()
+        let first = y
+        // slopes of the fine solution at the span's own stages
+        let slopes: [f64; 28] = [0.0; 28]
+        let whole: [f64; 32] = [0.0; 32]
+        for part in 0..parts {
+            let at = part.to_f64() * (length / parts.to_f64()) + from
+            let c = g.piece(voice, start, at, size, y, field)
+            if size > 0.0 {
+                for v in 0..n {
+                    let step: f64 = c[v * 8 + 7]
+                    for q in 0..6 { step = step + c[v * 8 + 6 - q] }
+                    step = step - lost[v]
+                    let to = y[v] + step
+                    lost[v] = (to - y[v]) - step
+                    y[v] = to
+                }
+            }
+            if g.adaptive { excess = std.f64.max(excess, g.defect(voice, c, start + at, size, field)) }
+            if part == 0 { whole = c }
+            if parts == 1 { break }
+            for j in 0..7 {
+                let place = STAGE[j] * parts.to_f64()
+                if part.to_f64() <= place && place < (part + 1).to_f64() && size > 0.0 {
+                    for v in 0..n {
+                        slopes[j * 4 + v] = p_slope([c[v * 8], c[v * 8 + 1], c[v * 8 + 2], c[v * 8 + 3], c[v * 8 + 4], c[v * 8 + 5], c[v * 8 + 6], c[v * 8 + 7]], place - part.to_f64()) / size
+                    }
+                }
+            }
+        }
+        if parts > 1 {
+            // the output keeps one piece for a span: the polynomial whose slope passes through
+            // the fine solution's at the span's stages
+            for v in 0..n {
+                let merged = integral(length, [slopes[v], slopes[4 + v], slopes[8 + v], slopes[12 + v], slopes[16 + v], slopes[20 + v], slopes[24 + v]])
+                merged[0] = first[v]
+                for k in 0..8 { whole[v * 8 + k] = merged[k] }
+            }
+        }
+        for v in 0..n {
+            if out.v[v].reach(i) {
+                out.v[v].p[i].set_lane(voice, [whole[v * 8], whole[v * 8 + 1], whole[v * 8 + 2], whole[v * 8 + 3], whole[v * 8 + 4], whole[v * 8 + 5], whole[v * 8 + 6], whole[v * 8 + 7]], from, length)
+            }
+        }
+    }
+    for v in 0..4 {
+        g.state[v * 4 + voice] = y[v]
+        g.lost[v * 4 + voice] = lost[v]
+    }
+    excess
+}
+
+/// Solves the tick that starts at `start` (in ticks): for every span one piece of each variable,
+/// into `out`. `field(voice, time, y)` is `dy/dt` per tick. A voice whose solution fails (a
+/// state that is not finite) starts the tick again from its last good state with nothing
+/// carried over, and holds that state for the tick if that fails too.
+pub fn Coupled4.tick(mut g: Coupled4, start: f64, spans: Spans4, mut out: NetPieces, field: (u64, f64, [f64; 4]) -> [f64; 4]) {
+    for v in 0..4 { out.v[v].n = 0 }
+    for voice in 0..4 {
+        let state: [f64; 4] = [g.state[voice], g.state[4 + voice], g.state[8 + voice], g.state[12 + voice]]
+        let lost: [f64; 4] = [g.lost[voice], g.lost[4 + voice], g.lost[8 + voice], g.lost[12 + voice]]
+        let excess = g.solve(voice, start, spans, mut out, field)
+        let failed = false
+        for v in 0..g.n { if !(std.f64.abs(g.state[v * 4 + voice]) < std.f64.INFINITY) { failed = true } }
+        if failed {
+            g.forget(voice)
+            g.recoveries[voice] = g.recoveries[voice] + 1
+            for v in 0..4 {
+                g.state[v * 4 + voice] = state[v]
+                g.lost[v * 4 + voice] = lost[v]
+            }
+            g.stays[voice] = STIFF_FOR
+            let _ = g.solve(voice, start, spans, mut out, field)
+            let again = false
+            for v in 0..g.n { if !(std.f64.abs(g.state[v * 4 + voice]) < std.f64.INFINITY) { again = true } }
+            if again {
+                g.forget(voice)
+                g.recoveries[voice] = g.recoveries[voice] + 1
+                for v in 0..4 {
+                    g.state[v * 4 + voice] = state[v]
+                    g.lost[v * 4 + voice] = lost[v]
+                }
+                for v in 0..g.n {
+                    for i in 0..out.v[v].n {
+                        for k in 1..8 { out.v[v].p[i].c[k * 4 + voice] = 0.0 }
+                        out.v[v].p[i].c[voice] = state[v]
+                    }
+                }
+            }
+        }
+        g.newton[voice].next_tick()
+        if g.adaptive && !failed {
+            // one level finer when the tick's worst defect was over its bound, one coarser when
+            // it was far under it; both are false for a defect that is not a number
+            let cap = std.num.min(g.max_level, 12)
+            let level = std.num.min(g.level[voice], cap)
+            if excess > 1.0 {
+                if level < cap { level = level + 1 }
+            } else if excess < 0.001953125 {
+                if level > 0 { level = level - 1 }
+            }
+            g.level[voice] = level
+            g.parts[voice] = 1 << level
+        }
+        for v in 0..g.n { if g.phases[v] { g.state[v * 4 + voice] = g.state[v * 4 + voice] - std.f64.floor(g.state[v * 4 + voice]) } }
+    }
+}

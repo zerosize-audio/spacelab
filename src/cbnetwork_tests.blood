@@ -1,0 +1,87 @@
+namespace spacelab.cbexact
+
+/// Two oscillators that modulate each other's frequency, with a slow envelope on the depth.
+fn cross_field(voice: u64, time: f64, y: [f64; 4]) -> [f64; 4] {
+    let f0: [f64; 4] = [0.01, 0.11, 0.3, 0.2]
+    let f1: [f64; 4] = [0.02, 0.07, 0.45, 0.31]
+    let b0: [f64; 4] = [0.0, 0.05, 0.4, 30.0]
+    let b1: [f64; 4] = [0.01, -0.08, 0.7, 25.0]
+    let env = 1.0 + 0.01 * time
+    [f0[voice] + b0[voice] * env * sin_cycles(y[1]), f1[voice] + b1[voice] * env * sin_cycles(y[0]), 0.0, 0.0]
+}
+
+fn cross_spans() -> Spans4 {
+    let breaks: [f64; 32] = [0.0; 32]
+    breaks[8] = 0.3
+    breaks[24] = 0.5
+    spans4(1, breaks, [0, 1, 0, 1])
+}
+
+test "a group of networks gives the original's phases" {
+    // From the Rust crate at 68793f2: four cross-modulated pairs, from hardly coupled to
+    // chaotic. The first three are compared; the fourth is chaotic, where no two computers
+    // agree after a tick, so it only has to stay whole.
+    let g = coupled4(2, [0.0, 0.25, 0.5, 0.75, 0.1, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [true, true, false, false])
+    let spans = cross_spans()
+    let out = net_pieces()
+    for n in 0..60 {
+        g.tick(n.to_f64(), spans, mut out, { (voice: u64, time: f64, y: [f64; 4]) -> [f64; 4] => cross_field(voice, time, y) })
+        if n == 5 {
+            let s0: [f64; 3] = [0.06, 0.9747873079687783, 0.06649929420414136]
+            let s1: [f64; 3] = [0.23162241182163903, 0.7721333056642995, 0.34998712355803385]
+            for v in 0..3 {
+                assert std.f64.abs(g.state[v] - s0[v]) < 1.0e-12
+                assert std.f64.abs(g.state[4 + v] - s1[v]) < 1.0e-12
+            }
+            assert g.level[0] == 0 && g.level[1] == 3 && g.level[2] == 4 && g.level[3] == 4
+            // a merged piece's coefficients: variable 0, power 3, voice 2; variable 1, power 2, voice 1
+            assert std.f64.abs(out.v[0].p[0].c[3 * 4 + 2] + 5.563174706918856) < 1.0e-8
+            assert std.f64.abs(out.v[1].p[0].c[2 * 4 + 1] + 0.001282131393172587) < 1.0e-11
+        }
+    }
+    // after 60 ticks they still agree: the first two to rounding, the third, strongly coupled and
+    // at its finest split, to 1e-13
+    let s0: [f64; 3] = [0.6, 0.65572953286498, 0.7560057099410352]
+    let s1: [f64; 3] = [0.650280654639643, 0.19153765208732054, 0.5166213016530202]
+    for v in 0..3 {
+        assert std.f64.abs(g.state[v] - s0[v]) < 1.0e-10
+        assert std.f64.abs(g.state[4 + v] - s1[v]) < 1.0e-10
+    }
+    assert g.state[3] >= 0.0 && g.state[3] < 1.0 && g.state[7] >= 0.0 && g.state[7] < 1.0
+    for v in 0..4 { assert g.recoveries[v] == 0 }
+}
+
+test "the general solver follows a pendulum that the one for sines cannot be given" {
+    // y'' = -sin y as two variables, over many short pieces: the energy stays, as it does for
+    // a symplectic method, and one full swing comes back to where it started
+    let w = warm()
+    let y: [f64; 4] = [1.0, 0.0, 0.0, 0.0]
+    let energy = 0.5 * y[1] * y[1] - std.f64.cos(y[0])
+    let t: f64 = 0.0
+    for n in 0..200 {
+        let piece = collocate(2, y, t, t + 0.25, mut w, { (u: f64, s: [f64; 4]) -> [f64; 4] => [s[1], -std.f64.sin(s[0]), 0.0, 0.0] })
+        y[0] = piece[0].eval(t + 0.25)
+        y[1] = piece[1].eval(t + 0.25)
+        t = t + 0.25
+        assert std.f64.abs(0.5 * y[1] * y[1] - std.f64.cos(y[0]) - energy) < 1.0e-13
+    }
+    // a linear equation is solved exactly: y' = -y from 1 over one piece
+    let fresh = warm()
+    let decay = collocate(1, [1.0, 0.0, 0.0, 0.0], 0.0, 1.0, mut fresh, { (u: f64, s: [f64; 4]) -> [f64; 4] => [-s[0], 0.0, 0.0, 0.0] })
+    assert std.f64.abs(decay[0].eval(1.0) - std.f64.exp(-1.0)) < 1.0e-13
+}
+
+test "a voice whose network fails holds its last good state" {
+    // from the second tick on, one voice's equation has no value
+    let g = coupled4(1, [0.3, 1.0, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [false, false, false, false])
+    let out = net_pieces()
+    for n in 0..3 {
+        g.tick(n.to_f64(), whole_tick(), mut out, { (voice: u64, time: f64, y: [f64; 4]) -> [f64; 4] => [if voice == 1 && time >= 1.0 { std.f64.sqrt(-1.0) } else { 0.1 }, 0.0, 0.0, 0.0] })
+    }
+    assert g.recoveries[1] == 4
+    assert std.f64.abs(g.state[1] - 1.1) < 1.0e-15
+    // its pieces are the state it holds
+    assert out.v[0].p[0].c[1] == g.state[1] && out.v[0].p[0].c[4 + 1] == 0.0
+    // the others went on
+    assert std.f64.abs(g.state[0] - 0.6) < 1.0e-15 && g.recoveries[0] == 0
+}
