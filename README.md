@@ -210,10 +210,27 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   in the order the patch implies, so a chain of modules has no cable delay, but a cable that
   closes a loop carries the previous tick (about 10 microseconds); the spec's
   polynomial-and-events signals and delay-free feedback loops are not started.
-- The rest of CB-SPMP (only its four-voice bank and SIMD kernels, which compute the same
-  numbers faster; its collocation solver is ported for networks of up to four oscillators that
-  modulate each other through their sines, where the original takes any network as a function;
-  no module uses the solver yet). EXCO is ported whole, as of its commit 866b1b9. Its steps
+- Of CB-SPMP (as of its commit 68793f2), the low-latency output chain, left out on purpose,
+  and vector lanes across voices. Its voice bank is ported (`src/cbbank.blood`,
+  `src/cbnetwork.blood`, `src/cbcores.blood`): the clock, the finder of the instants at which a
+  phase passes a whole number, saw, sine, pulse and triangle with controls that move inside the
+  tick, the original's own folder (five cells and a last clip), hard sync, the output stream
+  with its 255-coefficient half-band, the solver for a network given as a function (iterated
+  without a matrix, with Newton's method and a matrix from differences for a stiff voice,
+  split finer where the solution's defect asks for it), and the analog cores of a group with
+  their curved saw, comparator pulse, triangle, shaped sine and sub-octave square, the
+  shaper's series, slow pitch drift and the laws of a core's reset time. The original computes
+  a group with a voice in every lane of a four- or eight-lane vector and picks between lanes
+  with masks. Blood's vectors have two lanes and no lane-wise comparison, so here every kernel
+  is written for one voice and a group holds four side by side: the numbers are the original's
+  and the speed is that of one voice at a time. Checked against the Rust crate run on the same
+  cases: moments of every waveform, clock phases and output samples agree to 2e-13, network
+  phases to 1e-12 after 60 ticks, core phases to 1e-12 (a core that is synced almost every
+  tick to 1e-11, a chaotic network not at all, as between any two machines). One thing differs
+  on purpose, as it has since the core was first ported: the reverse rate of a core falls
+  short by twice the mismatch and the forward rate is exact, where the original raises one and
+  lowers the other. No module uses the bank yet; the exact core in `src/cbexact.blood` stays
+  as it is. EXCO is ported whole, as of its commit 866b1b9. Its steps
   are paced by the poles' speed and
   the input's slope, checked against the original's per-step error bound (`src/exco_check.blood`)
   and halved when they fail it or do not settle; cell offsets and pitch hold are in. Ported and
@@ -381,6 +398,9 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
 | `src/cbanalog.blood` | Port of CB-SPMP's analog VCO core: reset time, threshold jitter, thru-zero mismatch, windowed sync |
 | `src/cbinput.blood` | Port of CB-SPMP's band-limited sampled input and its control laws |
+| `src/cbbank.blood` | Port of CB-SPMP's voice bank: clock, events, waveforms in Legendre moments, folder, hard sync, output stream |
+| `src/cbnetwork.blood` | Port of CB-SPMP's solver for oscillator networks given as a function, and its group of four |
+| `src/cbcores.blood` | Port of the rest of CB-SPMP's analog layer: waveforms from a core, shaper series, drift, the cores of a group |
 | `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |

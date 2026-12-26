@@ -55,11 +55,16 @@ pub struct Core {
     rng: u64
     seg: [Segment; 24]  // the last tick's stretches, in time order, covering the tick
     n: u64
+    count: i64          // cycles completed: a forward wrap counts 1, a reverse one -1
+    count0: i64         // the same at the start of the last tick
+    wrap_at: [f64; 16]  // the core's own wraps in the last tick: when,
+    wrap_count: [i64; 16]   // and the count after each
+    wraps: u64
 }
 
 pub fn core(params: CoreParams, seed: u64) -> Core {
     let c = Core { params: params, theta: 0.0, hi: 1.0, fly_left: 0.0, fly_slope: 0.0, fly_to: 0.0, rng: seed | 1,
-        seg: [Segment { poly: level(0.0), a: 0.0, b: 0.0 }; 24], n: 0 }
+        seg: [Segment { poly: level(0.0), a: 0.0, b: 0.0 }; 24], n: 0, count: 0, count0: 0, wrap_at: [0.0; 16], wrap_count: [0; 16], wraps: 0 }
     c.hi = c.next_threshold()
     c
 }
@@ -144,7 +149,20 @@ fn turning(g: PhasePoly, a: f64, b: f64, mut out: [f64; 9]) -> u64 {
 /// core phase is within `window` of its threshold (1: always, a hard sync) and takes the phase
 /// `amount` of the way to zero.
 pub fn Core.tick(mut c: Core, g: PhasePoly, scale: f64, sync: Sync, window: f64, amount: f64) {
+    c.start()
+    c.drive(g, scale, sync, window, amount)
+}
+
+/// Starts a tick that is driven piece by piece: `start`, then `drive` for each piece of the
+/// drive phase in the order of time.
+pub fn Core.start(mut c: Core) {
     c.n = 0
+    c.wraps = 0
+    c.count0 = c.count
+}
+
+/// One piece of a tick's drive: see `tick`. The pulses are those of the whole tick.
+pub fn Core.drive(mut c: Core, g: PhasePoly, scale: f64, sync: Sync, window: f64, amount: f64) {
     let p = c.params
     let base = (1.0 - p.jitter) * scale
     let pa = g.a
@@ -209,6 +227,12 @@ pub fn Core.tick(mut c: Core, g: PhasePoly, scale: f64, sync: Sync, window: f64,
             c.keep(q, cur, end)
         }
         if out_top || out_floor {
+            c.count = c.count + (if fwd { 1 } else { -1 })
+            if c.wraps < 16 {
+                c.wrap_at[c.wraps] = end
+                c.wrap_count[c.wraps] = c.count
+                c.wraps = c.wraps + 1
+            }
             let from: f64 = if fwd { c.hi } else { 0.0 }
             c.hi = c.next_threshold()
             c.theta = from

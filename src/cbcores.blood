@@ -1,0 +1,431 @@
+// What CB-SPMP's analog layer has beside the core itself, and the core for a group of four:
+// the waveforms taken from a core's phase (curved saw, comparator pulse, triangle, shaped sine,
+// sub-octave square), the shaper as a smooth series for a network, slow pitch drift, and the
+// laws that go with a core's reset time. A port of the rest of src/analog.rs and of
+// src/bank/analog.rs of github.com/zerosize-audio/cb-spmp at commit 68793f2. No module uses
+// these yet.
+//
+// The original steps the cores of a group together in the ticks in which none of them has an
+// event, and one at a time otherwise. Here a group is four cores stepped one at a time, as the
+// rest of the bank is. One thing differs from the original on purpose, as it has since the core
+// was first ported: here the reverse rate of a core falls short by twice the mismatch and the
+// forward rate is exact, where the original raises one and lowers the other, so that a core's
+// pitch does not depend on its mismatch.
+namespace spacelab.cbexact
+
+pub const CORE_SAW: u8 = 0          // 2 theta - 1
+pub const CORE_CURVED_SAW: u8 = 1   // the ramp of a capacitor charged through a resistor, less its mean
+pub const CORE_PULSE: u8 = 2        // 1 while theta is below the duty, else -1
+pub const CORE_TRIANGLE: u8 = 3     // 1 - 4 |theta - 1/2|
+pub const CORE_SHAPED_SINE: u8 = 4  // a triangle through a differential pair
+pub const CORE_SINE: u8 = 5         // sin 2 pi theta
+
+/// A waveform taken from the core phase, which runs from 0 to 1.
+@repr(C)
+@derive(Copy)
+pub struct CoreWave {
+    kind: u8
+    k: f64              // how curved the saw is (0: straight), or the shaper's drive (1.5 is the usual trim)
+    duty: PhasePoly     // the pulse's duty, a polynomial on the tick
+}
+
+pub fn core_saw() -> CoreWave { CoreWave { kind: CORE_SAW, k: 0.0, duty: level(0.5) } }
+pub fn core_curved_saw(k: f64) -> CoreWave { CoreWave { kind: CORE_CURVED_SAW, k: k, duty: level(0.5) } }
+pub fn core_pulse(duty: PhasePoly) -> CoreWave { CoreWave { kind: CORE_PULSE, k: 0.0, duty: duty } }
+pub fn core_triangle() -> CoreWave { CoreWave { kind: CORE_TRIANGLE, k: 0.0, duty: level(0.5) } }
+pub fn core_shaped_sine(drive: f64) -> CoreWave { CoreWave { kind: CORE_SHAPED_SINE, k: drive, duty: level(0.5) } }
+pub fn core_sine() -> CoreWave { CoreWave { kind: CORE_SINE, k: 0.0, duty: level(0.5) } }
+
+/// The sine-phased triangle: 0 at 0, 1 at a quarter, -1 at three quarters.
+@inline fn tri_sine_phase(theta: f64) -> f64 {
+    let x = theta - std.f64.floor(theta)
+    if x < 0.25 { 4.0 * x } else if x < 0.75 { 2.0 - 4.0 * x } else { 4.0 * x - 4.0 }
+}
+
+/// The differential-pair shaper's output for the sine-phased triangle.
+pub fn shaped_sine(theta: f64, drive: f64) -> f64 { std.f64.tanh(drive * tri_sine_phase(theta)) / std.f64.tanh(drive) }
+
+/// The times in (a, b) at which `g` passes `value`, added to `out` in rising order.
+fn passes(g: PhasePoly, a: f64, b: f64, value: f64, mut out: [f64; 12], n_in: u64) -> u64 {
+    let n: u64 = n_in
+    let inner: [f64; 9] = [0.0; 9]
+    let m = turning(g, a, b, mut inner)
+    let cuts: [f64; 10] = [0.0; 10]
+    cuts[0] = a
+    for i in 0..m { cuts[i + 1] = inner[i] }
+    cuts[m + 1] = b
+    for w in 0..(m + 1) {
+        let da = g.eval(cuts[w]) - value
+        let db = g.eval(cuts[w + 1]) - value
+        if ((da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0)) && n < 12 {
+            out[n] = solve_on_arc(g, value, cuts[w], cuts[w + 1])
+            n = n + 1
+        }
+    }
+    n
+}
+
+/// Adds the moments of a smooth function of the time over [a, b]: Gauss-Legendre on parts of at
+/// most a quarter cycle of `rate`, sixteen points each.
+fn smooth_of(mut mu: [f64; 16], a: f64, b: f64, rate: f64, f: f64 -> f64) {
+    if b <= a { return }
+    let parts = std.num.clamp(std.f64.ceil(rate * (b - a) / 0.25).to_u64(), 1, 512)
+    let step = (b - a) / parts.to_f64()
+    let h = 0.5 * step
+    for i in 0..parts {
+        let c = a + (i.to_f64() + 0.5) * step
+        for q in 0..16 {
+            let u = c + h * GX[q]
+            let wf = h * GW[q] * f(u)
+            let x = 2.0 * u - 1.0
+            let below: f64 = 0.0
+            let here: f64 = 1.0
+            for d in 0..16 {
+                mu[d] += wf * here
+                let next = GROW[d] * x * here - KEEP[d] * below
+                below = here
+                here = next
+            }
+        }
+    }
+}
+
+/// Adds the moments of a level between `lo` and `hi`.
+fn flat_piece(mut mu: [f64; 16], lo: f64, hi: f64, height: f64) {
+    let f: [f64; 16] = [0.0; 16]
+    f[0] = height
+    poly_piece(mut mu, lo, hi, f, 1, 0.0, 1.0)
+}
+
+/// Adds one stretch's moments of `wave`.
+fn project_wave(s: Segment, wave: CoreWave, mut mu: [f64; 16]) {
+    let g = s.poly
+    let a = s.a
+    let b = s.b
+    if b <= a { return }
+    // the waveform's own breakpoints on this stretch
+    let br: [f64; 12] = [0.0; 12]
+    if wave.kind == CORE_SAW || (wave.kind == CORE_CURVED_SAW && std.f64.abs(wave.k) < 1.0e-9) {
+        let f: [f64; 16] = [0.0; 16]
+        for k in 0..8 { f[k] = 2.0 * g.c[k] }
+        f[0] = f[0] - 1.0
+        poly_piece(mut mu, a, b, f, 8, g.a, g.inv_l)
+    } else if wave.kind == CORE_CURVED_SAW {
+        let k = wave.k
+        let e = 1.0 - std.f64.exp(-k)
+        let norm = 2.0 / e
+        // the ramp's mean over a cycle: the output is AC-coupled
+        let mean = norm * (1.0 - e / k) - 1.0
+        smooth_of(mut mu, a, b, max_rate(g, a, b) * (1.0 + std.f64.abs(k)), { (u: f64) -> f64 => norm * (1.0 - std.f64.exp(-k * g.eval(u))) - 1.0 - mean })
+    } else if wave.kind == CORE_PULSE {
+        // the comparator follows the ramp, during a reset too, as in the circuit
+        let d = wave.duty.on_domain(g.a, g.inv_l)
+        let psi = g
+        for i in 0..8 { psi.c[i] = psi.c[i] - d.c[i] }
+        let n = passes(psi, a, b, 0.0, mut br, 0)
+        let lo: f64 = a
+        for i in 0..(n + 1) {
+            let hi = if i == n { b } else { br[i] }
+            if hi > lo {
+                flat_piece(mut mu, lo, hi, if psi.eval(0.5 * (lo + hi)) < 0.0 { 1.0 } else { -1.0 })
+                lo = hi
+            }
+        }
+    } else if wave.kind == CORE_TRIANGLE {
+        let n = passes(g, a, b, 0.5, mut br, 0)
+        let lo: f64 = a
+        for i in 0..(n + 1) {
+            let hi = if i == n { b } else { br[i] }
+            if hi > lo {
+                let rising = g.eval(0.5 * (lo + hi)) < 0.5
+                let f: [f64; 16] = [0.0; 16]
+                for k in 0..8 { f[k] = if rising { 4.0 * g.c[k] } else { -4.0 * g.c[k] } }
+                f[0] += if rising { -1.0 } else { 3.0 }
+                poly_piece(mut mu, lo, hi, f, 8, g.a, g.inv_l)
+                lo = hi
+            }
+        }
+    } else if wave.kind == CORE_SHAPED_SINE {
+        let first = passes(g, a, b, 0.25, mut br, 0)
+        let n = passes(g, a, b, 0.75, mut br, first)
+        for i in 1..n {
+            let v = br[i]
+            let j: u64 = i
+            loop {
+                if j == 0 || !(br[j - 1] > v) { break }
+                br[j] = br[j - 1]
+                j = j - 1
+            }
+            br[j] = v
+        }
+        let drive = wave.k
+        let lo: f64 = a
+        for i in 0..(n + 1) {
+            let hi = if i == n { b } else { br[i] }
+            if hi > lo {
+                smooth_of(mut mu, lo, hi, max_rate(g, lo, hi) * 4.0 * (1.0 + drive), { (u: f64) -> f64 => shaped_sine(g.eval(u), drive) })
+                lo = hi
+            }
+        }
+    } else {
+        smooth_of(mut mu, a, b, max_rate(g, a, b), { (u: f64) -> f64 => std.f64.sin(2.0 * std.f64.PI * g.eval(u)) })
+    }
+}
+
+/// The last tick's moments of `wave`.
+pub fn Core.project_wave(c: Core, wave: CoreWave, mut mu: [f64; 16]) {
+    for d in 0..16 { mu[d] = 0.0 }
+    for i in 0..c.n { project_wave(c.seg[i], wave, mut mu) }
+}
+
+/// The last tick's moments of an ideal shape read at `ratio` times the core phase: at 2 an
+/// octave up, locked to the core, resets included.
+pub fn Core.project_ratio(c: Core, shape: Shape, ratio: f64, mut mu: [f64; 16]) {
+    for d in 0..16 { mu[d] = 0.0 }
+    for i in 0..c.n {
+        let g = c.seg[i].poly
+        for k in 0..8 { g.c[k] = g.c[k] * ratio }
+        project_segment(g, shape, c.seg[i].a, c.seg[i].b, mut mu)
+    }
+}
+
+/// Whether the sub-octave square is high after `count` wraps, `n` octaves down.
+@inline fn sub_high(count: i64, n: i64) -> bool {
+    let m = 2 * n
+    ((count % m) + m) % m < n
+}
+
+/// The last tick's moments of a sub-octave square: the flip-flop chain clocked by the core's
+/// wraps, 1 while the count is in the first half of its cycle of `2 n`, else -1 (`n` 1: one
+/// octave down, 2: two). Its edges are the core's reset times.
+pub fn Core.project_sub(c: Core, n: i64, mut mu: [f64; 16]) {
+    for d in 0..16 { mu[d] = 0.0 }
+    let t: f64 = 0.0
+    let count: i64 = c.count0
+    for i in 0..c.wraps {
+        flat_piece(mut mu, t, c.wrap_at[i], if sub_high(count, n) { 1.0 } else { -1.0 })
+        t = c.wrap_at[i]
+        count = c.wrap_count[i]
+    }
+    flat_piece(mut mu, t, 1.0, if sub_high(count, n) { 1.0 } else { -1.0 })
+}
+
+// ---- the shaper as a smooth function ---------------------------------------------------------
+
+/// The shaped sine as a smooth function: its Fourier series cut after the ninth harmonic. The
+/// shaper is odd and the same in every quarter, so only odd sine harmonics appear. The corners
+/// at the peaks are what the cut removes; their harmonics above the ninth are more than 50 dB
+/// down. This is the form for a network's equation, where a corner costs the solver its order;
+/// what is heard keeps the exact `shaped_sine`.
+@repr(C)
+@derive(Copy)
+pub struct ShaperSeries {
+    b: [f64; 5]         // the sizes of harmonics 1, 3, 5, 7 and 9
+}
+
+pub fn shaper_series(drive: f64) -> ShaperSeries {
+    let s = ShaperSeries { b: [0.0; 5] }
+    for i in 0..5 {
+        let n = (2 * i + 1).to_f64()
+        // b_n = 8 times the integral over the first quarter, where the shaper is smooth: the
+        // sixteen-point rule on each half of it
+        for half in 0..2 {
+            for q in 0..16 {
+                let th = 0.125 * (half.to_f64() + 0.5 * (GX[q] + 1.0))
+                s.b[i] += 8.0 * 0.0625 * GW[q] * shaped_sine(th, drive) * std.f64.sin(2.0 * std.f64.PI * n * th)
+            }
+        }
+    }
+    s
+}
+
+pub fn ShaperSeries.eval(s: ShaperSeries, theta: f64) -> f64 {
+    // sin(n x) for odd n from sin x and cos 2x, by the recurrence in steps of two
+    let x = theta - std.f64.floor(theta)
+    let s1 = sin_cycles(x)
+    let c2 = sin_cycles(2.0 * x + 0.25)
+    let acc: f64 = s.b[0] * s1
+    let prev: f64 = -s1
+    let cur: f64 = s1
+    for i in 1..5 {
+        let next = 2.0 * c2 * cur - prev
+        acc += s.b[i] * next
+        prev = cur
+        cur = next
+    }
+    acc
+}
+
+// ---- drift and the laws of a core's pitch ----------------------------------------------------
+
+/// Slow pitch drift of one voice: a fixed sum of eight low sines whose power falls as one over
+/// the frequency between 0.03 and 6 Hz, with seeded rates and phases. It is a smooth function
+/// of the time, so it enters a frequency law without costing the clock any accuracy.
+@repr(C)
+@derive(Copy)
+pub struct Drift {
+    rate: [f64; 8]      // Hz
+    size: [f64; 8]      // cents
+    phase: [f64; 8]     // radians
+}
+
+/// A drift of `cents_rms` cents, root mean square.
+@overflow(wrap)
+pub fn drift(seed: u64, cents_rms: f64) -> Drift {
+    let d = Drift { rate: [0.0; 8], size: [0.0; 8], phase: [0.0; 8] }
+    let r: u64 = (seed * 0x9e3779b97f4a7c15) | 1
+    let power: f64 = 0.0
+    for i in 0..8 {
+        r = r ^ (r << 13)
+        r = r ^ (r >> 7)
+        r = r ^ (r << 17)
+        let first = (r >> 11).to_f64() / 9007199254740992.0
+        // spaced evenly in pitch, each nudged off the grid so that no two voices share a rate
+        let f = 0.03 * std.f64.pow(6.0 / 0.03, (i.to_f64() + 0.6 * first) / 8.0)
+        let amp = 1.0 / std.f64.sqrt(f)
+        r = r ^ (r << 13)
+        r = r ^ (r >> 7)
+        r = r ^ (r << 17)
+        d.rate[i] = f
+        d.size[i] = amp
+        d.phase[i] = 2.0 * std.f64.PI * ((r >> 11).to_f64() / 9007199254740992.0)
+        power += 0.5 * amp * amp
+    }
+    let k = cents_rms / std.f64.sqrt(power)
+    for i in 0..8 { d.size[i] = d.size[i] * k }
+    d
+}
+
+/// The drift in cents at `t` seconds.
+pub fn Drift.cents(d: Drift, t: f64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..8 { sum += d.size[i] * std.f64.sin(2.0 * std.f64.PI * d.rate[i] * t + d.phase[i]) }
+    sum
+}
+
+/// What to multiply a frequency by at `t` seconds.
+pub fn Drift.ratio(d: Drift, t: f64) -> f64 { std.f64.exp(d.cents(t) * (0.6931471805599453 / 1200.0)) }
+
+/// The frequency a core with reset time `tau` runs at when it is driven at `f`, in the unit of
+/// `1 / tau`: `f / (1 + |f| tau)`. A network of such cores uses this as each oscillator's rate,
+/// so that the flattening feeds back through the cross-modulation.
+@inline pub fn flattened(f: f64, tau: f64) -> f64 { f / (1.0 + std.f64.abs(f) * tau) }
+
+/// The drive that makes such a core run at `f`, to first order: `f (1 + |f| tau)`.
+@inline pub fn trimmed(f: f64, tau: f64) -> f64 { (std.f64.abs(f) * tau + 1.0) * f }
+
+/// The thru-zero mismatch as a smooth rate law for a network's equation: `f + a sqrt(f^2 +
+/// eps^2)`, which tends to `(1 +- a) f` away from zero. A core applies the sharp form exactly;
+/// inside an equation the corner is rounded over `eps`.
+@inline pub fn tz_mismatch(f: f64, a: f64, eps: f64) -> f64 { f + a * std.f64.sqrt(f * f + eps * eps) }
+
+// ---- the cores of a group --------------------------------------------------------------------
+
+/// The analog cores of a group, one for each voice. After a tick each holds its stretches and
+/// wraps of that tick.
+@repr(C)
+@derive(Copy)
+pub struct Cores4 {
+    c: [Core; 4]
+    window: [f64; 4]    // a sync pulse acts only when the core phase is within this of its threshold (1: always)
+    amount: [f64; 4]    // and takes the phase this much of the way to zero (1: all the way)
+}
+
+/// Cores with the imperfections `params[voice]`; `seeds[voice]` starts that voice's threshold
+/// jitter. Sync is hard until `window` and `amount` are set otherwise.
+pub fn cores4(params: [CoreParams; 4], seeds: [u64; 4]) -> Cores4 {
+    Cores4 { c: [core(params[0], seeds[0]), core(params[1], seeds[1]), core(params[2], seeds[2]), core(params[3], seeds[3])], window: [1.0; 4], amount: [1.0; 4] }
+}
+
+/// One tick. `pieces` are the group's drive phases over it, from a clock or one variable of a
+/// network. With `led`, every voice is synced by the wraps that its leader in `leaders` made in
+/// this tick.
+pub fn Cores4.tick(mut g: Cores4, pieces: Pieces4, led: bool, leaders: Cores4) {
+    for v in 0..4 {
+        let sync = no_sync()
+        if led {
+            let from = leaders.c[v]
+            for i in 0..from.wraps {
+                sync.u[i] = from.wrap_at[i]
+                sync.n = sync.n + 1
+            }
+        }
+        let c = g.c[v]
+        c.start()
+        for i in 0..pieces.n {
+            if pieces.p[i].length[v] > 0.0 { c.drive(pieces.p[i].voice(v), 1.0, sync, g.window[v], g.amount[v]) }
+        }
+        g.c[v] = c
+    }
+}
+
+fn gather(mut all: [f64; 64], v: u64, mu: [f64; 16]) { for d in 0..16 { all[d * 4 + v] = mu[d] } }
+
+/// The moments of the last tick, voice `v` with the waveform `waves[v]`: `[d * 4 + voice]`.
+pub fn Cores4.project(g: Cores4, waves: [CoreWave; 4]) -> [f64; 64] {
+    let all: [f64; 64] = [0.0; 64]
+    let mu: [f64; 16] = [0.0; 16]
+    for v in 0..4 {
+        g.c[v].project_wave(waves[v], mut mu)
+        gather(mut all, v, mu)
+    }
+    all
+}
+
+/// The moments of the last tick's sub-octave squares, `octaves[v]` octaves down for voice `v`.
+pub fn Cores4.project_sub(g: Cores4, octaves: [i64; 4]) -> [f64; 64] {
+    let all: [f64; 64] = [0.0; 64]
+    let mu: [f64; 16] = [0.0; 16]
+    for v in 0..4 {
+        g.c[v].project_sub(octaves[v], mut mu)
+        gather(mut all, v, mu)
+    }
+    all
+}
+
+/// The moments of the last tick's ideal waveform read at `ratio` times each core's phase,
+/// locked to the core with its resets.
+pub fn Cores4.project_shape(g: Cores4, shape: Shape, ratio: f64) -> [f64; 64] {
+    let all: [f64; 64] = [0.0; 64]
+    let mu: [f64; 16] = [0.0; 16]
+    for v in 0..4 {
+        g.c[v].project_ratio(shape, ratio, mut mu)
+        gather(mut all, v, mu)
+    }
+    all
+}
+
+/// `a + level * b` for every moment and voice: mixes what the cores projected, such as a
+/// core's saw and its sub-octave.
+pub fn mixed4(a: [f64; 64], level: [f64; 4], b: [f64; 64]) -> [f64; 64] {
+    let out: [f64; 64] = [0.0; 64]
+    for d in 0..16 { for v in 0..4 { out[d * 4 + v] = level[v] * b[d * 4 + v] + a[d * 4 + v] } }
+    out
+}
+
+/// The slow pitch drift of every voice of a group, for a clock's law.
+@repr(C)
+@derive(Copy)
+pub struct Drifts4 {
+    d: [Drift; 4]
+}
+
+pub fn drifts4(voices: [Drift; 4]) -> Drifts4 { Drifts4 { d: voices } }
+
+/// A voice's drift in cents at `seconds`.
+pub fn Drifts4.cents(g: Drifts4, voice: u64, seconds: f64) -> f64 {
+    let d = g.d[voice]
+    let sum: f64 = 0.0
+    for i in 0..8 { sum += d.size[i] * sin_cycles(d.rate[i] * seconds + d.phase[i] / (2.0 * std.f64.PI)) }
+    sum
+}
+
+/// What to multiply a voice's frequency by at `seconds`: two to the power of its cents over
+/// 1200, from the series up to the eighth power, which is exact to rounding for drifts of up
+/// to 100 cents.
+pub fn Drifts4.ratio(g: Drifts4, voice: u64, seconds: f64) -> f64 {
+    let x = g.cents(voice, seconds) * (0.6931471805599453 / 1200.0)
+    let sum: f64 = 1.0 / 40320.0
+    for k in [5040.0f64, 720.0, 120.0, 24.0, 6.0, 2.0, 1.0, 1.0] { sum = sum * x + 1.0 / k }
+    sum
+}

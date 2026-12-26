@@ -1,0 +1,96 @@
+namespace spacelab.cbexact
+
+/// The cores' drive in the reference run: four pitches that drift, trimmed for the reset time.
+fn cores_law(d: Drifts4, v: u64, t: f64) -> f64 {
+    let base: [f64; 4] = [0.0123, 0.21, 0.4567, 0.31]
+    trimmed(base[v] * d.d[v].ratio(t / 96000.0), 20.0e-6 * 96000.0)
+}
+
+test "drift and the shaper's series are the original's" {
+    let d = [drift(1, 3.0), drift(2, 3.0), drift(3, 3.0), drift(4, 3.0)]
+    let cents: [f64; 2] = [3.9768305107588335, 4.005885958949366]
+    let ratio: [f64; 2] = [1.0022997477525915, 1.0023165695756084]
+    assert std.f64.abs(d[0].cents(1.234) - cents[0]) < 1.0e-13 && std.f64.abs(d[3].cents(77.7) - cents[1]) < 1.0e-12
+    assert std.f64.abs(d[0].ratio(1.234) - ratio[0]) < 1.0e-15 && std.f64.abs(d[3].ratio(77.7) - ratio[1]) < 1.0e-14
+    // the group's form of it: sines by the cycle, and the power of two from its series
+    let g = drifts4(d)
+    assert std.f64.abs(g.ratio(0, 1.234) - ratio[0]) < 1.0e-15 && std.f64.abs(g.ratio(3, 77.7) - ratio[1]) < 1.0e-14
+    // its size is what was asked for, over a long time
+    let power: f64 = 0.0
+    for i in 0..20000 {
+        let c = d[1].cents(i.to_f64() * 0.37)
+        power += c * c
+    }
+    assert std.f64.abs(std.f64.sqrt(power / 20000.0) - 3.0) < 0.2
+    let s = shaper_series(1.5)
+    let b: [f64; 5] = [0.9837480125557498, 0.013216330110810205, 0.00993804981110558, -0.004639176077474768, 0.0028999053145809615]
+    for i in 0..5 { assert std.f64.abs(s.b[i] - b[i]) < 1.0e-14 }
+    let shaped: [f64; 4] = [0.9223467806777905, 0.9210144345472476, -0.5935096476874618, -0.5933277392244142]
+    assert std.f64.abs(s.eval(0.3) - shaped[0]) < 1.0e-14 && std.f64.abs(shaped_sine(0.3, 1.5) - shaped[1]) < 1.0e-15
+    assert std.f64.abs(s.eval(0.9) - shaped[2]) < 1.0e-14 && std.f64.abs(shaped_sine(0.9, 1.5) - shaped[3]) < 1.0e-15
+    // the laws of a core's reset time undo each other to first order
+    assert std.f64.abs(flattened(trimmed(0.2, 0.05), 0.05) - 0.2) < 2.0e-5
+    assert tz_mismatch(100.0, 0.01, 1.0) > 100.99 && tz_mismatch(-100.0, 0.01, 1.0) > -99.01
+}
+
+test "the cores of a group give the original's moments" {
+    // From the Rust crate at 68793f2: four cores with a reset of 20 microseconds and a jittering
+    // threshold, driven by drifting pitches; and four more, each synced by a leader's wraps.
+    let d = drifts4([drift(1, 3.0), drift(2, 3.0), drift(3, 3.0), drift(4, 3.0)])
+    let params = CoreParams { reset_ticks: 20.0e-6 * 96000.0, jitter: 2.0e-4, tz_asym: 0.0 }
+    let cores = cores4([params; 4], [5, 6, 7, 8])
+    let leaders = cores4([ideal_core(); 4], [1, 1, 1, 1])
+    let followers = cores4([params; 4], [9, 10, 11, 12])
+    let nobody = cores4([ideal_core(); 4], [1, 1, 1, 1])
+    let clock = clock4([0.1, 0.35, 0.6, 0.85])
+    let lead_clock = clock4([0.0; 4])
+    let follow_clock = clock4([0.2, 0.4, 0.6, 0.8])
+    let breaks: [f64; 32] = [0.0; 32]
+    breaks[8] = 0.3
+    let spans = spans4(2, breaks, [0, 1, 0, 0])
+    let pieces = pieces4()
+    let lead_pieces = pieces4()
+    let follow_pieces = pieces4()
+    for n in 0..40 {
+        clock.tick(n.to_f64(), spans, { (v: u64, t: f64) -> f64 => cores_law(d, v, t) }, mut pieces)
+        cores.tick(pieces, false, nobody)
+        lead_clock.tick(n.to_f64(), whole_tick(), { (v: u64, t: f64) -> f64 => [0.05f64, 0.33, 0.9, 0.11][v] }, mut lead_pieces)
+        leaders.tick(lead_pieces, false, nobody)
+        follow_clock.tick(n.to_f64(), whole_tick(), { (v: u64, t: f64) -> f64 => cores_law(d, v, t) }, mut follow_pieces)
+        followers.tick(follow_pieces, true, leaders)
+    }
+    let theta: [f64; 4] = [0.5041581168021828, 0.8227105133423518, 0.0741272143970273, 0.27788539430816156]
+    for v in 0..4 { assert std.f64.abs(cores.c[v].theta - theta[v]) < 1.0e-12 }
+    assert against(cores.project([core_saw(), core_curved_saw(2.0), core_triangle(), core_shaped_sine(1.5)]), [-0.004287725810381907, 0.00420131978647391, 3.0357660829594124e-18, -4.7813315806610746e-17, 0.39225216233028565, 0.059309681100497, 1.279944877065342e-07, 8.673617379884035e-19, 0.268921081052855, -0.2863856220400973, 0.003103890470025959, -0.0005499321784192164, 0.6347559692085935, 0.038785701147978816, 0.012778895367218244, -0.0012888220648886045]) < 1.0e-12
+    let duty = unit([0.3, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    // the sine is measured by another rule here than in the original's group: 1e-11 apart
+    assert against(cores.project([core_sine(), core_pulse(duty), core_pulse(duty), core_triangle()]), [0.01346636095841464, -0.013195568819470583, -9.362567253597132e-12, -1.1140177322288558e-17, -1.0, 0.0, -4.5102810375396984e-17, 1.2646134139870924e-15, 0.18161235311807444, 0.48350847659745794, 0.033911039475830004, 0.012342828691443111, -0.48802674100176463, 0.05421332383646979, 0.007330143091655899, -0.0007993178130227714]) < 1.0e-10
+    assert against(cores.project_sub([1, 2, 1, 2]), [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]) < 1.0e-15
+    let after: [f64; 4] = [0.24597891607874728, 0.2547114759783694, 0.38861143636237616, 0.21817210806380127]
+    // The third is synced nearly every tick and is always in a reset: each one multiplies a
+    // rounding difference, which has grown from 1e-13 to 1e-11 by now. The others agree to 1e-15.
+    for v in 0..4 { assert std.f64.abs(followers.c[v].theta - after[v]) < (if v == 2 { 1.0e-9 } else { 1.0e-13 }) }
+    assert against(followers.project([core_saw(); 4]), [-0.5206461272572335, 0.004201319786473896, -1.2147355338756292e-18, -1.3615503444392691e-15, -0.09626703405018086, -0.08031613824802732, -0.004263633008109334, -4.8500542716167186e-05, -0.6683231566062535, 0.024328445503802976, -0.003783161794723315, 0.0005750377449896609, -0.042822450539064194, -0.17361111111111108, 7.217092150239805e-17, -4.45088804020373e-14]) < 1.0e-10
+    // a saw and its sub-octave, mixed; and the saw an octave up, locked to the core
+    let plain = cores.project([core_saw(); 4])
+    let both = mixed4(plain, [0.5; 4], cores.project_sub([1; 4]))
+    assert std.f64.abs(both[0] - (plain[0] + 0.5)) < 1.0e-15
+    let up = cores.project_shape(saw(), 2.0)
+    assert up[1] != plain[1]
+}
+
+test "a sub-octave square turns over at every second wrap of its core" {
+    let c = core(ideal_core(), 1)
+    let mu: [f64; 16] = [0.0; 16]
+    let mean: f64 = 0.0
+    // 0.25 of a cycle a tick: a wrap every four ticks, so the square is eight ticks long
+    for n in 0..16 {
+        c.tick(unit([0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 1.0, no_sync(), 1.0, 1.0)
+        c.project_sub(1, mut mu)
+        mean += mu[0]
+        if n == 2 { assert mu[0] == 1.0 }
+        if n == 5 { assert mu[0] == -1.0 }
+    }
+    assert c.count == 4
+    assert std.f64.abs(mean) < 1.0e-12
+}
