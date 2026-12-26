@@ -1,0 +1,743 @@
+// Four EXCO filters computed together: a port of the Quartet of github.com/zerosize-audio/exco
+// (src/voice.rs, with the lane solver of src/filter.rs and src/ladder.rs), at commit 866b1b9.
+//
+// The original puts a voice in each lane of a four-lane vector. Blood's vectors have two lanes
+// (`simd<f64, 2>`), so here two voices share a vector and a quartet is two such pairs. A pair
+// takes its steps side by side: each voice walks its own tick, cut at its own edges, and every
+// pass of the iteration is done for both at once. A voice whose loop is direct (four poles of
+// which none is a low-pass) is computed by itself with `Filter.walk`.
+//
+// Since 866b1b9 the original computes each voice by itself when only one or two of the four
+// are awake, because its four lanes cost as much as 2.2 to 3.4 voices whether they are awake
+// or not. Here that would be slower: a voice in a lane, even beside an idle one, takes less
+// than half the time of `Filter.walk`, because the lanes solve their equations in another
+// form (below). So by default every voice that can goes in a lane. `Quartet.rule` chooses:
+// 0 for that, 1 for lanes only where both voices of a pair are awake, 2 for the original's
+// rule. The voices' state is the same `Filter` whichever way a tick is taken, so there is
+// nothing to hand over when a voice changes from one way to the other, and nothing is heard
+// (two tests). Measured in an optimised build (x86-64, two million ticks, step check on):
+// four voices 22 s in lanes and 45 s alone; two voices 8 s and 18 s; one voice 5.5 s and 12 s.
+//
+// The pair's linear equations are solved in the original's eigenvector form, which the scalar
+// port in exco.blood does not use. The slopes of the saturators are frozen at their averages
+// over the step, one number for each cell; the method's 4 by 4 matrix then has the same two
+// pairs of complex eigenvectors for every cell, and in their coordinates each cell is two
+// complex divisions and the whole ladder a product of four. Freezing the slopes changes how
+// fast the iteration converges and not what it converges to. No module uses any of this yet.
+namespace spacelab.exco
+
+/// The weights of the four-point Gauss rule on 0..1.
+const B: [f64; 4] = [0.17392742256872693, 0.32607257743127307, 0.32607257743127307, 0.17392742256872693]
+
+/// The eigenvalues of the method's matrix: two complex pairs, of which one of each is kept.
+const LAMBDA_RE: [f64; 2] = [0.09156624026571764, 0.15843375973428236]
+const LAMBDA_IM: [f64; 2] = [0.11566261301312761, 0.047441012571108437]
+
+/// To the coordinates in which that matrix is diagonal, and back: `[column * 4 + row]`. The first
+/// two rows of the result are the real parts, the last two the imaginary parts.
+const INTO_EIGEN: [f64; 16] = [
+    2.186080360673037, -2.186080360673037, 3.932624629453582, -14.53967064494889,
+    -2.3006021459944086, 2.3006021459944086, 2.215024987591394, -5.461151912600695,
+    -0.21130982768185336, 0.21130982768185336, -1.063261831427951, -0.826899993815279,
+    0.13138246938708744, 0.3686175306129126, 0.1804697975269985, 0.12807897037104883,
+]
+const FROM_EIGEN: [f64; 16] = [
+    0.09848930855233593, -0.244685642367975, 0.1940032619978687, 2.0,
+    -0.024683519482727665, 0.05705036982327938, 0.3670183218938975, 2.0,
+    0.012068122458522206, 0.07869470921390644, -0.731926825627848, 0.0,
+    -0.04699383643120657, -0.024081867275201673, -0.2239815718998137, 0.0,
+]
+
+/// A step's trajectory, continued over the next step of the same length: the next step's nodes
+/// from this step's start (`[i]`) and nodes (`[(j + 1) * 4 + i]`).
+const CARRY_ON: [f64; 20] = [
+    2.870994168205404, 23.263606181721613, 111.00968691765845, 262.8557127324145,
+    -4.687747336562707, -37.47494028464809, -176.84063159846143, -416.2968738190474,
+    3.378478037989752, 25.174452496188146, 112.56528893281192, 257.96406923090036,
+    -3.080480377952889, -18.78717062208495, -74.29522453000365, -161.3314275146457,
+    2.51875550832044, 8.82405222882328, 28.560880277994713, 57.80851937037821,
+]
+
+/// Passes after which a step is halved. Typical steps take one to three.
+const MAX_PASSES: u64 = 12
+
+@inline fn va(a: simd<f64, 2>, b: simd<f64, 2>) -> simd<f64, 2> { std.simd.f64x2.add(a, b) }
+@inline fn vs(a: simd<f64, 2>, b: simd<f64, 2>) -> simd<f64, 2> { std.simd.f64x2.sub(a, b) }
+@inline fn vm(a: simd<f64, 2>, b: simd<f64, 2>) -> simd<f64, 2> { std.simd.f64x2.mul(a, b) }
+@inline fn vd(a: simd<f64, 2>, b: simd<f64, 2>) -> simd<f64, 2> { std.simd.f64x2.div(a, b) }
+@inline fn vk(x: f64) -> simd<f64, 2> { std.simd.f64x2.splat(x) }
+@inline fn v2(a: f64, b: f64) -> simd<f64, 2> { std.simd.f64x2.from_array([a, b]) }
+@inline fn lane(x: simd<f64, 2>, l: u64) -> f64 { std.simd.f64x2.lane(x, l) }
+
+/// `tanh(x + dx) - tanh(x)` from `t = tanh(x)`, for a small `dx`: no digits are lost to two
+/// large numbers that cancel.
+@inline fn change2(t: simd<f64, 2>, dx: simd<f64, 2>) -> simd<f64, 2> {
+    let tt = vm(t, t)
+    let series = va(vm(vs(vm(vs(tt, vk(1.0 / 3.0)), dx), t), dx), vk(1.0))
+    vm(vm(vs(vk(1.0), tt), dx), series)
+}
+
+/// The product of two complex numbers for each eigenvalue: `[re0, re1, im0, im1]`.
+@inline fn cx_times(a: [simd<f64, 2>; 4], b: [simd<f64, 2>; 4]) -> [simd<f64, 2>; 4] {
+    [vs(vm(a[0], b[0]), vm(a[2], b[2])), vs(vm(a[1], b[1]), vm(a[3], b[3])),
+     va(vm(a[2], b[0]), vm(a[0], b[2])), va(vm(a[3], b[1]), vm(a[1], b[3]))]
+}
+
+@inline fn cx_inverse(a: [simd<f64, 2>; 4]) -> [simd<f64, 2>; 4] {
+    let s0 = vd(vk(1.0), va(vm(a[0], a[0]), vm(a[2], a[2])))
+    let s1 = vd(vk(1.0), va(vm(a[1], a[1]), vm(a[3], a[3])))
+    [vm(a[0], s0), vm(a[1], s1), vs(vk(0.0), vm(a[2], s0)), vs(vk(0.0), vm(a[3], s1))]
+}
+
+@inline fn cx_scaled(a: [simd<f64, 2>; 4], k: simd<f64, 2>) -> [simd<f64, 2>; 4] {
+    [vm(a[0], k), vm(a[1], k), vm(a[2], k), vm(a[3], k)]
+}
+
+/// `a + s * b`, where `s` is real.
+@inline fn cx_plus(a: [simd<f64, 2>; 4], s: simd<f64, 2>, b: [simd<f64, 2>; 4]) -> [simd<f64, 2>; 4] {
+    [va(a[0], vm(s, b[0])), va(a[1], vm(s, b[1])), va(a[2], vm(s, b[2])), va(a[3], vm(s, b[3]))]
+}
+
+/// Four values at a step's nodes, to eigen-coordinates and back.
+@inline fn into_eigen(x: [simd<f64, 2>; 4]) -> [simd<f64, 2>; 4] {
+    let z: [simd<f64, 2>; 4] = [vk(0.0); 4]
+    for row in 0..4 {
+        z[row] = va(va(vm(x[0], vk(INTO_EIGEN[row])), vm(x[1], vk(INTO_EIGEN[4 + row]))),
+                    va(vm(x[2], vk(INTO_EIGEN[8 + row])), vm(x[3], vk(INTO_EIGEN[12 + row]))))
+    }
+    z
+}
+
+@inline fn from_eigen(z: [simd<f64, 2>; 4]) -> [simd<f64, 2>; 4] {
+    let x: [simd<f64, 2>; 4] = [vk(0.0); 4]
+    for row in 0..4 {
+        x[row] = va(va(vm(z[0], vk(FROM_EIGEN[row])), vm(z[1], vk(FROM_EIGEN[4 + row]))),
+                    va(vm(z[2], vk(FROM_EIGEN[8 + row])), vm(z[3], vk(FROM_EIGEN[12 + row]))))
+    }
+    x
+}
+
+/// What two voices keep between steps while they run side by side. Everything in it only helps
+/// the next step to start well: a matrix made for slopes that may still fit, and the last
+/// step's trajectory, which the next one continues as its first guess.
+@repr(C)
+@derive(Copy)
+pub struct Pair {
+    cell: [f64; 8]          // the slopes the matrix is made for: [p * 2 + lane]
+    loop_slope: [f64; 2]
+    pivot: [f64; 32]        // 1 / (1 + lambda s): what remains of a cell's own error; [p * 8 + part * 2 + lane]
+    turned: [f64; 32]       // lambda / (1 + lambda s): the same for an error in its current
+    through: [f64; 32]      // what a pole passes on of its input
+    reach: [f64; 32]        // what reaches the output of each pole of the loop's input
+    close: [f64; 8]         // loop input per output of the open ladder, with the loop closed
+    trail_len: [f64; 2]     // the length of each voice's last step; not a number if it cannot be continued
+    trail_start: [f64; 8]   // [p * 2 + lane]
+    trail_nodes: [f64; 32]  // [p * 8 + j * 2 + lane]
+    passes: u64             // passes of the iteration since the pair was made, both voices' steps together
+}
+
+pub fn pair() -> Pair {
+    // slopes that no step comes near
+    Pair { cell: [1.0e9; 8], loop_slope: [1.0e9; 2], pivot: [0.0; 32], turned: [0.0; 32], through: [0.0; 32],
+           reach: [0.0; 32], close: [0.0; 8], trail_len: [std.f64.NAN; 2], trail_start: [0.0; 8], trail_nodes: [0.0; 32], passes: 0 }
+}
+
+@inline fn load_cx(x: [f64; 32], p: u64) -> [simd<f64, 2>; 4] {
+    [v2(x[p * 8], x[p * 8 + 1]), v2(x[p * 8 + 2], x[p * 8 + 3]), v2(x[p * 8 + 4], x[p * 8 + 5]), v2(x[p * 8 + 6], x[p * 8 + 7])]
+}
+
+@inline fn store_cx(mut x: [f64; 32], p: u64, c: [simd<f64, 2>; 4]) {
+    for part in 0..4 {
+        x[p * 8 + part * 2] = lane(c[part], 0)
+        x[p * 8 + part * 2 + 1] = lane(c[part], 1)
+    }
+}
+
+/// One step for each of two voices that has one to do.
+@repr(C)
+@derive(Copy)
+struct Leg2 {
+    go: [bool; 2]
+    at: [f64; 2]        // start and length. A voice with nothing to do takes a step of no length, which moves nothing.
+    len: [f64; 2]
+    wave: [f64; 8]      // the input from here to the next edge, as a cubic: [lane * 4 + power]
+}
+
+/// What a step came to, for the voice in each lane: nothing of the filters has changed yet.
+struct Stepped {
+    settled: [bool; 2]
+    ends: [f64; 8]      // the capacitors at the step's end: [p * 2 + lane]
+    nodes: [f64; 32]    // and at its nodes: [p * 8 + j * 2 + lane]
+    u0: [f64; 8]        // the loop's input at the nodes: [j * 2 + lane]
+    y: [f64; 8]         // the mixed, saturated output there
+    wn: [f64; 32]       // each pole's frequency there times the step's length: [p * 8 + j * 2 + lane]
+    way: [f64; 2]       // how far the saturators moved that are heard as they are
+}
+
+/// One Gauss step for each of two voices, every pass done for both at once.
+fn step2(fa: Filter, fb: Filter, ca: Circuit, cb: Circuit, ta: Controls, tb: Controls, mut pr: Pair, leg: Leg2) -> Stepped {
+    let one = vk(1.0)
+    let zero = vk(0.0)
+    let at = v2(leg.at[0], leg.at[1])
+    let len = v2(leg.len[0], leg.len[1])
+    let h = v2(ca.headroom, cb.headroom)
+    let per_h = vd(one, h)
+    let ic = v2(ca.input_ceiling, cb.input_ceiling)
+    let cf = v2(ca.feedback_ceiling, cb.feedback_ceiling)
+    let per_cf = vd(one, cf)
+    let oc = v2(ca.output_ceiling, cb.output_ceiling)
+    let comp = v2(ca.compensation, cb.compensation)
+    let g = v2(feedback_sign(fa.poles) * ta.resonance, feedback_sign(fb.poles) * tb.resonance)
+    let swing = vm(g, cf)
+
+    // What each pole passes on: its capacitor's voltage (a low-pass), or the rest of its input.
+    // out = hi * input + sg * v. A disconnected pole passes all of its input: no current flows,
+    // so its capacitor stays at 0.
+    let hi: [simd<f64, 2>; 4] = [zero; 4]
+    let sg: [simd<f64, 2>; 4] = [zero; 4]
+    let off: [simd<f64, 2>; 4] = [zero; 4]
+    let rest: [simd<f64, 2>; 4] = [zero; 4]
+    let start: [simd<f64, 2>; 4] = [zero; 4]
+    for p in 0..4 {
+        hi[p] = v2(if fa.poles[p] == LOW { 0.0 } else { 1.0 }, if fb.poles[p] == LOW { 0.0 } else { 1.0 })
+        sg[p] = vs(one, va(hi[p], hi[p]))
+        off[p] = v2(fa.offset[p], fb.offset[p])
+        rest[p] = v2(if fa.offset[p] == 0.0 { 0.0 } else { tanh(fa.offset[p]) }, if fb.offset[p] == 0.0 { 0.0 } else { tanh(fb.offset[p]) })
+        start[p] = v2(fa.v[p], fb.v[p])
+    }
+
+    let time: [simd<f64, 2>; 4] = [zero; 4]
+    let input: [simd<f64, 2>; 4] = [zero; 4]
+    let fs: [simd<f64, 2>; 16] = [zero; 16]     // each cell's charge per unit of tanh: [p * 4 + j]
+    for j in 0..4 {
+        let t = va(at, vm(len, vk(C[j])))
+        time[j] = t
+        let x = va(v2(leg.wave[0], leg.wave[4]), vm(t, va(v2(leg.wave[1], leg.wave[5]), vm(t, va(v2(leg.wave[2], leg.wave[6]), vm(t, v2(leg.wave[3], leg.wave[7])))))))
+        input[j] = vm(ic, tanh2(vd(x, ic)))
+        for p in 0..4 {
+            let w0 = v2(fa.w_prev[p], fb.w_prev[p])
+            let w1 = v2(ta.pole[p], tb.pole[p])
+            let b0 = v2(fa.bias_from[p], fb.bias_from[p])
+            let b1 = v2(fa.bias_to[p], fb.bias_to[p])
+            let connected = v2(if fa.poles[p] == THROUGH { 0.0 } else { 1.0 }, if fb.poles[p] == THROUGH { 0.0 } else { 1.0 })
+            let turn = vm(vm(va(w0, vm(vs(w1, w0), t)), len), va(b0, vm(vs(b1, b0), t)))
+            fs[p * 4 + j] = vm(vm(turn, connected), h)
+        }
+    }
+
+    // First guess: the last step's trajectory, continued.
+    let v: [simd<f64, 2>; 16] = [zero; 16]
+    let same: [bool; 2] = [std.f64.abs(pr.trail_len[0] - leg.len[0]) < 1.0e-9, std.f64.abs(pr.trail_len[1] - leg.len[1]) < 1.0e-9]
+    for p in 0..4 {
+        for i in 0..4 {
+            let guess: [f64; 2] = [lane(start[p], 0), lane(start[p], 1)]
+            for l in 0..2 {
+                if same[l] {
+                    let acc: f64 = CARRY_ON[i] * pr.trail_start[p * 2 + l]
+                    for j in 0..4 { acc += CARRY_ON[(j + 1) * 4 + i] * pr.trail_nodes[p * 8 + j * 2 + l] }
+                    guess[l] = acc
+                }
+            }
+            v[p * 4 + i] = v2(guess[0], guess[1])
+        }
+    }
+
+    let smallest_a = std.f64.min(std.f64.min(ca.headroom, ca.input_ceiling), std.f64.min(ca.feedback_ceiling, ca.output_ceiling))
+    let smallest_b = std.f64.min(std.f64.min(cb.headroom, cb.input_ceiling), std.f64.min(cb.feedback_ceiling, cb.output_ceiling))
+    let tol_a = 1.0e-10 * (if smallest_a >= 1.0e6 { 1.0 } else { smallest_a })
+    let tol_b = 1.0e-10 * (if smallest_b >= 1.0e6 { 1.0 } else { smallest_b })
+    let tolerance: [f64; 2] = [tol_a * tol_a, tol_b * tol_b]
+
+    let slope_cell: [simd<f64, 2>; 4] = [v2(pr.cell[0], pr.cell[1]), v2(pr.cell[2], pr.cell[3]), v2(pr.cell[4], pr.cell[5]), v2(pr.cell[6], pr.cell[7])]
+    let slope_loop = v2(pr.loop_slope[0], pr.loop_slope[1])
+    let e: [simd<f64, 2>; 16] = [zero; 16]      // the cells' input voltages,
+    let t: [simd<f64, 2>; 16] = [zero; 16]      // the tanh of their angles,
+    let loop_t: [simd<f64, 2>; 4] = [zero; 4]   // and that of the resonance amplifier's
+    let update: [simd<f64, 2>; 16] = [zero; 16]
+    let going_on: [bool; 2] = leg.go
+    let little = false
+    let last: [f64; 2] = [0.0; 2]
+    let passes: u64 = 0
+    loop {
+        // How far each voltage is from its own equation, in eigen-coordinates.
+        let miss: [simd<f64, 2>; 16] = [zero; 16]
+        if !little {
+            let signal: [simd<f64, 2>; 4] = [zero; 4]
+            for j in 0..4 {
+                // The loop: the last pole's output through the resonance amplifier.
+                let y = zero
+                for p in 0..4 { y = va(vm(hi[p], y), vm(sg[p], v[p * 4 + j])) }
+                y = vs(y, vm(input[j], comp))
+                loop_t[j] = tanh2(vm(y, per_cf))
+                signal[j] = va(vm(swing, loop_t[j]), input[j])
+            }
+            for p in 0..4 {
+                let flow: [simd<f64, 2>; 4] = [zero; 4]
+                for j in 0..4 {
+                    e[p * 4 + j] = vs(signal[j], v[p * 4 + j])
+                    signal[j] = va(vm(hi[p], signal[j]), vm(sg[p], v[p * 4 + j]))
+                    t[p * 4 + j] = tanh2(va(vm(e[p * 4 + j], per_h), off[p]))
+                    flow[j] = vm(fs[p * 4 + j], vs(t[p * 4 + j], rest[p]))
+                }
+                let error: [simd<f64, 2>; 4] = [zero; 4]
+                for i in 0..4 {
+                    let acc = vs(start[p], v[p * 4 + i])
+                    for j in 0..4 { acc = va(acc, vm(vk(A[i * 4 + j]), flow[j])) }
+                    error[i] = acc
+                }
+                let z = into_eigen(error)
+                for part in 0..4 { miss[p * 4 + part] = z[part] }
+            }
+        } else {
+            // The same after a small update of the voltages, from the change alone: the last pass
+            // has solved its linear equations exactly, so all that is left is what the saturators
+            // did beyond their slopes. It takes half the work.
+            let signal: [simd<f64, 2>; 4] = [zero; 4]
+            let linear: [simd<f64, 2>; 4] = [zero; 4]
+            for j in 0..4 {
+                let y = zero
+                for p in 0..4 { y = va(vm(hi[p], y), vm(sg[p], update[p * 4 + j])) }
+                let bent = change2(loop_t[j], vm(y, per_cf))
+                loop_t[j] = va(loop_t[j], bent)
+                signal[j] = vm(swing, bent)
+                linear[j] = vm(y, slope_loop)
+            }
+            for p in 0..4 {
+                let excess: [simd<f64, 2>; 4] = [zero; 4]
+                for j in 0..4 {
+                    let moved_in = vs(signal[j], update[p * 4 + j])
+                    let bent = change2(t[p * 4 + j], vm(moved_in, per_h))
+                    t[p * 4 + j] = va(t[p * 4 + j], bent)
+                    e[p * 4 + j] = va(e[p * 4 + j], moved_in)
+                    excess[j] = vs(vm(fs[p * 4 + j], bent), vm(vs(linear[j], update[p * 4 + j]), slope_cell[p]))
+                    linear[j] = va(vm(hi[p], linear[j]), vm(sg[p], update[p * 4 + j]))
+                    signal[j] = va(vm(hi[p], signal[j]), vm(sg[p], update[p * 4 + j]))
+                }
+                let z = into_eigen(excess)
+                for part in 0..4 { miss[p * 4 + part] = z[part] }
+            }
+        }
+        if passes == 0 {
+            // The slopes as they are now. If the matrix was made for others, it is made again.
+            let now_cell: [simd<f64, 2>; 4] = [zero; 4]
+            for p in 0..4 {
+                let acc = zero
+                for j in 0..4 { acc = va(acc, vm(vk(B[j]), vm(fs[p * 4 + j], vs(one, vm(t[p * 4 + j], t[p * 4 + j]))))) }
+                now_cell[p] = vm(acc, per_h)
+            }
+            let now_loop = zero
+            for j in 0..4 { now_loop = va(now_loop, vm(vk(B[j]), vm(g, vs(one, vm(loop_t[j], loop_t[j]))))) }
+            let renew = false
+            for l in 0..2 {
+                let gap: f64 = 0.0
+                for p in 0..4 { gap = std.f64.max(gap, std.f64.abs(lane(now_cell[p], l) - lane(slope_cell[p], l))) }
+                let loop_gap = std.f64.abs(lane(now_loop, l) - lane(slope_loop, l))
+                let near = gap < 0.01 && loop_gap < 0.01 * (1.0 + std.f64.abs(lane(now_loop, l)))
+                if leg.go[l] && !near { renew = true }
+            }
+            if renew {
+                // Runs through the ladder once to see how the loop's input reaches each pole, then
+                // closes it. Of a change of its input, a cell with slope s passes
+                // lambda s / (1 + lambda s) on as a low-pass and 1 / (1 + lambda s), its pivot, as a
+                // high-pass. With R the product of all four, the loop's input answers its output
+                // by kappa / (1 - kappa R).
+                let lambda: [simd<f64, 2>; 4] = [vk(LAMBDA_RE[0]), vk(LAMBDA_RE[1]), vk(LAMBDA_IM[0]), vk(LAMBDA_IM[1])]
+                let reach: [simd<f64, 2>; 4] = [one, one, zero, zero]
+                for p in 0..4 {
+                    let s = now_cell[p]
+                    let pivot = cx_inverse([va(vm(lambda[0], s), one), va(vm(lambda[1], s), one), vm(lambda[2], s), vm(lambda[3], s)])
+                    let turned = cx_times(lambda, pivot)
+                    let low = cx_scaled(turned, s)
+                    let through = cx_plus(cx_scaled(low, vs(one, hi[p])), hi[p], pivot)
+                    reach = if p == 0 { through } else { cx_times(reach, through) }
+                    pr.cell[p * 2] = lane(s, 0)
+                    pr.cell[p * 2 + 1] = lane(s, 1)
+                    store_cx(mut pr.pivot, p, pivot)
+                    store_cx(mut pr.turned, p, turned)
+                    store_cx(mut pr.through, p, through)
+                    store_cx(mut pr.reach, p, reach)
+                }
+                let closing = cx_scaled(cx_inverse(cx_plus([one, one, zero, zero], vs(zero, now_loop), reach)), now_loop)
+                for part in 0..4 {
+                    pr.close[part * 2] = lane(closing[part], 0)
+                    pr.close[part * 2 + 1] = lane(closing[part], 1)
+                }
+                pr.loop_slope = [lane(now_loop, 0), lane(now_loop, 1)]
+                slope_cell = now_cell
+                slope_loop = now_loop
+            }
+        }
+        // Newton's correction for the voltages. What the errors do along the open ladder, at the
+        // output of each pole; then closing the loop adds the same input to all, as far as it
+        // reaches.
+        let open: [simd<f64, 2>; 16] = [zero; 16]
+        for p in 0..4 {
+            let weight = if little { load_cx(pr.turned, p) } else { load_cx(pr.pivot, p) }
+            let own = cx_times([miss[p * 4], miss[p * 4 + 1], miss[p * 4 + 2], miss[p * 4 + 3]], weight)
+            // the first pole's input comes with the loop, below
+            let passed: [simd<f64, 2>; 4] = if p == 0 { [zero; 4] } else { cx_times([open[p * 4 - 4], open[p * 4 - 3], open[p * 4 - 2], open[p * 4 - 1]], load_cx(pr.through, p)) }
+            let out = cx_plus(passed, sg[p], own)
+            for part in 0..4 { open[p * 4 + part] = out[part] }
+        }
+        let closing: [simd<f64, 2>; 4] = [v2(pr.close[0], pr.close[1]), v2(pr.close[2], pr.close[3]), v2(pr.close[4], pr.close[5]), v2(pr.close[6], pr.close[7])]
+        let loop_input = cx_times([open[12], open[13], open[14], open[15]], closing)
+        let signal = loop_input
+        let moved = zero
+        for p in 0..4 {
+            let reached = cx_times(loop_input, load_cx(pr.reach, p))
+            let output: [simd<f64, 2>; 4] = [va(reached[0], open[p * 4]), va(reached[1], open[p * 4 + 1]), va(reached[2], open[p * 4 + 2]), va(reached[3], open[p * 4 + 3])]
+            let dv = from_eigen(cx_plus(cx_scaled(signal, hi[p]), sg[p], output))
+            for i in 0..4 {
+                update[p * 4 + i] = dv[i]
+                v[p * 4 + i] = va(v[p * 4 + i], dv[i])
+                moved = va(moved, vm(dv[i], dv[i]))
+            }
+            signal = output
+        }
+        passes = passes + 1
+        // Each pass shrinks the error by about the same factor, seen from the second pass on.
+        // Before that it is taken to be 1/40, more than was ever measured. All of it squared. A
+        // voltage that is not a number counts as not settled.
+        let steep = vm(va(std.simd.f64x2.abs(slope_loop), vk(5.0)), std.simd.f64x2.max(per_h, per_cf))
+        let all_little = true
+        for l in 0..2 {
+            let m = lane(moved, l)
+            let calm = if passes == 1 { m / 1600.0 < tolerance[l] } else { m * m < tolerance[l] * last[l] && m < last[l] }
+            if calm { going_on[l] = false }
+            last[l] = m
+            // no angle moves by more than this many times the largest voltage
+            let st = lane(steep, l)
+            if going_on[l] && !(m * st * st < 9.0e-6) { all_little = false }
+        }
+        if (!going_on[0] && !going_on[1]) || passes == MAX_PASSES { break }
+        little = all_little
+    }
+    pr.passes = pr.passes + passes
+
+    let done = Stepped { settled: [leg.go[0] && !going_on[0], leg.go[1] && !going_on[1]], ends: [0.0; 8], nodes: [0.0; 32], u0: [0.0; 8], y: [0.0; 8], wn: [0.0; 32], way: [0.0; 2] }
+    for p in 0..4 {
+        let end = start[p]
+        for j in 0..4 {
+            end = va(end, vm(vk(END[j]), v[p * 4 + j]))
+            done.nodes[p * 8 + j * 2] = lane(v[p * 4 + j], 0)
+            done.nodes[p * 8 + j * 2 + 1] = lane(v[p * 4 + j], 1)
+            let wn = vd(fs[p * 4 + j], h)
+            done.wn[p * 8 + j * 2] = lane(wn, 0)
+            done.wn[p * 8 + j * 2 + 1] = lane(wn, 1)
+        }
+        done.ends[p * 2] = lane(end, 0)
+        done.ends[p * 2 + 1] = lane(end, 1)
+    }
+    // The output at the nodes: the points of the ladder, mixed, and through the output stage.
+    // Also how far the saturators moved that are heard as they are: the length of the way of
+    // their angles from the first node to the last, the longer one of the two.
+    let turned: [simd<f64, 2>; 4] = [zero; 4]
+    let swung: [simd<f64, 2>; 4] = [zero; 4]
+    for j in 0..4 {
+        let back = zero
+        for p in 0..4 { back = va(vm(hi[p], back), vm(sg[p], v[p * 4 + j])) }
+        back = vs(back, vm(input[j], comp))
+        turned[j] = vm(back, per_cf)
+        let point = va(vm(swing, tanh2(turned[j])), input[j])
+        done.u0[j * 2] = lane(point, 0)
+        done.u0[j * 2 + 1] = lane(point, 1)
+        let m0 = v2(fa.mix_prev[0], fb.mix_prev[0])
+        let y = vm(point, va(m0, vm(vs(v2(ta.mix[0], tb.mix[0]), m0), time[j])))
+        for p in 0..4 {
+            point = va(vm(hi[p], point), vm(sg[p], v[p * 4 + j]))
+            let mp = v2(fa.mix_prev[p + 1], fb.mix_prev[p + 1])
+            y = va(y, vm(point, va(mp, vm(vs(v2(ta.mix[p + 1], tb.mix[p + 1]), mp), time[j]))))
+        }
+        swung[j] = vd(y, oc)
+        let out = vm(oc, tanh2(swung[j]))
+        done.y[j * 2] = lane(out, 0)
+        done.y[j * 2 + 1] = lane(out, 1)
+    }
+    let way_loop = va(va(std.simd.f64x2.abs(vs(turned[1], turned[0])), std.simd.f64x2.abs(vs(turned[2], turned[1]))), std.simd.f64x2.abs(vs(turned[3], turned[2])))
+    let way_sum = va(va(std.simd.f64x2.abs(vs(swung[1], swung[0])), std.simd.f64x2.abs(vs(swung[2], swung[1]))), std.simd.f64x2.abs(vs(swung[3], swung[2])))
+    if fa.hear_loop { done.way[0] = lane(way_loop, 0) }
+    if fb.hear_loop { done.way[1] = lane(way_loop, 1) }
+    if fa.hear_sum { done.way[0] = std.f64.max(done.way[0], lane(way_sum, 0)) }
+    if fb.hear_sum { done.way[1] = std.f64.max(done.way[1], lane(way_sum, 1)) }
+    done
+}
+
+/// One voice's way through a tick: the piece up to the next edge, cut into steps.
+@repr(C)
+@derive(Copy)
+struct Walker {
+    wave: [f64; 4]
+    cut: u64            // the piece: the one before edge `cut`, or the last one
+    begin: f64
+    end: f64
+    i: u64              // step `i` of the `n` that this piece is cut into
+    n: u64
+    pace: f64           // how many of the largest steps the poles need for a whole tick,
+    per_slope: f64      // and the same for each unit of the input's slope
+    limit: f64          // the error a step may have
+    entered: bool
+    over: bool
+}
+
+fn walker(f: Filter, c: Circuit, e: Excitation, ctl: Controls) -> Walker {
+    let pace: f64 = f.pace(ctl)
+    // If the last tick needed more steps than that to be accurate, so will this one. A little
+    // more than it needed costs less than a step in vain.
+    let roomy = pace / 1.05
+    if f.strain > roomy * roomy * roomy * roomy * roomy { pace = fifth_root(f.strain) * 1.05 }
+    // the circuit's smallest level; one that never saturates counts as 1
+    let smallest: f64 = std.f64.min(std.f64.min(c.headroom, c.input_ceiling), std.f64.min(c.feedback_ceiling, c.output_ceiling))
+    if smallest >= 1.0e6 { smallest = 1.0 }
+    Walker { wave: e.smooth, cut: 0, begin: 0.0, end: 0.0, i: 0, n: 0, pace: pace, per_slope: f.hurry(c, ctl), limit: smallest * f.max_error, entered: false, over: false }
+}
+
+/// Goes to the next step that there is to do, over the edges on the way. Returns whether an
+/// edge was passed: the trajectory has a corner there, so it does not go on from the last step.
+fn Walker.seek(mut w: Walker, e: Excitation) -> bool {
+    let cornered = false
+    loop {
+        if w.over || w.i < w.n { return cornered }
+        if w.entered {
+            if w.cut < e.len {
+                w.wave[0] += e.edges_jump[w.cut] - e.edges_bend[w.cut] * e.edges_t[w.cut]
+                w.wave[1] += e.edges_bend[w.cut]
+                cornered = true
+            }
+            w.begin = w.end
+            w.cut = w.cut + 1
+        }
+        w.entered = true
+        if w.cut > e.len {
+            w.over = true
+            return cornered
+        }
+        w.end = if w.cut < e.len { e.edges_t[w.cut] } else { 1.0 }
+        let span = w.end - w.begin
+        w.i = 0
+        w.n = 0
+        // Two edges at one instant, or one within rounding of it, need no step between them.
+        if span > 1.0e-12 {
+            let slope = std.f64.abs(w.wave[1]) + 2.0 * std.f64.abs(w.wave[2]) + 3.0 * std.f64.abs(w.wave[3])
+            let whole = std.f64.min(std.f64.max(w.pace, w.per_slope * slope) * span, 64.0).to_u64()
+            // Many steps get a number that comes close to the most when it is doubled.
+            let first = std.num.min(whole + 1, MAX_STEPS)
+            w.n = if first > MAX_STEPS / 2 { MAX_STEPS } else if first > MAX_STEPS / 4 { std.num.max(first, MAX_STEPS / 8 * 3) } else { first }
+        }
+    }
+}
+
+/// A tick for two voices side by side. Does for each what `Filter.walk_through` does for one,
+/// and leaves each filter as that would, to the accuracy of a step.
+fn walk2(mut fa: Filter, mut fb: Filter, ca: Circuit, cb: Circuit, ea: Excitation, eb: Excitation, ta: Controls, tb: Controls,
+         mut pr: Pair, mut ma: [f64; 16], mut mb: [f64; 16], go: [bool; 2], first: u64, stage: (u64, f64, f64) -> f64) {
+    for d in 0..16 {
+        ma[d] = 0.0
+        mb[d] = 0.0
+    }
+    fa.halved = 0
+    fb.halved = 0
+    fa.steps = 0
+    fb.steps = 0
+    if go[0] { fa.listen(ta) }
+    if go[1] { fb.listen(tb) }
+    let wa = walker(fa, ca, ea, ta)
+    let wb = walker(fb, cb, eb, tb)
+    // a voice that is not there has no steps to take, and its lane computes nothing that is kept
+    if !go[0] { wa.over = true }
+    if !go[1] { wb.over = true }
+    loop {
+        if wa.seek(ea) { pr.trail_len[0] = std.f64.NAN }
+        if wb.seek(eb) { pr.trail_len[1] = std.f64.NAN }
+        if wa.over && wb.over { break }
+        let leg = Leg2 { go: [!wa.over, !wb.over], at: [0.0; 2], len: [0.0; 2], wave: [0.0; 8] }
+        if leg.go[0] {
+            leg.len[0] = (wa.end - wa.begin) / wa.n.to_f64()
+            leg.at[0] = wa.begin + wa.i.to_f64() * leg.len[0]
+            for k in 0..4 { leg.wave[k] = wa.wave[k] }
+        }
+        if leg.go[1] {
+            leg.len[1] = (wb.end - wb.begin) / wb.n.to_f64()
+            leg.at[1] = wb.begin + wb.i.to_f64() * leg.len[1]
+            for k in 0..4 { leg.wave[4 + k] = wb.wave[k] }
+        }
+        let done = step2(fa, fb, ca, cb, ta, tb, mut pr, leg)
+        if leg.go[0] { wa.settle(mut fa, ca, ta, mut pr, done, 0, leg.at[0], leg.len[0], mut ma, first, stage) }
+        if leg.go[1] { wb.settle(mut fb, cb, tb, mut pr, done, 1, leg.at[1], leg.len[1], mut mb, first + 1, stage) }
+    }
+    if go[0] { fa.finish(ca, ea, ta) }
+    if go[1] { fb.finish(cb, eb, tb) }
+}
+
+/// Keeps one voice's step if it is good, or as short as a step gets, and otherwise goes back to
+/// take it again in two halves.
+fn Walker.settle(mut w: Walker, mut f: Filter, c: Circuit, ctl: Controls, mut pr: Pair, done: Stepped, l: u64, from: f64, len: f64,
+                 mut m: [f64; 16], voice: u64, stage: (u64, f64, f64) -> f64) {
+    let nodes: [f64; 16] = [0.0; 16]
+    let wn: [f64; 16] = [0.0; 16]
+    for p in 0..4 {
+        for j in 0..4 {
+            nodes[p * 4 + j] = done.nodes[p * 8 + j * 2 + l]
+            wn[p * 4 + j] = done.wn[p * 8 + j * 2 + l]
+        }
+    }
+    // what is heard as it comes has to be followed closely
+    let good: bool = done.settled[l] && done.way[l] < 2.0 * f.max_angle
+    if good && f.max_error < 1.0e300 {
+        // Every step has to be accurate: its curves, put into the circuit's equations.
+        let g = feedback_sign(f.poles) * ctl.resonance
+        let tm = from + 0.5 * len
+        let hl = 0.5 * len
+        let note = StepNote { poles: f.poles, start: f.v, nodes: nodes,
+            wave: [(w.wave[0] + tm * (w.wave[1] + tm * (w.wave[2] + tm * w.wave[3]))) / c.input_ceiling,
+                   hl * (w.wave[1] + tm * (2.0 * w.wave[2] + tm * 3.0 * w.wave[3])) / c.input_ceiling,
+                   hl * hl * (w.wave[2] + 3.0 * tm * w.wave[3]) / c.input_ceiling,
+                   hl * hl * hl * w.wave[3] / c.input_ceiling],
+            gain: Line { mid: c.input_ceiling, half: 0.0 }, loop_gain: Line { mid: g, half: 0.0 },
+            turn: [Line { mid: 0.0, half: 0.0 }; 4], hold: [Line { mid: 1.0, half: 0.0 }; 4], offset: f.offset }
+        for p in 0..4 {
+            if f.poles[p] == THROUGH { continue }
+            note.turn[p] = Line { mid: len * (f.w_prev[p] + (ctl.pole[p] - f.w_prev[p]) * tm), half: len * (ctl.pole[p] - f.w_prev[p]) * hl }
+            note.hold[p] = Line { mid: f.bias_from[p] + (f.bias_to[p] - f.bias_from[p]) * tm, half: (f.bias_to[p] - f.bias_from[p]) * hl }
+        }
+        let verdict = judge(c, note, w.limit)
+        good = verdict.accurate
+        // The bound grows with the fifth power of a step's length. Over that, it says how short
+        // the steps have to be while nothing changes much.
+        if good { f.strain = verdict.bound / (w.limit * len * len * len * len * len) }
+    }
+    if good || w.n > MAX_STEPS / 2 {
+        let u0: [f64; 4] = [done.u0[l], done.u0[2 + l], done.u0[4 + l], done.u0[6 + l]]
+        for p in 0..4 {
+            pr.trail_start[p * 2 + l] = f.v[p]
+            for j in 0..4 { pr.trail_nodes[p * 8 + j * 2 + l] = nodes[p * 4 + j] }
+            if f.poles[p] != THROUGH { f.v[p] = done.ends[p * 2 + l] }
+        }
+        pr.trail_len[l] = len
+        f.nodes = nodes
+        f.ok = done.settled[l]
+        if f.pitch_hold > 0.0 { f.observe(c, u0, nodes, wn) }
+        let shaped: [f64; 4] = [0.0; 4]
+        for j in 0..4 { shaped[j] = stage(voice, from + len * C[j], done.y[j * 2 + l]) }
+        add_moments(mut m, from, len, shaped)
+        f.speed = done.way[l] / len
+        f.steps = f.steps + 1
+        w.i = w.i + 1
+    } else {
+        f.halved = f.halved + 1
+        pr.trail_len[l] = std.f64.NAN
+        w.i = 2 * w.i
+        w.n = 2 * w.n
+    }
+}
+
+/// Four filters computed together. Each has its own circuit, switches, controls, input and
+/// stage, and sounds as it does alone.
+@repr(C)
+@derive(Copy)
+pub struct Quartet {
+    f: [Filter; 4]
+    c: [Circuit; 4]
+    awake: [bool; 4]
+    pairs: [Pair; 2]
+    laned: [bool; 4]        // whether each voice took its last tick in a lane
+    rule: u8                // which voices go in lanes: see `Quartet.walk_through`
+}
+
+/// With so few voices awake, the original's rule computes each by itself.
+const FEW: u64 = 2
+
+pub fn quartet(circuits: [Circuit; 4], poles: [[u8; 4]; 4]) -> Quartet {
+    Quartet { f: [filter(poles[0]), filter(poles[1]), filter(poles[2]), filter(poles[3])], c: circuits, awake: [true; 4],
+              pairs: [pair(), pair()], laned: [false; 4], rule: 0 }
+}
+
+/// A tick of all voices that are awake: `m[voice * 16 + d]` gets each one's moments, and zeros
+/// for a voice that sleeps.
+pub fn Quartet.walk(mut q: Quartet, e: [Excitation; 4], ctl: [Controls; 4], mut m: [f64; 64]) {
+    q.walk_through(e, ctl, mut m, { (voice: u64, time: f64, y: f64) -> f64 => y })
+}
+
+/// The same with a stage behind every filter: `stage(voice, time, y)`, the time from 0 to 1
+/// across the tick.
+///
+/// Which voices go in lanes follows `rule`: 0, every one that is awake and whose loop is not
+/// direct, beside an idle lane if its partner cannot; 1, only two partners that both can; 2, as
+/// 1 and only while more than two voices are awake, which is the original's rule. The others
+/// that are awake are computed by themselves.
+pub fn Quartet.walk_through(mut q: Quartet, e: [Excitation; 4], ctl: [Controls; 4], mut m: [f64; 64], stage: (u64, f64, f64) -> f64) {
+    for d in 0..64 { m[d] = 0.0 }
+    let awake: u64 = 0
+    for l in 0..4 { if q.awake[l] { awake = awake + 1 } }
+    for half in 0..2 {
+        let a = half * 2
+        let b = a + 1
+        let both = q.awake[a] && q.awake[b] && !direct(q.f[a].poles) && !direct(q.f[b].poles)
+        let ga = if q.rule == 2 { awake > FEW && both } else if q.rule == 1 { both } else { q.awake[a] && !direct(q.f[a].poles) }
+        let gb = if q.rule == 2 { awake > FEW && both } else if q.rule == 1 { both } else { q.awake[b] && !direct(q.f[b].poles) }
+        let ma: [f64; 16] = [0.0; 16]
+        let mb: [f64; 16] = [0.0; 16]
+        if ga || gb {
+            // the trajectory of a tick that was taken another way is not there to continue
+            if !q.laned[a] { q.pairs[half].trail_len[0] = std.f64.NAN }
+            if !q.laned[b] { q.pairs[half].trail_len[1] = std.f64.NAN }
+            let fa = q.f[a]
+            let fb = q.f[b]
+            let pr = q.pairs[half]
+            walk2(mut fa, mut fb, q.c[a], q.c[b], e[a], e[b], ctl[a], ctl[b], mut pr, mut ma, mut mb, [ga, gb], a, stage)
+            if ga { q.f[a] = fa }
+            if gb { q.f[b] = fb }
+            q.pairs[half] = pr
+        }
+        if q.awake[a] && !ga {
+            let fa = q.f[a]
+            fa.walk_through(q.c[a], e[a], ctl[a], mut ma, { (time: f64, y: f64) -> f64 => stage(a, time, y) })
+            q.f[a] = fa
+        }
+        if q.awake[b] && !gb {
+            let fb = q.f[b]
+            fb.walk_through(q.c[b], e[b], ctl[b], mut mb, { (time: f64, y: f64) -> f64 => stage(b, time, y) })
+            q.f[b] = fb
+        }
+        q.laned[a] = ga
+        q.laned[b] = gb
+        for d in 0..16 {
+            m[a * 16 + d] = ma[d]
+            m[b * 16 + d] = mb[d]
+        }
+    }
+}
+
+/// Wakes a voice. Its capacitors are as they were when it went to sleep: `reset` empties them.
+pub fn Quartet.wake(mut q: Quartet, voice: u64) { q.awake[voice] = true }
+
+/// Puts a voice to sleep: it costs nothing and puts out silence.
+pub fn Quartet.sleep(mut q: Quartet, voice: u64) { q.awake[voice] = false }
+
+pub fn Quartet.is_awake(q: Quartet, voice: u64) -> bool { q.awake[voice] }
+
+/// Empties a voice's capacitors and forgets what it measured.
+pub fn Quartet.reset(mut q: Quartet, voice: u64) {
+    let old = q.f[voice]
+    let f = filter(old.poles)
+    f.max_angle = old.max_angle
+    f.max_error = old.max_error
+    f.offset = old.offset
+    f.pitch_hold = old.pitch_hold
+    q.f[voice] = f
+    q.pairs[voice / 2].trail_len[voice % 2] = std.f64.NAN
+}
+
+/// Flips a voice's switches, in the middle of its sound if need be.
+pub fn Quartet.set_poles(mut q: Quartet, voice: u64, poles: [u8; 4]) {
+    q.f[voice].poles = poles
+    for p in 0..4 { if poles[p] == THROUGH { q.f[voice].v[p] = 0.0 } }
+    q.pairs[voice / 2].trail_len[voice % 2] = std.f64.NAN
+}
+
+pub fn Quartet.set_circuit(mut q: Quartet, voice: u64, circuit: Circuit) { q.c[voice] = circuit }
+
+pub fn Quartet.set_max_angle(mut q: Quartet, radians: f64) { for l in 0..4 { q.f[l].set_max_angle(radians) } }
+
+pub fn Quartet.set_max_error(mut q: Quartet, part: f64) { for l in 0..4 { q.f[l].set_max_error(part) } }
+
+pub fn Quartet.capacitors(q: Quartet, voice: u64) -> [f64; 4] { q.f[voice].v }

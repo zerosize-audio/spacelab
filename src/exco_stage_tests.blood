@@ -1,0 +1,118 @@
+namespace spacelab.exco
+
+/// The half-band's gain for a tone of `theta` cycles per sample at the higher rate.
+fn halfband_gain(theta: f64) -> f64 {
+    let re = halfband()
+    let im = halfband()
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    for n in 0..200 {
+        let w0 = 2.0 * std.f64.PI * theta * (2 * n).to_f64()
+        let w1 = 2.0 * std.f64.PI * theta * (2 * n + 1).to_f64()
+        a = re.push(std.f64.cos(w0), std.f64.cos(w1))
+        b = im.push(std.f64.sin(w0), std.f64.sin(w1))
+    }
+    std.f64.sqrt(a * a + b * b)
+}
+
+test "the half-band is flat in the band and stops what would fold into it" {
+    // at 96 kHz: 0 to 20 kHz, and 28 to 48 kHz
+    for khz in [0.0f64, 1.0, 5.0, 10.0, 15.0, 18.0, 20.0] {
+        let db = 20.0 * std.f64.log10(halfband_gain(khz / 96.0))
+        assert std.f64.abs(db) < 1.0e-5
+    }
+    for khz in [28.0f64, 28.7, 30.0, 33.3, 40.0, 47.0, 48.0] {
+        let db = 20.0 * std.f64.log10(halfband_gain(khz / 96.0) + 1.0e-300)
+        assert db < -190.0
+    }
+}
+
+test "the half-band delays as long as it says" {
+    let h = halfband()
+    let step = 0.01
+    let y: f64 = 0.0
+    for n in 0..200 {
+        // a ramp, in host samples: the newer sample of pair n lies at n
+        let at = n.to_f64()
+        y = h.push(step * (at - 0.5), step * at)
+    }
+    assert std.f64.abs(y - step * (199.0 - HALFBAND_DELAY)) < 1.0e-12
+}
+
+test "the half-band gives the original's samples" {
+    // from the Rust crate at 866b1b9, the same chirp of pairs
+    let h = halfband()
+    let got: [f64; 3] = [0.0; 3]
+    for n in 0..300 {
+        let a = std.f64.sin(0.0007 * (n * n).to_f64())
+        let b = std.f64.cos(0.0007 * (n * n).to_f64() + 0.4) * 0.5
+        let y = h.push(a, b)
+        if n == 60 { got[0] = y }
+        if n == 150 { got[1] = y }
+        if n == 299 { got[2] = y }
+    }
+    assert std.f64.abs(got[0] - 0.3441438797668817) < 1.0e-13
+    assert std.f64.abs(got[1] - 0.13668038318734457) < 1.0e-13
+    assert std.f64.abs(got[2] + 0.32627885742657614) < 1.0e-13
+    h.reset()
+    assert h.push(0.0, 0.0) == 0.0
+}
+
+test "a VCA is closed at no gain, linear when small, and runs out of voltage" {
+    let a = vca(1.5, 2.0, 0.0)
+    assert a.apply(0.5, 1.0) == 0.0
+    a.jump_to(1.0)
+    // small signals pass at the gain
+    assert std.f64.abs(a.apply(0.3, 1.0e-4) - 1.0e-4) < 1.0e-11
+    // large ones stay inside the output's range
+    assert a.apply(0.3, 50.0) < 2.0
+    assert a.apply(0.3, 50.0) > 1.2
+    // the gain moves in a straight line across the tick
+    a.ramp_to(0.0)
+    let small = 1.0e-4
+    assert std.f64.abs(a.apply(0.25, small) - 0.75 * small) < 1.0e-11
+    assert a.apply(1.0, small) == 0.0
+    // a mismatched pair still rests at zero
+    let b = vca(1.5, 2.0, 0.03)
+    b.jump_to(0.8)
+    assert b.apply(0.0, 0.0) == 0.0
+    assert std.f64.abs(b.apply(0.0, 0.5) + b.apply(0.0, -0.5)) > 1.0e-4
+}
+
+test "a voice with a VCA behind it gives the original's samples" {
+    // From the Rust crate at 866b1b9: default circuit, four low-pass poles at 0.3, resonance 2,
+    // a saw of 61.3 ticks at 1.5, a VCA (1.5, 1.5, 0.02) whose gain moves every tick. The two
+    // solvers cut their steps differently and each keeps to 1e-7 of the smallest level; they agree to better than 1e-9 here.
+    let c = default_circuit()
+    let f = filter([LOW, LOW, LOW, LOW])
+    let ctl = Controls { pole: [0.3; 4], resonance: 2.0, mix: LOW_PASS_24 }
+    f.w_prev = ctl.pole
+    let a = vca(1.5, 1.5, 0.02)
+    let p = projector()
+    let r = ring()
+    let e = excitation()
+    let m: [f64; 16] = [0.0; 16]
+    let phase: f64 = 0.3
+    let step = 1.0 / 61.3
+    let level = 1.5
+    let got: [f64; 3] = [0.0; 3]
+    let power: f64 = 0.0
+    for n in 0..600 {
+        let end = phase + step
+        e.clear()
+        e.add_line(level * (2.0 * phase - 1.0), level * (2.0 * end - 1.0))
+        phase = end - std.f64.floor(end)
+        if end >= 1.0 { e.add_edge(1.0 - phase / step, -2.0 * level, 0.0) }
+        a.ramp_to(0.5 + 0.4 * std.f64.sin(0.05 * n.to_f64()))
+        f.walk_vca(c, e, ctl, mut m, a)
+        let y = r.push(p, m)
+        if n == 100 { got[0] = y }
+        if n == 333 { got[1] = y }
+        if n == 599 { got[2] = y }
+        if n >= 200 { power += y * y }
+    }
+    assert std.f64.abs(got[0] - 0.019817973184063704) < 1.0e-8
+    assert std.f64.abs(got[1] + 0.051930997218931615) < 1.0e-8
+    assert std.f64.abs(got[2] - 0.04021037987393512) < 1.0e-8
+    assert std.f64.abs(std.f64.sqrt(power / 400.0) - 0.19918774244483822) < 1.0e-8
+}

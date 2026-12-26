@@ -1,0 +1,255 @@
+namespace spacelab.exco
+
+/// A saw drawn into a tick's excitation, as the original's tests draw it.
+fn draw_saw(mut e: Excitation, phase: f64, step: f64, level: f64) -> f64 {
+    let end = phase + step
+    e.clear()
+    e.add_line(level * (2.0 * phase - 1.0), level * (2.0 * end - 1.0))
+    let next = end - std.f64.floor(end)
+    if end >= 1.0 { e.add_edge(1.0 - next / step, -2.0 * level, 0.0) }
+    next
+}
+
+/// Numbers from 0 to 1 that look random and are the same on every machine.
+fn shuffle(r: f64) -> f64 {
+    let x = r * 9973.17 + 0.6180339887
+    x - std.f64.floor(x)
+}
+
+fn test_circuits() -> [Circuit; 4] {
+    let c2 = default_circuit()
+    c2.compensation = 1.0
+    c2.output_ceiling = 1.0e6
+    let c3 = linear_circuit()
+    c3.feedback_ceiling = 0.5
+    [default_circuit(), default_circuit(), c2, c3]
+}
+
+/// The largest difference between a quartet's moments and those of four filters run alone,
+/// over `blocks` ticks with everything moving. Both cut a tick into steps by the same rules,
+/// from numbers that agree to ten digits or so; now and then that tips the scales between one
+/// step and two, and an output with little behind it then differs by the method's own error. Voice 1 has offset cells and pitch hold, whose
+/// measurement depends a little on whether a tick took one step or two: it is returned apart.
+fn quartet_against_alone(poles: [[u8; 4]; 4], blocks: u64, with_stage: bool, rule: u8) -> [f64; 2] {
+    let circuits = test_circuits()
+    let q = quartet(circuits, poles)
+    q.rule = rule
+    let alone: [Filter; 4] = [filter(poles[0]), filter(poles[1]), filter(poles[2]), filter(poles[3])]
+    q.f[1].offset = [0.04, -0.03, 0.02, -0.04]
+    q.f[1].pitch_hold = 1.0
+    alone[1].offset = q.f[1].offset
+    alone[1].pitch_hold = 1.0
+    let periods: [f64; 4] = [61.3, 211.7, 17.9, 997.1]
+    let phase: [f64; 4] = [0.3; 4]
+    let amps: [Vca; 4] = [vca(1.5, 1.5, 0.0), vca(1.5, 1.5, 0.01), vca(1.5, 1.5, 0.02), vca(1.5, 1.5, 0.03)]
+    let e: [Excitation; 4] = [excitation(); 4]
+    let ctl: [Controls; 4] = [Controls { pole: [0.0; 4], resonance: 0.0, mix: LOW_PASS_24 }; 4]
+    let r: f64 = 0.1234
+    let worst: [f64; 2] = [0.0; 2]
+    let m: [f64; 64] = [0.0; 64]
+    let one: [f64; 16] = [0.0; 16]
+    for block in 0..blocks {
+        for l in 0..4 {
+            for p in 0..4 {
+                r = shuffle(r)
+                let a = r
+                r = shuffle(r)
+                ctl[l].pole[p] = 0.9 * a * r
+            }
+            // short of oscillation, whose phase would keep every difference
+            r = shuffle(r)
+            ctl[l].resonance = 1.8 * r
+            if l == 2 {
+                for i in 0..5 {
+                    r = shuffle(r)
+                    ctl[l].mix[i] = r
+                }
+            } else { ctl[l].mix = mix_behind(4 - l) }
+            let ex = e[l]
+            phase[l] = draw_saw(mut ex, phase[l], 1.0 / periods[l], 1.5)
+            e[l] = ex
+            r = shuffle(r)
+            let amp = amps[l]
+            amp.ramp_to(r)
+            amps[l] = amp
+        }
+        if with_stage {
+            q.walk_through(e, ctl, mut m, { (voice: u64, time: f64, y: f64) -> f64 => amps[voice].apply(time, y) })
+        } else {
+            q.walk(e, ctl, mut m)
+        }
+        for l in 0..4 {
+            let f = alone[l]
+            if with_stage { f.walk_vca(circuits[l], e[l], ctl[l], mut one, amps[l]) } else { f.walk(circuits[l], e[l], ctl[l], mut one) }
+            alone[l] = f
+            let which = if l == 1 { 1 } else { 0 }
+            for d in 0..16 { worst[which] = std.f64.max(worst[which], std.f64.abs(one[d] - m[l * 16 + d])) }
+        }
+    }
+    worst
+}
+
+test "every voice of a quartet sounds as it does alone: four low-pass ladders" {
+    let worst = quartet_against_alone([[LOW; 4]; 4], 400, true, 0)
+    assert worst[0] < 5.0e-7
+    assert worst[1] < 1.0e-6
+}
+
+test "every voice of a quartet sounds as it does alone: every voice wired differently" {
+    let worst = quartet_against_alone([[LOW; 4], [LOW, HIGH, LOW, LOW], [LOW, LOW, HIGH, HIGH], [LOW, THROUGH, HIGH, THROUGH]], 400, false, 1)
+    assert worst[0] < 5.0e-7
+    assert worst[1] < 1.0e-6
+}
+
+test "every voice of a quartet sounds as it does alone: direct loops among them" {
+    // four poles of which none is a low-pass pass the input straight round the loop: such a
+    // voice is computed by itself, and its partner beside an idle lane
+    let worst = quartet_against_alone([[HIGH, HIGH, HIGH, LOW], [THROUGH; 4], [LOW, HIGH, LOW, HIGH], [HIGH; 4]], 300, false, 0)
+    assert worst[0] < 5.0e-7
+    assert worst[1] < 1.0e-6
+}
+
+test "a pair settles in a few passes and uses the matrix it has" {
+    let c = default_circuit()
+    let q = quartet([c; 4], [[LOW; 4]; 4])
+    let ctl = Controls { pole: [0.3; 4], resonance: 2.0, mix: LOW_PASS_24 }
+    for l in 0..4 { q.f[l].w_prev = ctl.pole }
+    let e = excitation()
+    let phase: f64 = 0.0
+    let m: [f64; 64] = [0.0; 64]
+    let steps: u64 = 0
+    for n in 0..500 {
+        phase = draw_saw(mut e, phase, 0.013, 1.0)
+        q.walk([e; 4], [ctl; 4], mut m)
+        steps = steps + q.f[0].steps + q.f[1].steps
+    }
+    assert q.laned[0] && q.laned[3]
+    let passes = q.pairs[0].passes.to_f64() / (steps.to_f64() * 0.5)
+    assert passes < 4.0
+    // four equal voices give four equal outputs
+    for d in 0..16 { for l in 1..4 { assert std.f64.abs(m[l * 16 + d] - m[d]) < 1.0e-12 } }
+}
+
+test "voices of a quartet sleep and wake" {
+    let c = default_circuit()
+    let q = quartet([c; 4], [[LOW; 4]; 4])
+    let alone = filter([LOW; 4])
+    let ctl = Controls { pole: [0.3; 4], resonance: 2.0, mix: LOW_PASS_24 }
+    let e = excitation()
+    let phase: f64 = 0.0
+    let m: [f64; 64] = [0.0; 64]
+    let one: [f64; 16] = [0.0; 16]
+    let charge: [f64; 4] = [0.0; 4]
+    for n in 0..1500 {
+        if n == 500 {
+            q.sleep(1)
+            q.sleep(3)
+            charge = q.capacitors(1)
+        }
+        if n == 1000 {
+            assert q.capacitors(1) == charge
+            // the two that slept have an older charge, so all start again from none
+            alone = filter([LOW; 4])
+            for l in 0..4 {
+                q.wake(l)
+                q.reset(l)
+            }
+        }
+        phase = draw_saw(mut e, phase, 0.013, 1.0)
+        q.walk([e; 4], [ctl; 4], mut m)
+        alone.walk(c, e, ctl, mut one)
+        for l in 0..4 {
+            for d in 0..16 {
+                let want = if q.is_awake(l) { one[d] } else { 0.0 }
+                assert std.f64.abs(m[l * 16 + d] - want) < 1.0e-9
+            }
+        }
+        // two awake, one in each pair: each goes beside an idle lane
+        if n >= 500 && n < 1000 { assert q.laned[0] && !q.laned[1] && q.laned[2] && !q.laned[3] }
+    }
+    assert q.laned[0] && q.laned[3]
+    for l in 0..4 { q.sleep(l) }
+    let before = q.f[1]
+    q.walk([e; 4], [ctl; 4], mut m)
+    for d in 0..64 { assert m[d] == 0.0 }
+    assert q.f[1].v == before.v
+}
+
+/// Voices that come and go while one plays on: the largest difference from the same voices
+/// computed alone all the time.
+fn coming_and_going(rule: u8) -> f64 {
+    let circuits = test_circuits()
+    let wirings: [[u8; 4]; 4] = [[LOW; 4], [LOW, HIGH, LOW, LOW], [LOW, LOW, HIGH, HIGH], [LOW, THROUGH, HIGH, THROUGH]]
+    let poles = wirings
+    let q = quartet(circuits, poles)
+    q.rule = rule
+    let alone: [Filter; 4] = [filter(poles[0]), filter(poles[1]), filter(poles[2]), filter(poles[3])]
+    let periods: [f64; 4] = [61.3, 211.7, 17.9, 997.1]
+    let phase: [f64; 4] = [0.3; 4]
+    let e: [Excitation; 4] = [excitation(); 4]
+    let ctl: [Controls; 4] = [Controls { pole: [0.0; 4], resonance: 0.0, mix: LOW_PASS_24 }; 4]
+    let r: f64 = 0.4321
+    let m: [f64; 64] = [0.0; 64]
+    let one: [f64; 16] = [0.0; 16]
+    let changes: u64 = 0
+    let few = false
+    let worst: f64 = 0.0
+    for block in 0..3000 {
+        // voice 0 plays all the time, the others come and go, often after only a few blocks
+        if block % 7 == 0 {
+            r = shuffle(r)
+            if r < 0.3 {
+                let l = 1 + block / 7 % 3
+                if q.is_awake(l) { q.sleep(l) } else { q.wake(l) }
+            }
+        }
+        if block % 250 == 249 {
+            // a switch flips while the quartet is in either state
+            let l = block / 250 % 4
+            poles[l] = if poles[l] == wirings[l] { [LOW, HIGH, LOW, LOW] } else { wirings[l] }
+            q.set_poles(l, poles[l])
+            alone[l].poles = poles[l]
+            for p in 0..4 { if poles[l][p] == THROUGH { alone[l].v[p] = 0.0 } }
+        }
+        let awake: u64 = 0
+        for l in 0..4 { if q.is_awake(l) { awake = awake + 1 } }
+        if (awake <= 2) != few { changes = changes + 1 }
+        few = awake <= 2
+        for l in 0..4 {
+            for p in 0..4 {
+                r = shuffle(r)
+                let a = r
+                r = shuffle(r)
+                ctl[l].pole[p] = 0.9 * a * r
+            }
+            r = shuffle(r)
+            ctl[l].resonance = 1.8 * r
+            ctl[l].mix = mix_behind(4 - l)
+            let ex = e[l]
+            phase[l] = draw_saw(mut ex, phase[l], 1.0 / periods[l], 1.5)
+            e[l] = ex
+        }
+        q.walk(e, ctl, mut m)
+        for l in 0..4 {
+            if !q.is_awake(l) {
+                for d in 0..16 { assert m[l * 16 + d] == 0.0 }
+                continue
+            }
+            let f = alone[l]
+            f.walk(circuits[l], e[l], ctl[l], mut one)
+            alone[l] = f
+            for d in 0..16 { worst = std.f64.max(worst, std.f64.abs(one[d] - m[l * 16 + d])) }
+        }
+    }
+    assert changes > 20
+    worst
+}
+
+test "nothing is heard of other voices coming and going" {
+    assert coming_and_going(0) < 5.0e-7
+}
+
+test "nothing is heard when voices change between lanes and alone, by the original's rule" {
+    assert coming_and_going(2) < 5.0e-7
+    assert coming_and_going(1) < 5.0e-7
+}

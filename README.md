@@ -213,15 +213,33 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 - The rest of CB-SPMP (only its four-voice bank and SIMD kernels, which compute the same
   numbers faster; its collocation solver is ported for networks of up to four oscillators that
   modulate each other through their sines, where the original takes any network as a function;
-  no module uses the solver yet) and of
-  EXCO (only the eigenvector form of its linear solve and its SIMD lanes, which change speed
-  and not results, and a stage behind the filter). Its steps are paced by the poles' speed and
+  no module uses the solver yet). EXCO is ported whole, as of its commit 866b1b9. Its steps
+  are paced by the poles' speed and
   the input's slope, checked against the original's per-step error bound (`src/exco_check.blood`)
   and halved when they fail it or do not settle; cell offsets and pitch hold are in. Ported and
   tested in `src/exco.blood`, but not yet used by a module: pole kinds, per-pole frequencies,
   loop sign, direct loop, response mixes, the excitation (a cubic plus edges at their exact
   times, the tick cut at each edge), sampled input, and the way back to samples (each step's
-  output as Legendre moments, projected by a 32-tick kernel).
+  output as Legendre moments, projected by a 32-tick kernel), a stage behind the filter that
+  shapes the output while it is still in continuous time, the saturating VCA as such a stage,
+  the half-band filter of 159 coefficients (`src/exco_stage.blood`), and the quartet
+  (`src/exco_quartet.blood`).
+  The quartet computes four filters together. The original puts a voice in each lane of a
+  four-lane vector; Blood's vectors have two lanes, so two voices share one and a quartet is
+  two pairs. The lanes solve their equations in the original's eigenvector form, which the
+  one-voice port does not use, and that is where the speed comes from: in an optimised build
+  on x86-64, two million ticks of four voices take 22 s in lanes and 45 s one at a time, two
+  voices 8 s and 18 s, one voice 5.5 s and 12 s. The original's newest change computes voices
+  by themselves when only one or two are awake, because its four lanes cost the same however
+  many are in use. Here that would be slower, so every voice goes in a lane by default, beside
+  an idle one if need be; the original's rule can be chosen (`Quartet.rule`) and is tested.
+  The voices keep the same state either way, so nothing is handed over and nothing is heard
+  when a voice changes from one to the other. Lanes and single filters agree to 5e-7 with
+  everything moving (1e-10 while both happen to cut a tick into the same steps). The step
+  check still runs one voice at a time, which is now close to half of a lane's time.
+  With the quartet came two of the original's rules that the one-voice port lacked: an output
+  with fewer than two low-passes behind it takes steps half as long, and a step in which a
+  saturator that is heard directly moves too far is taken again in halves.
   Likewise CB-SPMP's exact projection core (`src/cbexact.blood`): phase polynomials, events
   located on them, saw, triangle, pulse with a width and gain that move inside the tick, sine,
   and hard sync inside the tick, all as moments for the same projector. HELIX's and PRISM's
@@ -358,6 +376,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
 | `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |
+| `src/exco_stage.blood` | Port of EXCO's saturating VCA as a stage behind the filter, and of its half-band filter |
+| `src/exco_quartet.blood` | Port of EXCO's quartet: four filters in two-lane vectors, solved in eigenvector form |
 | `src/cbexact.blood` | Scalar port of CB-SPMP's exact projection core |
 | `src/cbanalog.blood` | Port of CB-SPMP's analog VCO core: reset time, threshold jitter, thru-zero mismatch, windowed sync |
 | `src/cbinput.blood` | Port of CB-SPMP's band-limited sampled input and its control laws |

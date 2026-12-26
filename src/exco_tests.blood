@@ -248,13 +248,17 @@ test "without edges hearing a line is the plain tick, taken in shorter steps" {
         e.add_line(last, x)
         last = x
         assert std.f64.abs(a.tick(c, x, ctl) - b.hear(c, e, ctl)) < 1.0e-5
-        if n > 0 { assert b.steps == 2 }
+        // two steps for the poles, and twice that because the band-pass is heard with one
+        // low-pass or none behind it
+        if n > 0 { assert b.steps == 4 }
     }
 }
 
 test "a fast pole is followed in as many steps as it needs" {
-    // A pole at 2 radians a tick turns eight allowances of a quarter radian: nine steps, and the
-    // step response is exact; one step for the whole tick is off in the fourth place.
+    // A pole at 2 radians a tick turns eight allowances of a quarter radian. It is heard with
+    // nothing else behind it, so the steps are half as long again: seventeen, which the rule for
+    // many steps makes twenty-four. The step response is exact; one step for the whole tick is
+    // off in the fourth place.
     let c = linear_circuit()
     let f = filter([LOW, THROUGH, THROUGH, THROUGH])
     let ctl = Controls { pole: [2.0; 4], resonance: 0.0, mix: LOW_PASS_24 }
@@ -265,19 +269,17 @@ test "a fast pole is followed in as many steps as it needs" {
     let e = excitation()
     e.add_line(1.0, 1.0)
     let y = f.hear(c, e, ctl)
-    assert f.steps == 9
+    assert f.steps == 24
     assert std.f64.abs(y - (1.0 - std.f64.exp(-2.0))) < 2.0e-9
     let rough = std.f64.abs(coarse.tick(c, 1.0, ctl) - (1.0 - std.f64.exp(-2.0)))
     assert rough > 1.0e-7
-    // A wider allowance would take three steps, but they would not be accurate enough: the
-    // check has measured what this filter needs and the pace follows it. With the check off
-    // the three stand.
+    // A wider allowance takes five steps, with the check and without it.
     f.set_max_angle(1.0)
     let _ = f.hear(c, e, ctl)
-    assert f.steps > 3
+    assert f.steps == 5
     f.set_max_error(1.0e301)
     let _ = f.hear(c, e, ctl)
-    assert f.steps == 3 && f.halved == 0
+    assert f.steps == 5 && f.halved == 0
 }
 
 test "a hot, fast, resonant filter stays finite however hard the steps are" {

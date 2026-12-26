@@ -1,0 +1,114 @@
+// What EXCO puts behind the filter and at the way out: a stage that shapes the output while it
+// is still in continuous time, a saturating VCA as one such stage, and the half-band filter
+// that takes two samples per host sample down to one. Ports of src/stage.rs and
+// src/halfband.rs of github.com/zerosize-audio/exco. No module uses them yet.
+namespace spacelab.exco
+
+/// A saturating voltage-controlled amplifier: a transistor pair whose current the gain scales,
+/// then an output that runs out of voltage. The gain moves in straight lines.
+@repr(C)
+@derive(Copy)
+pub struct Vca {
+    per_input: f64
+    input_over_output: f64
+    output_ceiling: f64
+    offset: f64
+    tanh_offset: f64
+    from: f64
+    to: f64
+}
+
+/// A closed amplifier. `input_ceiling` is the range of its transistor pair, `output_ceiling`
+/// that of its output, and `offset` the pair's mismatch in units of its range. A range of 1e6
+/// or more stands for one that no signal gets near.
+pub fn vca(input_ceiling: f64, output_ceiling: f64, offset: f64) -> Vca {
+    let ic = std.f64.min(input_ceiling, 1.0e6)
+    let oc = std.f64.min(output_ceiling, 1.0e6)
+    Vca { per_input: 1.0 / ic, input_over_output: ic / oc, output_ceiling: oc, offset: offset,
+          tanh_offset: if offset == 0.0 { 0.0 } else { tanh(offset) }, from: 0.0, to: 0.0 }
+}
+
+/// Moves the gain in a straight line to `gain` over the coming tick. Call it once per tick.
+pub fn Vca.ramp_to(mut a: Vca, gain: f64) {
+    a.from = a.to
+    a.to = gain
+}
+
+/// Jumps to `gain`: the coming ramp starts there.
+pub fn Vca.jump_to(mut a: Vca, gain: f64) {
+    a.from = gain
+    a.to = gain
+}
+
+/// The amplifier's output for the filter's output `y` at `time`, which runs from 0 to 1 across
+/// the tick.
+@inline pub fn Vca.apply(a: Vca, time: f64, y: f64) -> f64 {
+    let pair = tanh(y * a.per_input + a.offset) - a.tanh_offset
+    let gain = a.from + time * (a.to - a.from)
+    tanh(pair * gain * a.input_over_output) * a.output_ceiling
+}
+
+/// A tick of the filter with a VCA behind it.
+pub fn Filter.walk_vca(mut f: Filter, c: Circuit, e: Excitation, ctl: Controls, mut m: [f64; 16], a: Vca) {
+    f.walk_through(c, e, ctl, mut m, { (t: f64, y: f64) -> f64 => a.apply(t, y) })
+}
+
+// ---- from two samples per host sample to one ------------------------------------------------
+
+/// Coefficients on one side of the centre that are not zero.
+const PAIRS: u64 = 40
+/// Slots of the delay lines: a power of two above twice that.
+const SLOTS: u64 = 128
+
+/// Halves the sample rate: a linear-phase half-band filter of 159 coefficients. At a host rate
+/// of 48 kHz it is flat to 20 kHz, and what would fold back below 20 kHz is 190 dB down.
+@repr(C)
+@derive(Copy)
+pub struct Halfband {
+    taps: [f64; 40]
+    older: [f64; 128]   // the older sample of each pair, of which only the one at the centre counts
+    newer: [f64; 128]
+    pos: u64
+}
+
+/// Its delay in host samples, counted from the newer sample of a pair.
+pub const HALFBAND_DELAY: f64 = 39.5
+
+pub fn halfband() -> Halfband {
+    let h = Halfband { taps: [0.0; 40], older: [0.0; 128], newer: [0.0; 128], pos: 0 }
+    let beta = 20.5
+    let reach = 2.0 * PAIRS.to_f64()
+    let i0 = spacelab.cbspmp.bessel_i0(beta)
+    let sum: f64 = 0.0
+    for i in 0..PAIRS {
+        let x = 2.0 * i.to_f64() + 1.0
+        let ratio = x / reach
+        let window = spacelab.cbspmp.bessel_i0(beta * std.f64.sqrt(1.0 - ratio * ratio)) / i0
+        h.taps[i] = std.f64.sin(std.f64.PI * x / 2.0) / (std.f64.PI * x) * window
+        sum += h.taps[i]
+    }
+    for i in 0..PAIRS { h.taps[i] = h.taps[i] * 0.25 / sum }
+    h
+}
+
+/// Forgets the past.
+pub fn Halfband.reset(mut h: Halfband) {
+    h.older = [0.0; 128]
+    h.newer = [0.0; 128]
+}
+
+/// Takes the two samples of one host sample and returns the one at the host's rate.
+pub fn Halfband.push(mut h: Halfband, older: f64, newer: f64) -> f64 {
+    let mask = SLOTS - 1
+    h.pos = (h.pos + 1) & mask
+    h.older[h.pos] = older
+    h.newer[h.pos] = newer
+    // The centre is the older sample of `PAIRS - 1` pairs ago. The newer samples lie at odd
+    // distances to both sides of it.
+    let centre = h.pos + SLOTS + 1 - PAIRS
+    let sum: f64 = 0.0
+    for i in 0..PAIRS {
+        sum += h.taps[i] * (h.newer[(centre + i) & mask] + h.newer[(centre - 1 - i) & mask])
+    }
+    0.5 * h.older[centre & mask] + sum
+}
