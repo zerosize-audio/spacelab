@@ -35,5 +35,5 @@ for n in range(1, 218):
 at = np.argmax(np.where(mask, S3, 0)); floor = 20 * np.log10(S3[at] / hb.max())
 check('aliasing floor at full fold', floor < -80, 'strongest component between the harmonics, below 20 kHz: %.1f dB below the strongest harmonic, at %.0f Hz' % (-floor, at * sr / len(b)))
 ra, rb = np.sqrt(np.mean(a * a)), np.sqrt(np.mean(b * b))
-check('level compensation', abs(20 * np.log10(rb / ra)) < 6.0, 'full fold is %+.1f dB against the sine (both through the gate filter)' % (20 * np.log10(rb / ra)))
+check('full fold against the sine', abs(20 * np.log10(rb / ra)) < 6.0, 'full fold is %+.1f dB against the sine (both through the gate filter)' % (20 * np.log10(rb / ra)))
 print('RESULT', 'ok' if not fails else '%d failed' % fails); sys.exit(1 if fails else 0)

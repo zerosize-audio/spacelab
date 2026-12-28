@@ -1075,9 +1075,57 @@ fn helix_stretch(mut w: spacelab.b259.Wave, shape: f64, ua: f64, ub: f64, pa: f6
     w.end = to
 }
 
+/// Two voices' principal oscillators are stepped side by side, in the two lanes of a vector
+/// (`spacelab.b259.twin`): on the one machine timed a voice then costs 0.62 to 0.77 of what it
+/// costs alone. `false` runs every voice on the scalar oscillator, which is also what a voice
+/// without a partner runs on.
+pub const HELIX_IN_LANES: bool = true
+
+/// What HELIX's modulation oscillator and controls come to for one tick of the principal
+/// oscillator.
+@repr(C)
+@derive(Copy)
+struct HelixDrive {
+    k: spacelab.b259.Knobs
+    wave: spacelab.b259.Wave
+    m_wave: f64     // the modulation wave at its jack, -1 to 1
+    m_sine: f64
+}
+
 /// HELIX: the modulation oscillator, and the 259's principal oscillator that it bends three ways.
 @inline
 fn helix(mut v: Voice, s: Shared) {
+    let d = helix_drive(mut v, s)
+    let out = v.hx.tick(s.b259, s.proj, d.k, d.wave)
+    helix_out(mut v, d, out)
+}
+
+/// HELIX for two voices, their principal oscillators in lanes.
+fn Engine.helix_pair(mut e: Engine, a: u64, b: u64) {
+    let da = helix_drive(mut e.voices[a], e.shared)
+    let db = helix_drive(mut e.voices[b], e.shared)
+    let ja = e.voices[a].hx.begin(e.shared.b259, da.k, da.wave.start, da.wave.end)
+    let jb = e.voices[b].hx.begin(e.shared.b259, db.k, db.wave.start, db.wave.end)
+    let t = spacelab.b259.twin(e.shared.b259, e.voices[a].hx, e.voices[b].hx, [ja, jb], [da.k.want_sine, db.k.want_sine], da.wave, db.wave)
+    let oa = e.voices[a].hx.end(e.shared.proj, t, 0, da.k.want_sine)
+    let ob = e.voices[b].hx.end(e.shared.proj, t, 1, db.k.want_sine)
+    helix_out(mut e.voices[a], da, oa)
+    helix_out(mut e.voices[b], db, ob)
+}
+
+/// The jacks' values from a tick of the principal oscillator.
+@inline fn helix_out(mut v: Voice, d: HelixDrive, out: spacelab.b259.Out) {
+    v.hx_p = v.hx.st.phi
+    v.out[O_HELIX_MOD_SINE] = 5.0 * d.m_sine
+    v.out[O_HELIX_MOD_WAVE] = 5.0 * d.m_wave
+    v.out[O_HELIX_MOD_CV_OUT] = 5.0 + 5.0 * d.m_wave
+    v.out[O_HELIX_MAIN_SINE] = HELIX_SINE_GAIN * out.sine
+    v.out[O_HELIX_MAIN_WAVE] = out.fin
+}
+
+/// HELIX up to its principal oscillator: the pitches, the modulation oscillator's tick, and the
+/// controls and the wave the principal oscillator is run with.
+fn helix_drive(mut v: Voice, s: Shared) -> HelixDrive {
     let notes = s.params[B_HELIX_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
     let cv_main = v.inp[I_HELIX_MAIN_CV] / 1.2 * bip(s.params[K_HELIX_MAIN_CV_AMT]) * 2.0
@@ -1207,13 +1255,7 @@ fn helix(mut v: Voice, s: Shared) {
     k.to_amp = s.params[B_HELIX_TO_AMP] > 0.5
     k.low = range == 0
     k.want_sine = s.used[O_HELIX_MAIN_SINE] > 0
-    let out = v.hx.tick(s.b259, s.proj, k, wave)
-    v.hx_p = v.hx.st.phi
-    v.out[O_HELIX_MOD_SINE] = 5.0 * m_sine
-    v.out[O_HELIX_MOD_WAVE] = 5.0 * m_wave
-    v.out[O_HELIX_MOD_CV_OUT] = 5.0 + 5.0 * m_wave
-    v.out[O_HELIX_MAIN_SINE] = HELIX_SINE_GAIN * out.sine
-    v.out[O_HELIX_MAIN_WAVE] = out.fin
+    HelixDrive { k: k, wave: wave, m_wave: m_wave, m_sine: m_sine }
 }
 
 @inline fn xorshift(x: u64) -> u64 {
@@ -2178,7 +2220,17 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
                 for vi in 0..limit_v {
                     if e.voices[vi].live == 1 { e.voices[vi].gather(e.shared, m) }
                 }
-                if m == 4 {
+                if m == 0 && HELIX_IN_LANES {
+                    for pair in 0..2 {
+                        let a = 2 * pair
+                        let b = a + 1
+                        let live_a = a < limit_v && e.voices[a].live == 1
+                        let live_b = b < limit_v && e.voices[b].live == 1
+                        if live_a && live_b { e.helix_pair(a, b) }
+                        else if live_a { helix(mut e.voices[a], e.shared) }
+                        else if live_b { helix(mut e.voices[b], e.shared) }
+                    }
+                } else if m == 4 {
                     for pair in 0..2 {
                         let a = 2 * pair
                         let b = a + 1

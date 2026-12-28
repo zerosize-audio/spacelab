@@ -171,3 +171,22 @@ test "cost: engine, helix() alone, a million ticks" {
         }
     }
 }
+
+test "cost: engine, helix() for a pair in lanes, a million ticks of the pair" {
+    provide { std.sys.Host } {
+        if asked() {
+            let e = blank()
+            e.init(48000.0)
+            e.shared.params[K_HELIX_TIMBRE] = 0.6
+            e.note_on(57.0, 0.9)
+            e.note_on(61.0, 0.9)
+            let _ = weigh(mut e, 2)
+            let sum: f64 = 0.0
+            for n in 0..1000000u64 {
+                e.helix_pair(0, 1)
+                sum = sum + e.voices[0].out[O_HELIX_MAIN_WAVE] + e.voices[1].out[O_HELIX_MAIN_WAVE]
+            }
+            assert sum == sum
+        }
+    }
+}

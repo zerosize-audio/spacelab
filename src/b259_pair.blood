@@ -1,0 +1,731 @@
+namespace spacelab.b259
+
+// Two voices of the 259 in the two lanes of a vector.
+//
+// A Runge-Kutta step of the voice is a chain of arithmetic in which each stage waits on the
+// one before, so two voices one after the other take twice as long as one, while two side by
+// side take hardly longer. `twin` is `Voice.tick` for a pair: the three stages inside each
+// step are worked for both voices at once (`eval2`), and everything that has a corner in it
+// stays per voice and scalar: the evaluation at a step's end, the search for corners, the
+// crossing of them, the projection.
+//
+// For the lanes to share their stages the two voices must share their steps. A step of the
+// pair ends where either voice has a corner or a jump, so each voice also stops at the other's
+// events. Every such stop is a step's end like any other, and the solution is the same to the
+// steps' own error (about 110 dB under the signal); it is not the same number for number as
+// the voice run alone, which takes other steps.
+//
+// The scalar voice (b259_voice.blood) is the reference, and what an odd voice out runs on.
+
+/// The state of two voices, one in each lane.
+@repr(C)
+@derive(Copy)
+struct State2 {
+    phi: simd<f64, 2>
+    u: simd<f64, 2>
+    q: simd<f64, 2>
+    dc: simd<f64, 2>
+    z: simd<f64, 2>
+    jdc: simd<f64, 2>
+    idc: simd<f64, 2>
+}
+
+/// `Feed` for two voices: what a stage needs of it.
+@repr(C)
+@derive(Copy)
+struct Feed2 {
+    w: simd<f64, 2>
+    jack: simd<f64, 2>
+    index: simd<f64, 2>
+    amp: simd<f64, 2>
+    off: simd<f64, 2>
+    h2: simd<f64, 2>
+    h3: simd<f64, 2>
+    mirrored: simd<f64, 2>
+    am: simd<f64, 2>
+    jack_r: simd<f64, 2>    // how fast those move: a step's end needs them
+    index_r: simd<f64, 2>
+    half_r: simd<f64, 2>
+    mirrored_r: simd<f64, 2>
+    am_r: simd<f64, 2>
+}
+
+/// `Eval` for two voices.
+@repr(C)
+@derive(Copy)
+struct Eval2 {
+    rate: State2
+    fin: simd<f64, 2>
+    sine: simd<f64, 2>
+    fin_r: simd<f64, 2>
+    sine_r: simd<f64, 2>
+    g: [simd<f64, 2>; 4]
+    gr: [simd<f64, 2>; 4]
+}
+
+/// What the regimes and the held controls of two voices come to, lane by lane. Each choice a
+/// regime makes in `eval` is here a number: the piece of a line to use, or a 1 or a 0 that
+/// keeps or drops a term. Multiplying by 1 and adding 0 change nothing, so a lane computes
+/// what the scalar voice computes.
+@repr(C)
+@derive(Copy)
+struct Reg2 {
+    base: simd<f64, 2>      // the triangle is `rise + (phi - base) * slope`
+    slope: simd<f64, 2>
+    rise: simd<f64, 2>
+    run: simd<f64, 2>       // 1 while the frequency is above zero
+    free: simd<f64, 2>      // 1 between the rails,
+    rail: simd<f64, 2>      // and the rail's voltage on one
+    piece: simd<f64, 2>     // the folder there
+    lift: simd<f64, 2>
+    open: simd<f64, 2>      // 1 inside the limiter,
+    limit: simd<f64, 2>     // and its voltage outside
+    saw: simd<f64, 2>       // the harmonics wave's gain on this stretch of the core
+    above: simd<f64, 2>     // 1 while the triangle is above zero: no mirror
+    below: simd<f64, 2>
+    cs: simd<f64, 2>
+    ch: simd<f64, 2>
+    ay: simd<f64, 2>
+    ah: simd<f64, 2>
+    coupled: simd<f64, 2>   // 1 unless the modulation oscillator is in LOW
+}
+
+@inline fn pair(a: f64, c: f64) -> simd<f64, 2> { std.simd.f64x2.from_array([a, c]) }
+
+@inline fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
+
+@inline fn tri_base(k: Slow, rg: Regime) -> f64 { if rg.seg == 0 { 0.0 } else if rg.seg == 3 { 1.0 } else { 0.5 * k.d } }
+@inline fn tri_slope(k: Slow, rg: Regime) -> f64 { if rg.seg == 0 || rg.seg == 3 { k.climb } else { k.drop } }
+@inline fn tri_rise(rg: Regime) -> f64 { if rg.seg == 0 || rg.seg == 3 { 0.0 } else { 1.0 } }
+@inline fn rail_at(rg: Regime) -> f64 { if rg.zone == 0 { -RAIL } else if rg.zone == 12 { RAIL } else { 0.0 } }
+@inline fn limit_at(rg: Regime) -> f64 { if rg.limit == 0 { -LIMIT } else if rg.limit == 2 { LIMIT } else { 0.0 } }
+@inline fn saw_at(rg: Regime) -> f64 { HARMONICS_SIGN * (if rg.seg == 0 || rg.seg == 3 { SAW_RISING } else { SAW_FALLING }) }
+
+fn reg2(b: Board, k0: Slow, r0: Regime, k1: Slow, r1: Regime) -> Reg2 {
+    Reg2 { base: pair(tri_base(k0, r0), tri_base(k1, r1)), slope: pair(tri_slope(k0, r0), tri_slope(k1, r1)), rise: pair(tri_rise(r0), tri_rise(r1)),
+        run: pair(flag(r0.run), flag(r1.run)),
+        free: pair(flag(r0.zone > 0 && r0.zone < 12), flag(r1.zone > 0 && r1.zone < 12)), rail: pair(rail_at(r0), rail_at(r1)),
+        piece: pair(b.piece[r0.zone], b.piece[r1.zone]), lift: pair(b.lift[r0.zone], b.lift[r1.zone]),
+        open: pair(flag(r0.limit == 1), flag(r1.limit == 1)), limit: pair(limit_at(r0), limit_at(r1)),
+        saw: pair(saw_at(r0), saw_at(r1)), above: pair(flag(r0.seg < 2), flag(r1.seg < 2)), below: pair(flag(r0.seg >= 2), flag(r1.seg >= 2)),
+        cs: pair(k0.cs, k1.cs), ch: pair(k0.ch, k1.ch), ay: pair(k0.ay, k1.ay), ah: pair(k0.ah, k1.ah),
+        coupled: pair(flag(!k0.low), flag(!k1.low)) }
+}
+
+@inline fn state2(a: State, c: State) -> State2 {
+    State2 { phi: pair(a.phi, c.phi), u: pair(a.u, c.u), q: pair(a.q, c.q), dc: pair(a.dc, c.dc), z: pair(a.z, c.z), jdc: pair(a.jdc, c.jdc), idc: pair(a.idc, c.idc) }
+}
+
+@inline fn lane_of(s: State2, i: u64) -> State {
+    State { phi: std.simd.f64x2.lane(s.phi, i), u: std.simd.f64x2.lane(s.u, i), q: std.simd.f64x2.lane(s.q, i), dc: std.simd.f64x2.lane(s.dc, i),
+        z: std.simd.f64x2.lane(s.z, i), jdc: std.simd.f64x2.lane(s.jdc, i), idc: std.simd.f64x2.lane(s.idc, i) }
+}
+
+@inline fn feed2(a: Feed, c: Feed) -> Feed2 {
+    Feed2 { w: pair(a.w, c.w), jack: pair(a.jack, c.jack), index: pair(a.index, c.index), amp: pair(a.amp, c.amp), off: pair(a.off, c.off),
+        h2: pair(a.h2, c.h2), h3: pair(a.h3, c.h3), mirrored: pair(a.mirrored, c.mirrored), am: pair(a.am, c.am),
+        jack_r: pair(a.jack_r, c.jack_r), index_r: pair(a.index_r, c.index_r), half_r: pair(a.half_r, c.half_r),
+        mirrored_r: pair(a.mirrored_r, c.mirrored_r), am_r: pair(a.am_r, c.am_r) }
+}
+
+@inline fn eval2_of(a: Eval, c: Eval) -> Eval2 {
+    Eval2 { rate: state2(a.rate, c.rate), fin: pair(a.fin, c.fin), sine: pair(a.sine, c.sine), fin_r: pair(a.fin_r, c.fin_r), sine_r: pair(a.sine_r, c.sine_r),
+        g: [pair(a.g[0], c.g[0]), pair(a.g[1], c.g[1]), pair(a.g[2], c.g[2]), pair(a.g[3], c.g[3])],
+        gr: [pair(a.gr[0], c.gr[0]), pair(a.gr[1], c.gr[1]), pair(a.gr[2], c.gr[2]), pair(a.gr[3], c.gr[3])] }
+}
+
+@inline fn eval_lane(e: Eval2, i: u64) -> Eval {
+    Eval { rate: lane_of(e.rate, i), fin: std.simd.f64x2.lane(e.fin, i), sine: std.simd.f64x2.lane(e.sine, i),
+        fin_r: std.simd.f64x2.lane(e.fin_r, i), sine_r: std.simd.f64x2.lane(e.sine_r, i),
+        g: [std.simd.f64x2.lane(e.g[0], i), std.simd.f64x2.lane(e.g[1], i), std.simd.f64x2.lane(e.g[2], i), std.simd.f64x2.lane(e.g[3], i)],
+        gr: [std.simd.f64x2.lane(e.gr[0], i), std.simd.f64x2.lane(e.gr[1], i), std.simd.f64x2.lane(e.gr[2], i), std.simd.f64x2.lane(e.gr[3], i)] }
+}
+
+@inline fn step2(s: State2, r: State2, h: simd<f64, 2>) -> State2 {
+    State2 { phi: s.phi + h * r.phi, u: s.u + h * r.u, q: s.q + h * r.q, dc: s.dc + h * r.dc, z: s.z + h * r.z, jdc: s.jdc + h * r.jdc, idc: s.idc + h * r.idc }
+}
+
+/// `unit` in both lanes: the same series, term for term.
+@inline fn unit2(tri: simd<f64, 2>) -> simd<f64, 2> {
+    let y = std.simd.f64x2.splat(0.5 * std.f64.PI) * tri
+    let z = y * y
+    let z2 = z * z
+    let z4 = z2 * z2
+    let a = std.simd.f64x2.splat(1.0) - z * std.simd.f64x2.splat(1.0 / 6.0)
+    let b = std.simd.f64x2.splat(1.0 / 120.0) - z * std.simd.f64x2.splat(1.0 / 5040.0)
+    let c = std.simd.f64x2.splat(1.0 / 362880.0) - z * std.simd.f64x2.splat(1.0 / 39916800.0)
+    let d = std.simd.f64x2.splat(1.0 / 6227020800.0) - z * std.simd.f64x2.splat(1.0 / 1307674368000.0)
+    let e = std.simd.f64x2.splat(1.0 / 355687428096000.0) - z * std.simd.f64x2.splat(1.0 / 121645100408832000.0)
+    y * ((a + b * z2) + z4 * ((c + d * z2) + z4 * e))
+}
+
+/// The slopes of two voices' states at one instant, for a stage inside a step: `eval2` without
+/// its outputs, the same arithmetic line for line.
+@inline fn rates2(b: Board, g: Reg2, st: State2, f: Feed2) -> State2 {
+    let zero = std.simd.f64x2.splat(0.0)
+    let one = std.simd.f64x2.splat(1.0)
+    let two = std.simd.f64x2.splat(2.0)
+    let kfm = std.simd.f64x2.splat(b.kfm)
+    let ka = std.simd.f64x2.splat(b.ka)
+    let jdc_r = kfm * (f.jack - st.jdc)
+    let idc_r = kfm * (f.index - st.idc) * g.coupled
+    let r = one + f.jack - st.jdc + (f.index - st.idc * g.coupled)
+    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.max(r, zero) * g.run } else { f.w * r }
+    let tri = std.simd.f64x2.clamp(g.rise + (st.phi - g.base) * g.slope, -1.0, 1.0)
+    let p = unit2(tri)
+    let p2 = p * p
+    let s = std.simd.f64x2.splat(SINE) * (p + std.simd.f64x2.splat(SINE_H2) * (one - two * p2))
+    let v = std.simd.f64x2.splat(A_SINE) * (p + f.h2 * (one - two * p2) + f.h3 * p * (std.simd.f64x2.splat(3.0) - std.simd.f64x2.splat(4.0) * p2))
+    let u_r = ka * (f.amp * v + f.off - st.u)
+    let x = (v + st.u) * g.free + g.rail
+    let folded = g.piece * x + g.lift
+    let bypass = std.simd.f64x2.splat(BYPASS)
+    let q_r = std.simd.f64x2.splat(b.kf) * (folded - bypass * x - st.q)
+    let y = bypass * x + st.q
+    let dc_r = std.simd.f64x2.splat(b.kc) * (y - st.dc)
+    let yl = (y - st.dc) * g.open + g.limit
+    let dead = pair(b.dz.at(std.simd.f64x2.lane(tri, 0)), b.dz.at(std.simd.f64x2.lane(tri, 1)))
+    let h = g.saw * dead * (g.above + g.below * f.mirrored)
+    let hp = g.cs * s + g.ch * h
+    let mix = g.ay * yl + g.ah * hp
+    let am = mix * f.am
+    let z_r = ka * (std.simd.f64x2.splat(OUT_MIX) * mix + std.simd.f64x2.splat(OUT_AM) * am - st.z)
+    State2 { phi: speed, u: u_r, q: q_r, dc: dc_r, z: z_r, jdc: jdc_r, idc: idc_r }
+}
+
+/// Two voices at one instant, with their outputs and how fast everything moves: `eval` in full,
+/// in the same order of arithmetic, in both lanes.
+fn eval2(b: Board, g: Reg2, st: State2, f: Feed2) -> Eval2 {
+    let zero = std.simd.f64x2.splat(0.0)
+    let one = std.simd.f64x2.splat(1.0)
+    let two = std.simd.f64x2.splat(2.0)
+    let kfm = std.simd.f64x2.splat(b.kfm)
+    let ka = std.simd.f64x2.splat(b.ka)
+    // the frequency
+    let jdc_r = kfm * (f.jack - st.jdc)
+    let idc_r = kfm * (f.index - st.idc) * g.coupled
+    let r = one + f.jack - st.jdc + (f.index - st.idc * g.coupled)
+    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.max(r, zero) * g.run } else { f.w * r }
+    // the core and the sine
+    let tri_raw = g.rise + (st.phi - g.base) * g.slope
+    let tri = std.simd.f64x2.clamp(tri_raw, -1.0, 1.0)
+    let p = unit2(tri)
+    let p2 = p * p
+    let s = std.simd.f64x2.splat(SINE) * (p + std.simd.f64x2.splat(SINE_H2) * (one - two * p2))
+    // the folder's amplifier
+    let v = std.simd.f64x2.splat(A_SINE) * (p + f.h2 * (one - two * p2) + f.h3 * p * (std.simd.f64x2.splat(3.0) - std.simd.f64x2.splat(4.0) * p2))
+    let u_r = ka * (f.amp * v + f.off - st.u)
+    let xr = v + st.u
+    let x = xr * g.free + g.rail
+    // the folder and its filter
+    let folded = g.piece * x + g.lift
+    let bypass = std.simd.f64x2.splat(BYPASS)
+    let q_r = std.simd.f64x2.splat(b.kf) * (folded - bypass * x - st.q)
+    let y = bypass * x + st.q
+    let dc_r = std.simd.f64x2.splat(b.kc) * (y - st.dc)
+    let yd = y - st.dc
+    let yl = yd * g.open + g.limit
+    // the harmonics path: the table is read a lane at a time
+    let tri0 = std.simd.f64x2.lane(tri, 0)
+    let tri1 = std.simd.f64x2.lane(tri, 1)
+    let dead = pair(b.dz.at(tri0), b.dz.at(tri1))
+    let mirrored = g.above + g.below * f.mirrored
+    let h = g.saw * dead * mirrored
+    let hp = g.cs * s + g.ch * h
+    // HIGH ORDER, AM and the output stage
+    let mix = g.ay * yl + g.ah * hp
+    let am = mix * f.am
+    let z_r = ka * (std.simd.f64x2.splat(OUT_MIX) * mix + std.simd.f64x2.splat(OUT_AM) * am - st.z)
+    let makeup = std.simd.f64x2.splat(MAKEUP)
+    let e = Eval2 { rate: State2 { phi: speed, u: u_r, q: q_r, dc: dc_r, z: z_r, jdc: jdc_r, idc: idc_r },
+        fin: makeup * (st.z + am), sine: s, fin_r: zero, sine_r: zero, g: [st.phi, xr, r, yd], gr: [zero; 4] }
+    // how fast each of those moves
+    let unclamped = pair(flag(std.simd.f64x2.lane(tri_raw, 0) == tri0), flag(std.simd.f64x2.lane(tri_raw, 1) == tri1))
+    let tri_r = g.slope * speed * unclamped
+    let p_r = std.simd.f64x2.splat(QUARTER) * std.simd.f64x2.sqrt(std.simd.f64x2.max(one - p2, zero)) * tri_r
+    let s_r = std.simd.f64x2.splat(SINE) * (one - std.simd.f64x2.splat(4.0 * SINE_H2) * p) * p_r
+    let v_p = std.simd.f64x2.splat(A_SINE) * (one - std.simd.f64x2.splat(4.0) * f.h2 * p + f.h3 * (std.simd.f64x2.splat(3.0) - std.simd.f64x2.splat(12.0) * p2))
+    let v_half = std.simd.f64x2.splat(A_SINE) * (std.simd.f64x2.splat(JFET_H2) * (one - two * p2) + std.simd.f64x2.splat(JFET_H3) * p * (std.simd.f64x2.splat(3.0) - std.simd.f64x2.splat(4.0) * p2))
+    let xr_r = v_p * p_r + v_half * f.half_r + u_r
+    let x_r = xr_r * g.free
+    let yd_r = bypass * x_r + q_r - dc_r
+    e.sine_r = s_r
+    e.gr = [speed, xr_r, f.jack_r - jdc_r + f.index_r - idc_r, yd_r]
+    let any_am = std.simd.f64x2.lane(f.am, 0) != 0.0 || std.simd.f64x2.lane(f.am, 1) != 0.0 || std.simd.f64x2.lane(f.am_r, 0) != 0.0 || std.simd.f64x2.lane(f.am_r, 1) != 0.0
+    if any_am {
+        // AM passes the mix straight to the output; in a lane without it the added terms are zero
+        let yl_r = yd_r * g.open
+        let steep = pair(b.dz.slope_at(tri0), b.dz.slope_at(tri1))
+        let h_r = g.saw * (steep * tri_r * mirrored + dead * (g.below * f.mirrored_r))
+        let mix_r = g.ay * yl_r + g.ah * (g.cs * s_r + g.ch * h_r)
+        e.fin_r = makeup * (z_r + mix_r * f.am + mix * f.am_r)
+    } else {
+        e.fin_r = makeup * z_r
+    }
+    e
+}
+
+/// Whether neither voice can meet a corner inside a step of length `h`: every one of the four
+/// quantities' cubics, in both lanes, lies inside the hull of its control points and under its
+/// bounds. Most steps are like that, and this is all they cost.
+@inline fn calm(e0: Eval2, e1: Eval2, lo: [simd<f64, 2>; 4], hi: [simd<f64, 2>; 4], h: f64) -> bool {
+    let three = std.simd.f64x2.splat(3.0)
+    let step = std.simd.f64x2.splat(h)
+    let worst = std.simd.f64x2.splat(-1.0)
+    for i in 0..4u64 {
+        let d0 = step * e0.gr[i]
+        let d1 = step * e1.gr[i]
+        let a0 = e0.g[i] - hi[i]
+        let a1 = e1.g[i] - hi[i]
+        let c0 = lo[i] - e0.g[i]
+        let c1 = lo[i] - e1.g[i]
+        let up = std.simd.f64x2.max(std.simd.f64x2.max(a0, a1), std.simd.f64x2.max(three * a0 + d0, three * a1 - d1))
+        let down = std.simd.f64x2.max(std.simd.f64x2.max(c0, c1), std.simd.f64x2.max(three * c0 - d0, three * c1 + d1))
+        worst = std.simd.f64x2.max(worst, std.simd.f64x2.max(up, down))
+    }
+    std.simd.f64x2.reduce_max(worst) <= 0.0
+}
+
+/// What a tick of a pair leaves for each voice to take up (`Voice.end`).
+@repr(C)
+@derive(Copy)
+pub struct Twin {
+    st: [State; 2]
+    rg: [Regime; 2]
+    last: [Jacks; 2]
+    mf: [f64; 32]           // FINAL's moments, sixteen a voice
+    ms: [f64; 32]           // the sine's
+    fin_now: [f64; 2]
+    sine_now: [f64; 2]
+    te: [f64; 2]
+    turned: [f64; 2]
+    speed_was: [f64; 2]
+    speed: [f64; 2]
+    events: [u64; 2]
+    steps: u64              // steps the pair took, each for both voices
+    hurried: bool
+}
+
+/// The stretch of a tick a voice's modulation wave is on.
+@repr(C)
+@derive(Copy)
+struct Stretch {
+    at: u64         // which one
+    most: u64       // the last one
+    ta: f64
+    tb: f64
+    ma: f64
+    mb: f64
+}
+
+/// Stretch `at` of `wave`, for a voice that stands at `t`.
+fn stretch(wave: Wave, at: u64, t: f64) -> Stretch {
+    let most = if wave.n < WAVE_MOST { wave.n } else { WAVE_MOST }
+    let ta = if at == 0 { 0.0 } else { std.f64.clamp(wave.at[at - 1], t, 1.0) }
+    Stretch { at: at, most: most, ta: ta, tb: if at == most { 1.0 } else { std.f64.clamp(wave.at[at], ta, 1.0) },
+        ma: if at == 0 { wave.start } else { wave.after[at - 1] }, mb: if at == most { wave.end } else { wave.before[at] } }
+}
+
+/// The first corner a voice meets inside a step of length `h`, as a share of it, and which of
+/// the four; 2 and 4 when it meets none. `skip` is one not to look at.
+fn soonest(e0: Eval, e1: Eval, lo: [f64; 4], hi: [f64; 4], h: f64, skip: u64) -> (f64, u64) {
+    let first: f64 = 2.0
+    let which: u64 = 4
+    for i in 0..4u64 {
+        if i != skip {
+            let d0 = h * e0.gr[i]
+            let d1 = h * e1.gr[i]
+            let up = if stays_below(e0.g[i] - hi[i], d0, e1.g[i] - hi[i], d1) { 2.0 } else { first_rise(e0.g[i] - hi[i], d0, e1.g[i] - hi[i], d1) }
+            let down = if stays_below(lo[i] - e0.g[i], -d0, lo[i] - e1.g[i], -d1) { 2.0 } else { first_rise(lo[i] - e0.g[i], -d0, lo[i] - e1.g[i], -d1) }
+            let near = std.f64.min(up, down)
+            if near < first {
+                first = near
+                which = i
+            }
+        }
+    }
+    (first, which)
+}
+
+/// Takes a voice across every corner a step ended on: `fired` is the one the step was cut short
+/// for, 4 for none. Another counts only if the step itself went out past it: a voice that
+/// crossed a hair early stands a hair outside its new bounds, and must not be sent back by a
+/// step of no length that the other voice asked for. Returns how many it crossed.
+fn cross(mut st: State, mut rg: Regime, e0: Eval, e1: Eval, lo: [f64; 4], hi: [f64; 4], fired: u64, hurry: bool) -> u64 {
+    let crossed: u64 = 0
+    for i in 0..4u64 {
+        let over = e1.g[i] > hi[i] && e1.g[i] > e0.g[i]
+        let under = e1.g[i] < lo[i] && e1.g[i] < e0.g[i]
+        if i == fired || ((over || under) && !hurry) {
+            let upward = if over { true } else if under { false } else { hi[i] - e1.g[i] < e1.g[i] - lo[i] }
+            crossed = crossed + 1
+            if i == 0 {
+                if upward {
+                    st.phi = if rg.seg == 3 { 0.0 } else { hi[0] }
+                    rg.seg = (rg.seg + 1) % 4
+                } else {
+                    st.phi = if rg.seg == 0 { 1.0 } else { lo[0] }
+                    rg.seg = (rg.seg + 3) % 4
+                }
+            } else if i == 1 {
+                if upward {
+                    if rg.zone < 12 { rg.zone = rg.zone + 1 }
+                } else {
+                    if rg.zone > 0 { rg.zone = rg.zone - 1 }
+                }
+            } else if i == 2 {
+                rg.run = upward
+            } else {
+                if upward {
+                    if rg.limit < 2 { rg.limit = rg.limit + 1 }
+                } else {
+                    if rg.limit > 0 { rg.limit = rg.limit - 1 }
+                }
+            }
+        }
+    }
+    crossed
+}
+
+/// One tick of two voices, after each has had its `Voice.begin`: `ends` is what those returned,
+/// `want_sine` whether each voice's sine is projected, `wave0` and `wave1` their modulation
+/// waves. Each voice then takes its part with `Voice.end`.
+///
+/// The state, the feeds and the last evaluation are kept in lanes. A step in which neither
+/// voice can meet a corner (`calm`) never leaves them; only a step that may meet one is taken
+/// apart into the two voices, searched and crossed as the scalar voice does it.
+pub fn twin(b: Board, v0: Voice, v1: Voice, ends: [Jacks; 2], want_sine: [bool; 2], wave0: Wave, wave1: Wave) -> Twin {
+    let from: [Jacks; 2] = [v0.last, v1.last]
+    let slow: [Slow; 2] = [v0.slow, v1.slow]
+    let st: [State; 2] = [v0.st, v1.st]
+    let rg: [Regime; 2] = [v0.rg, v1.rg]
+    let lo0: [f64; 4] = [0.0; 4]
+    let hi0: [f64; 4] = [0.0; 4]
+    let lo1: [f64; 4] = [0.0; 4]
+    let hi1: [f64; 4] = [0.0; 4]
+    bounds(b, slow[0], rg[0], mut lo0, mut hi0)
+    bounds(b, slow[1], rg[1], mut lo1, mut hi1)
+    let g = reg2(b, slow[0], rg[0], slow[1], rg[1])
+    let lo2: [simd<f64, 2>; 4] = [pair(lo0[0], lo1[0]), pair(lo0[1], lo1[1]), pair(lo0[2], lo1[2]), pair(lo0[3], lo1[3])]
+    let hi2: [simd<f64, 2>; 4] = [pair(hi0[0], hi1[0]), pair(hi0[1], hi1[1]), pair(hi0[2], hi1[2]), pair(hi0[3], hi1[3])]
+
+    let out = Twin { st: st, rg: rg, last: ends, mf: [0.0; 32], ms: [0.0; 32], fin_now: [0.0; 2], sine_now: [0.0; 2], te: [0.0; 2],
+        turned: [0.0; 2], speed_was: [0.0; 2], speed: [0.0; 2], events: [0; 2], steps: 0, hurried: false }
+    let mf0: [f64; 16] = [0.0; 16]
+    let mf1: [f64; 16] = [0.0; 16]
+    let ms0: [f64; 16] = [0.0; 16]
+    let ms1: [f64; 16] = [0.0; 16]
+    let here: [f64; 64] = [0.0; 64]
+    let ended_f: [f64; 8] = [0.0; 8]        // four a voice
+    let ended_s: [f64; 8] = [0.0; 8]
+    let hurry = false
+
+    let t: f64 = 0.0
+    let place: u64 = 0
+    let on: [Stretch; 2] = [stretch(wave0, 0, 0.0), stretch(wave1, 0, 0.0)]
+    // while TIMBRE, SYMMETRY and the modulation wave stand still, the JFET does too
+    let still: [bool; 2] = [from[0].t == ends[0].t && from[0].s == ends[0].s && on[0].ma == on[0].mb, from[1].t == ends[1].t && from[1].s == ends[1].s && on[1].ma == on[1].mb]
+    // each voice's feed where the last step ended; for a voice that stands still its pitch and
+    // FM jack are those of some earlier step, and are set afresh wherever it is used
+    let f0: [Feed; 2] = [feed(slow[0], jacks_at(from[0], ends[0], 0.0, on[0].ta, on[0].tb, on[0].ma, on[0].mb)), feed(slow[1], jacks_at(from[1], ends[1], 0.0, on[1].ta, on[1].tb, on[1].ma, on[1].mb))]
+    let e0: [Eval; 2] = [eval(b, slow[0], st[0], rg[0], f0[0], true), eval(b, slow[1], st[1], rg[1], f0[1], true)]
+    out.speed_was = [e0[0].rate.phi, e0[1].rate.phi]
+    // the same in lanes. `known` says that `st` and `e0` hold what the lanes hold.
+    let s2 = state2(st[0], st[1])
+    let e0v = eval2_of(e0[0], e0[1])
+    let f2 = feed2(f0[0], f0[1])
+    let known = true
+    let turned2 = std.simd.f64x2.splat(0.0)
+    // each voice's outputs and their slopes where the last step ended: FINAL, its slope, sine, its slope
+    let was: [f64; 8] = [e0[0].fin, e0[0].fin_r, e0[0].sine, e0[0].sine_r, e0[1].fin, e0[1].fin_r, e0[1].sine, e0[1].sine_r]
+    loop {
+        // a voice whose wave has a corner or a jump here goes on to its next stretch
+        for i in 0..2u64 {
+            let fresh = false
+            let jumped = false
+            loop {
+                if !(on[i].at < on[i].most && t >= on[i].tb) { break }
+                let wave = if i == 0 { wave0 } else { wave1 }
+                if wave.after[on[i].at] != wave.before[on[i].at] { jumped = true }
+                on[i] = stretch(wave, on[i].at + 1, t)
+                fresh = true
+            }
+            if fresh {
+                if !known {
+                    st = [lane_of(s2, 0), lane_of(s2, 1)]
+                    e0 = [eval_lane(e0v, 0), eval_lane(e0v, 1)]
+                    known = true
+                }
+                still[i] = from[i].t == ends[i].t && from[i].s == ends[i].s && on[i].ma == on[i].mb
+                f0[i] = feed(slow[i], jacks_at(from[i], ends[i], t, on[i].ta, on[i].tb, on[i].ma, on[i].mb))
+                let other = 1 - i
+                if still[other] {
+                    f0[other].w = from[other].w + (ends[other].w - from[other].w) * t
+                    f0[other].jack = JACK_GAIN * (from[other].fm + (ends[other].fm - from[other].fm) * t)
+                }
+                if jumped {
+                    // the wave jumped: what it bends may have landed past a corner
+                    rg[i] = rejoin(b, slow[i], st[i], rg[i], f0[i])
+                    if i == 0 { bounds(b, slow[0], rg[0], mut lo0, mut hi0) } else { bounds(b, slow[1], rg[1], mut lo1, mut hi1) }
+                    g = reg2(b, slow[0], rg[0], slow[1], rg[1])
+                    for n in 0..4u64 {
+                        lo2[n] = pair(lo0[n], lo1[n])
+                        hi2[n] = pair(hi0[n], hi1[n])
+                    }
+                }
+                e0[i] = eval(b, slow[i], st[i], rg[i], f0[i], true)
+                e0v = eval2_of(e0[0], e0[1])
+                f2 = feed2(f0[0], f0[1])
+                was[4 * i] = e0[i].fin
+                was[4 * i + 1] = e0[i].fin_r
+                was[4 * i + 2] = e0[i].sine
+                was[4 * i + 3] = e0[i].sine_r
+            }
+        }
+        if t >= 1.0 { break }
+        // to the next step's end, or the end of either voice's stretch
+        let stop = std.f64.min(on[0].tb, on[1].tb)
+        let next = std.f64.floor(t * STEPS.to_f64() + 1.0 + 1.0e-9)
+        let goal = std.f64.min(next / STEPS.to_f64(), stop)
+        if goal <= t { break }
+        let goal_place = if goal < stop || stop == 1.0 { std.f64.min(next, (STEPS + 1).to_f64()).to_u64() } else { STEPS + 1 }
+        let h = goal - t
+        let cut = false
+        let fired_voice: u64 = 2            // the voice and the corner this step was cut short for
+        let fired: u64 = 4
+        let e1 = e0
+        let st1 = st
+        let far = f0
+        let tries: u64 = 0
+        let k1 = e0v.rate
+        let e1v = e0v
+        let end2 = s2
+        let far2 = f2
+        let both_still = still[0] && still[1]
+        let quiet = false
+        loop {
+            // one Runge-Kutta step of order four: the stages for both voices at once
+            let mid = f0
+            for i in 0..2u64 {
+                if still[i] {
+                    mid[i].w = from[i].w + (ends[i].w - from[i].w) * (t + 0.5 * h)
+                    mid[i].jack = JACK_GAIN * (from[i].fm + (ends[i].fm - from[i].fm) * (t + 0.5 * h))
+                    far[i].w = from[i].w + (ends[i].w - from[i].w) * (t + h)
+                    far[i].jack = JACK_GAIN * (from[i].fm + (ends[i].fm - from[i].fm) * (t + h))
+                } else {
+                    mid[i] = feed(slow[i], jacks_at(from[i], ends[i], t + 0.5 * h, on[i].ta, on[i].tb, on[i].ma, on[i].mb))
+                    far[i] = feed(slow[i], jacks_at(from[i], ends[i], t + h, on[i].ta, on[i].tb, on[i].ma, on[i].mb))
+                }
+            }
+            // with both JFETs standing still only the pitch and the FM jack have moved
+            let mid2 = f2
+            far2 = f2
+            if both_still {
+                mid2.w = pair(mid[0].w, mid[1].w)
+                mid2.jack = pair(mid[0].jack, mid[1].jack)
+                far2.w = pair(far[0].w, far[1].w)
+                far2.jack = pair(far[0].jack, far[1].jack)
+            } else {
+                mid2 = feed2(mid[0], mid[1])
+                far2 = feed2(far[0], far[1])
+            }
+            let half = std.simd.f64x2.splat(0.5 * h)
+            let whole = std.simd.f64x2.splat(h)
+            let k2 = rates2(b, g, step2(s2, k1, half), mid2)
+            let k3 = rates2(b, g, step2(s2, k2, half), mid2)
+            let k4 = rates2(b, g, step2(s2, k3, whole), far2)
+            let sixth = std.simd.f64x2.splat(h / 6.0)
+            let two = std.simd.f64x2.splat(2.0)
+            end2 = State2 { phi: s2.phi + sixth * (k1.phi + two * (k2.phi + k3.phi) + k4.phi),
+                u: s2.u + sixth * (k1.u + two * (k2.u + k3.u) + k4.u),
+                q: s2.q + sixth * (k1.q + two * (k2.q + k3.q) + k4.q),
+                dc: s2.dc + sixth * (k1.dc + two * (k2.dc + k3.dc) + k4.dc),
+                z: s2.z + sixth * (k1.z + two * (k2.z + k3.z) + k4.z),
+                jdc: s2.jdc + sixth * (k1.jdc + two * (k2.jdc + k3.jdc) + k4.jdc),
+                idc: s2.idc + sixth * (k1.idc + two * (k2.idc + k3.idc) + k4.idc) }
+            // the step's end, with what the corners are looked for on
+            e1v = eval2(b, g, end2, far2)
+            out.steps = out.steps + 1
+            if !hurry && fired == 4 && calm(e0v, e1v, lo2, hi2, h) {
+                quiet = true
+                break
+            }
+            // a corner may be near: take the pair apart
+            if !known {
+                st = [lane_of(s2, 0), lane_of(s2, 1)]
+                e0 = [eval_lane(e0v, 0), eval_lane(e0v, 1)]
+                known = true
+            }
+            st1 = [lane_of(end2, 0), lane_of(end2, 1)]
+            e1 = [eval_lane(e1v, 0), eval_lane(e1v, 1)]
+            if hurry { break }
+            // the first corner either voice meets inside the step
+            let (first0, which0) = soonest(e0[0], e1[0], lo0, hi0, h, if fired_voice == 0 { fired } else { 4 })
+            let (first1, which1) = soonest(e0[1], e1[1], lo1, hi1, h, if fired_voice == 1 { fired } else { 4 })
+            let first = std.f64.min(first0, first1)
+            let voice: u64 = if first0 <= first1 { 0 } else { 1 }
+            let which = if voice == 0 { which0 } else { which1 }
+            if which == 4 || first >= 1.0 - 1.0e-12 || tries >= 3 {
+                if which != 4 && fired == 4 {
+                    fired = which
+                    fired_voice = voice
+                }
+                break
+            }
+            // stop the step there, for both, and take it again
+            fired = which
+            fired_voice = voice
+            cut = true
+            h = h * first
+            goal_place = STEPS + 1
+            tries = tries + 1
+            if h <= 1.0e-13 {
+                h = 0.0
+                st1 = st
+                e1 = e0
+                far = f0
+                e1v = e0v
+                end2 = s2
+                far2 = f2
+                break
+            }
+        }
+        if out.steps >= STEPS_MOST { hurry = true }
+
+        // each voice's outputs over the step, as cubics, into its moments
+        if h > 0.0 {
+            for i in 0..2u64 {
+                let fin = std.simd.f64x2.lane(e1v.fin, i)
+                let fin_r = std.simd.f64x2.lane(e1v.fin_r, i)
+                let pf = piece(was[4 * i], was[4 * i + 1], fin, fin_r, h)
+                let c: [f64; 4] = [ended_f[4 * i] - pf.a[0], ended_f[4 * i + 1] - pf.a[1], ended_f[4 * i + 2] - pf.a[2], ended_f[4 * i + 3] - pf.a[3]]
+                if i == 0 { add_place(mut mf0, b, here, place, c) } else { add_place(mut mf1, b, here, place, c) }
+                for n in 0..4u64 { ended_f[4 * i + n] = pf.b[n] }
+                was[4 * i] = fin
+                was[4 * i + 1] = fin_r
+                if want_sine[i] {
+                    let sine = std.simd.f64x2.lane(e1v.sine, i)
+                    let sine_r = std.simd.f64x2.lane(e1v.sine_r, i)
+                    let ps = piece(was[4 * i + 2], was[4 * i + 3], sine, sine_r, h)
+                    let cs: [f64; 4] = [ended_s[4 * i] - ps.a[0], ended_s[4 * i + 1] - ps.a[1], ended_s[4 * i + 2] - ps.a[2], ended_s[4 * i + 3] - ps.a[3]]
+                    if i == 0 { add_place(mut ms0, b, here, place, cs) } else { add_place(mut ms1, b, here, place, cs) }
+                    for n in 0..4u64 { ended_s[4 * i + n] = ps.b[n] }
+                    was[4 * i + 2] = sine
+                    was[4 * i + 3] = sine_r
+                }
+            }
+            t = if cut { t + h } else { goal }
+            place = goal_place
+            if place > STEPS { antiderivatives(b.odd, 2.0 * t - 1.0, mut here) }
+        }
+        turned2 = turned2 + (end2.phi - s2.phi)
+
+        if quiet {
+            // no corner: the pair goes on as it is
+            s2 = end2
+            e0v = e1v
+            f2 = far2
+            for i in 0..2u64 { if !still[i] { f0[i] = far[i] } }
+            known = false
+        } else {
+            // each voice across the corners the step ended on
+            let moved = false
+            for i in 0..2u64 {
+                let now = st1[i]
+                let regime = rg[i]
+                let crossed = if i == 0 { cross(mut now, mut regime, e0[0], e1[0], lo0, hi0, if fired_voice == 0 { fired } else { 4 }, hurry) }
+                    else { cross(mut now, mut regime, e0[1], e1[1], lo1, hi1, if fired_voice == 1 { fired } else { 4 }, hurry) }
+                out.events[i] = out.events[i] + crossed
+                if hurry {
+                    now.phi = now.phi - std.f64.floor(now.phi)
+                    regime = locate(b, slow[i], now, jacks_at(from[i], ends[i], t, on[i].ta, on[i].tb, on[i].ma, on[i].mb))
+                }
+                st[i] = now
+                rg[i] = regime
+                f0[i] = far[i]
+                if crossed > 0 || hurry {
+                    if i == 0 { bounds(b, slow[0], regime, mut lo0, mut hi0) } else { bounds(b, slow[1], regime, mut lo1, mut hi1) }
+                    e0[i] = eval(b, slow[i], now, regime, f0[i], true)
+                    was[4 * i] = e0[i].fin
+                    was[4 * i + 1] = e0[i].fin_r
+                    was[4 * i + 2] = e0[i].sine
+                    was[4 * i + 3] = e0[i].sine_r
+                    moved = true
+                } else {
+                    e0[i] = e1[i]
+                }
+            }
+            if moved {
+                g = reg2(b, slow[0], rg[0], slow[1], rg[1])
+                for n in 0..4u64 {
+                    lo2[n] = pair(lo0[n], lo1[n])
+                    hi2[n] = pair(hi0[n], hi1[n])
+                }
+                s2 = state2(st[0], st[1])
+                e0v = eval2_of(e0[0], e0[1])
+            } else {
+                s2 = end2
+                e0v = e1v
+            }
+            f2 = far2
+            known = true
+        }
+    }
+    // the pieces that end with the tick
+    add_place(mut mf0, b, here, STEPS, [ended_f[0], ended_f[1], ended_f[2], ended_f[3]])
+    add_place(mut mf1, b, here, STEPS, [ended_f[4], ended_f[5], ended_f[6], ended_f[7]])
+    if want_sine[0] { add_place(mut ms0, b, here, STEPS, [ended_s[0], ended_s[1], ended_s[2], ended_s[3]]) }
+    if want_sine[1] { add_place(mut ms1, b, here, STEPS, [ended_s[4], ended_s[5], ended_s[6], ended_s[7]]) }
+    for d in 0..16u64 {
+        out.mf[d] = mf0[d]
+        out.mf[16 + d] = mf1[d]
+        out.ms[d] = ms0[d]
+        out.ms[16 + d] = ms1[d]
+    }
+    out.st = [lane_of(s2, 0), lane_of(s2, 1)]
+    out.rg = rg
+    out.hurried = hurry
+    for i in 0..2u64 {
+        out.fin_now[i] = std.simd.f64x2.lane(e0v.fin, i)
+        out.sine_now[i] = std.simd.f64x2.lane(e0v.sine, i)
+        out.speed[i] = std.simd.f64x2.lane(e0v.rate.phi, i)
+        out.turned[i] = std.simd.f64x2.lane(turned2, i)
+        out.te[i] = f0[i].te
+    }
+    out
+}
+
+/// A voice takes up its part, `lane`, of a pair's tick: the state, and the moments for its
+/// rings.
+pub fn Voice.end(mut v: Voice, proj: spacelab.exco.Projector, t: Twin, lane: u64, want_sine: bool) -> Out {
+    v.phase_was = v.st.phi
+    v.st = t.st[lane]
+    v.rg = t.rg[lane]
+    v.last = t.last[lane]
+    v.te = t.te[lane]
+    v.turned = t.turned[lane]
+    v.speed_was = t.speed_was[lane]
+    v.speed = t.speed[lane]
+    v.steps = t.steps
+    v.events = t.events[lane]
+    if t.hurried { v.hurried = v.hurried + 1 }
+    let mf: [f64; 16] = [0.0; 16]
+    let ms: [f64; 16] = [0.0; 16]
+    for d in 0..16u64 {
+        mf[d] = t.mf[16 * lane + d]
+        ms[d] = t.ms[16 * lane + d]
+    }
+    let heard = v.fin_ring.push(proj, mf)
+    let heard_sine = if want_sine { v.sine_ring.push(proj, ms) } else { 0.0 }
+    Out { fin_now: t.fin_now[lane], fin: heard, sine_now: t.sine_now[lane], sine: heard_sine }
+}
+
+/// One tick of two voices, start to finish: what `Voice.tick` is for one. A caller that holds
+/// both voices in one place and cannot hand out two at once calls `begin`, `twin` and `end`
+/// itself.
+pub fn tick2(mut v0: Voice, mut v1: Voice, b: Board, proj: spacelab.exco.Projector, k0: Knobs, k1: Knobs, wave0: Wave, wave1: Wave) -> [Out; 2] {
+    let j0 = v0.begin(b, k0, wave0.start, wave0.end)
+    let j1 = v1.begin(b, k1, wave1.start, wave1.end)
+    let t = twin(b, v0, v1, [j0, j1], [k0.want_sine, k1.want_sine], wave0, wave1)
+    [v0.end(proj, t, 0, k0.want_sine), v1.end(proj, t, 1, k1.want_sine)]
+}

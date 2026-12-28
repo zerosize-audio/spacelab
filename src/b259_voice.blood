@@ -394,6 +394,20 @@ pub fn locate(b: Board, k: Slow, st: State, j: Jacks) -> Regime {
     rg
 }
 
+/// The regime after the modulation wave has jumped: the core is where it was, but the folder's
+/// input, the frequency and the limiter may have landed past a corner.
+fn rejoin(b: Board, k: Slow, st: State, was: Regime, f: Feed) -> Regime {
+    let rg = was
+    let e = eval(b, k, st, rg, f, false)
+    let zone: u64 = 0
+    for i in 0..12u64 { if e.g[1] > b.edge[i] { zone = i + 1 } }
+    rg.zone = zone
+    rg.run = e.g[2] > 0.0
+    let again = eval(b, k, st, rg, f, false)
+    rg.limit = if again.g[3] < -LIMIT { 0 } else if again.g[3] > LIMIT { 2 } else { 1 }
+    rg
+}
+
 /// Whether the cubic through `f0` and `f1`, with slopes `d0` and `d1` per unit, cannot rise
 /// above zero between them: it lies inside the hull of its four control points.
 @inline fn stays_below(f0: f64, d0: f64, f1: f64, d1: f64) -> bool {
@@ -687,19 +701,21 @@ pub fn Voice.course(v: Voice) -> [f64; 8] {
     [v.phase_was, v.speed_was, 3.0 * dy - 2.0 * v.speed_was - v.speed, -2.0 * dy + v.speed_was + v.speed, 0.0, 0.0, 0.0, 0.0]
 }
 
-/// One tick. `wave` is the modulation oscillator's wave over it, 0 to 5 V.
-pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out {
-    let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave.end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+/// What a tick starts with, before any step: the vactrols move, and the controls held for the
+/// tick are worked out; a voice that starts takes its controls as settled. Returns where the
+/// lines end this tick. `wave_start` and `wave_end` are the modulation wave's ends.
+pub fn Voice.begin(mut v: Voice, b: Board, k: Knobs, wave_start: f64, wave_end: f64) -> Jacks {
+    let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave_end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
     let led_index = INDEX_MA * std.f64.clamp(k.index, 0.0, 1.0)
     let order = std.f64.clamp(k.order, 0.0, 1.0)
     if !v.live {
         // a voice that starts takes its controls as having stood for ever
         v.last = j1
-        v.last.m = wave.start
+        v.last.m = wave_start
         v.led_index = led_index
         v.led_fold = ORDER_MA * (1.0 - order)
         v.led_harm = ORDER_MA * order
-        v.te_slow = timbre(k.timbre, wave.start, if k.to_timbre { index_vactrol(k.index) } else { 0.0 })
+        v.te_slow = timbre(k.timbre, wave_start, if k.to_timbre { index_vactrol(k.index) } else { 0.0 })
         v.hold(b, k)
         v.rg = locate(b, v.slow, v.st, v.last)
         v.live = true
@@ -710,6 +726,12 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         v.te_slow = led(v.te_slow, v.te, b.up, b.down)
         v.hold(b, k)
     }
+    j1
+}
+
+/// One tick. `wave` is the modulation oscillator's wave over it, 0 to 5 V.
+pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out {
+    let j1 = v.begin(b, k, wave.start, wave.end)
     let j0 = v.last
     let w_r = j1.w - j0.w
     let fm_r = j1.fm - j0.fm
@@ -746,6 +768,11 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         // while TIMBRE, SYMMETRY and the modulation wave stand still, the JFET does too
         let still = j0.t == j1.t && j0.s == j1.s && ma == mb
         let f0 = feed(slow, jacks_at(j0, j1, t, ta, tb, ma, mb))
+        if stretch > 0 && wave.after[stretch - 1] != wave.before[stretch - 1] {
+            // the wave jumped: what it bends may have landed past a corner
+            rg = rejoin(b, slow, st, rg, f0)
+            bounds(b, slow, rg, mut lo, mut hi)
+        }
         let e0 = eval(b, slow, st, rg, f0, true)
         if stretch == 0 { speed_was = e0.rate.phi }
         loop {

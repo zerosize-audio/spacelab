@@ -238,12 +238,34 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     --presets` measures all hundred against `tools/helix_levels_before.json`). All are within
     1.5 dB of what they were except GROWL (slot 6), 2.2 dB quieter with its level at
     full. Their voicing has not been gone over by ear.
-  - **What it costs.** On the build machine (an Intel Xeon at 2.3 GHz), HELIX's part of a
-    tick went from 0.32 to 1.22 microseconds a voice, and four voices of the starting patch
-    from 23% to 58% of real time. It has not been timed on Apple Silicon since the rewrite,
-    so the speed figures under "Not done" below are those of the old oscillator. A step waits
-    on the one before it, so two voices in the two lanes of a vector would cost little more
-    than one; that is not done.
+  - **Two voices in lanes.** A step waits on the one before it, so two voices one after the
+    other take twice as long as one and two side by side hardly longer. The engine therefore
+    steps HELIX's principal oscillators in pairs, voices 1 and 2 and voices 3 and 4, each pair
+    in the two lanes of a vector (`src/b259_pair.blood`, behind `HELIX_IN_LANES` in
+    `src/engine.blood`); a voice whose partner is asleep runs on the scalar oscillator, which
+    stays the reference. For the lanes to share their stages the two voices share their
+    steps: a step of the pair ends where either voice has a corner or a jump. A step in which
+    neither can meet one is worked wholly in lanes; one that may is taken apart, searched and
+    crossed voice by voice as the scalar oscillator does it. The pair is the same solution
+    with other steps, so it is not the same number for number: against the two voices alone
+    it is 136 to 150 dB under the signal (different pitches and settings, TIMBRE at audio
+    rate, the modulator into all three, FM that stops the phase; tests hold 120 dB), and two
+    identical voices come out identical to rounding. Through the lanes the reference's 24
+    settings are met to the same 0.045 and 0.097 dB, and between the harmonics the pair is
+    136 to 155 dB down at 1.3 kHz and 134 to 143 dB at 3.5 kHz (each voice now also stops at
+    the other's corners, which costs up to 12 dB of that margin and leaves it 20 dB above
+    the target).
+  - **What it costs.** On the build machine (an Intel Xeon at 2.3 GHz; its timings wander by
+    a fifth from run to run), a voice of the new oscillator costs 1.2 to 1.5 microseconds a
+    tick alone and 0.72 to 1.13 in a pair (0.62 to 0.77 of alone: least gain where corners
+    are many or TIMBRE moves every tick, since those parts stay scalar). HELIX's part of a
+    tick was 0.32 microseconds a voice before the rewrite and is 0.74 in a pair and 1.2
+    alone; four voices of the starting patch take 40% of real time (23% before the
+    rewrite, 59 to 64% with every voice on the scalar oscillator).
+    `python3 tools/b259_accept.py --cost` measures all of it. On Apple Silicon only the
+    scalar oscillator has been timed (an M4 Max, in a Linux virtual machine: 0.88 to 1.18
+    microseconds a voice and tick, 44 to 47% of real time for the four voices), so the speed
+    figures under "Not done" below are still those of the old oscillator.
   In their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
   projection core.
 - PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables
@@ -498,6 +520,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbcores.blood` | Port of the rest of CB-SPMP's analog layer: waveforms from a core, shaper series, drift, the cores of a group |
 | `src/b259.blood` | HELIX's principal oscillator, the static circuit of the Buchla 259's: folder, drive, harmonics path, mix, AM, with every measured or guessed value named |
 | `src/b259_voice.blood` | That circuit in time: its poles stepped inside the tick with a step ended at every corner and jump, and the output projected exactly |
+| `src/b259_pair.blood` | Two such voices in the two lanes of a vector, sharing their steps |
 | `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |

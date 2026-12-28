@@ -46,7 +46,7 @@ def cost():
         env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1")
         best = {}
         for run in range(3):
-            r = subprocess.run(["blood", "test", "--release", "-k", "cost:", "--slowest", "10"], cwd=ROOT, env=env, capture_output=True, text=True)
+            r = subprocess.run(["blood", "test", "--release", "-k", "cost:", "--slowest", "40"], cwd=ROOT, env=env, capture_output=True, text=True)
             for row in r.stdout.splitlines():
                 part = row.split(" ms ", 1)
                 if len(part) == 2 and "cost: " in part[1] and "cost: engine" not in part[1]:
@@ -55,9 +55,15 @@ def cost():
     finally:
         os.remove(mark)
     idle = best.pop("nothing, for the time a test takes to start", 0.0)
-    print("cost, the best of three runs of a million ticks, less the %.0f ms a test takes to start:" % idle)
-    for name, ms in best.items():
-        print("   %5.0f ns a tick: %s" % (ms - idle, name))
+    print("cost a voice and tick, the best of three runs of a million ticks, less the %.0f ms a test takes to start:" % idle)
+    print("   alone  in lanes  lanes/alone")
+    for name, ms in sorted(best.items()):
+        if not name.startswith("lanes, "):
+            pair = best.get("lanes, " + name)
+            if pair is None:
+                print("   %5.0f ns                     %s" % (ms - idle, name))
+            else:
+                print("   %5.0f ns %5.0f ns   %.2f     %s" % (ms - idle, (pair - idle) / 2, (pair - idle) / 2 / (ms - idle), name))
 
 
 def engine_tests(pattern):
@@ -130,7 +136,9 @@ def engine_cost():
     idle = out.pop("nothing, for the time it takes to start", 0.0)
     print("in the engine, the best of three runs, less the %.0f ms an engine takes to start:" % idle)
     for name, ms in out.items():
-        if "million" in name:
+        if "pair" in name:
+            print("   %5.0f ns a voice and tick: %s" % ((ms - idle) / 2, name))
+        elif "million" in name:
             print("   %5.0f ns a tick: %s" % (ms - idle, name))
         else:
             print("   %5.0f ms, %.0f%% of real time: %s" % (ms - idle, (ms - idle) / 100.0, name))
@@ -168,9 +176,20 @@ def levels(y, f0=110.0, count=32):
     return np.array([2 * abs(np.sum(w * y * np.exp(-2j * np.pi * h * f0 * k))) / w.sum() for h in range(1, count + 1)])
 
 
+# The renders: the voice alone, then each lane of a pair. A lane-1 row holds another case than
+# its number: the Blood tests run lane 1 that many cases on.
+PATHS = (("the voice alone", "", 0), ("in lanes, lane 0", "_lane0", 0), ("in lanes, lane 1", "_lane1", 1))
+
+
 def test_golden():
+    return all([golden_one(*p) for p in PATHS])
+
+
+def golden_one(name, suffix, shifted):
     want = golden()
-    y = np.fromfile(os.path.join(OUT, "golden.f64")).reshape(24, -1)
+    rows = np.fromfile(os.path.join(OUT, "golden%s.f64" % suffix)).reshape(24, -1)
+    y = np.empty_like(rows)
+    for j in range(24): y[(j + 7 * shifted) % 24] = rows[j]
     worst40 = (0.0, None); worst50 = (0.0, None)
     for i, (t, s, o) in enumerate(ref.SETTINGS):
         got = levels(y[i]); top = want[i].max()
@@ -180,16 +199,22 @@ def test_golden():
             if rel >= -40 and err > worst40[0]: worst40 = (err, where)
             if -50 <= rel < -40 and err > worst50[0]: worst50 = (err, where)
     ok = worst40[0] <= 0.3 and worst50[0] <= 0.5
-    print("1. golden, harmonics within 40 dB of the strongest: worst %.3f dB (target 0.3) at %s" % worst40)
-    print("   golden, harmonics 40 to 50 dB under it:          worst %.3f dB (target 0.5) at %s" % worst50)
+    print("1. golden, %s, harmonics within 40 dB of the strongest: worst %.3f dB (target 0.3) at %s" % ((name,) + worst40))
+    print("   golden, %s, harmonics 40 to 50 dB under it:          worst %.3f dB (target 0.5) at %s" % ((name,) + worst50))
     print("   %s" % ("PASS" if ok else "FAIL"))
     return ok
 
 
 def test_alias():
-    y = np.fromfile(os.path.join(OUT, "alias.f64")).reshape(6, TICK)
+    return all([alias_one(*p) for p in PATHS])
+
+
+def alias_one(label, suffix, shifted):
+    rows = np.fromfile(os.path.join(OUT, "alias%s.f64" % suffix)).reshape(6, TICK)
+    y = np.empty_like(rows)
+    for c in range(6): y[(c + 3 * shifted) % 6] = rows[c]
     ok = True
-    print("2. the strongest line below 20 kHz that is not a harmonic, against the strongest harmonic:")
+    print("2. %s: the strongest line below 20 kHz that is not a harmonic, against the strongest harmonic:" % label)
     for f, (hz, target) in enumerate(((1300, 115.0), (3500, 95.0))):
         for w, name in enumerate(("full fold", "saw", "M wave")):
             a = np.abs(np.fft.rfft(y[f * 3 + w])) / (TICK / 2)
@@ -216,19 +241,23 @@ def reference_swing(hz, straight, seconds=1.5):
 
 
 def test_swing():
-    y = np.fromfile(os.path.join(OUT, "swing.f64")).reshape(3, -1)
-    ok = True
-    print("3. TIMBRE swung by 0.35 round 0.5 on 110 Hz: voice less reference below 20 kHz, against the reference:")
-    for i, hz in enumerate((82, 440, 1760)):
-        got = y[i][LATE - 1:][TICK:TICK + TICK // 2]
-        g = np.fft.rfft(got)[:10000] / len(got)
-        line = []
+    want = {}
+    for hz in (82, 440, 1760):
         for straight in (True, False):
             r = reference_swing(hz, straight)[ref.RATE:ref.RATE + ref.RATE // 2]
-            w = np.fft.rfft(r)[:10000] / len(r)
-            line.append(-20 * np.log10(np.sqrt(np.sum(abs(g - w) ** 2) / np.sum(abs(w) ** 2))))
-        good = line[0] >= 50.0; ok = ok and good
-        print("   %4d Hz: %5.1f dB down (target 50) with the same TIMBRE, a value a tick and straight between; %5.1f dB against the reference with the smooth sine  %s" % (hz, line[0], line[1], "PASS" if good else "FAIL"))
+            want[hz, straight] = np.fft.rfft(r)[:10000] / len(r)
+    ok = True
+    for label, suffix, shifted in PATHS:
+        rows = np.fromfile(os.path.join(OUT, "swing%s.f64" % suffix)).reshape(3, -1)
+        y = np.empty_like(rows)
+        for c in range(3): y[(c + shifted) % 3] = rows[c]
+        print("3. %s: TIMBRE swung by 0.35 round 0.5 on 110 Hz: voice less reference below 20 kHz, against the reference:" % label)
+        for i, hz in enumerate((82, 440, 1760)):
+            got = y[i][LATE - 1:][TICK:TICK + TICK // 2]
+            g = np.fft.rfft(got)[:10000] / len(got)
+            line = [-20 * np.log10(np.sqrt(np.sum(abs(g - want[hz, straight]) ** 2) / np.sum(abs(want[hz, straight]) ** 2))) for straight in (True, False)]
+            good = line[0] >= 50.0; ok = ok and good
+            print("   %4d Hz: %5.1f dB down (target 50) with the same TIMBRE, a value a tick and straight between; %5.1f dB against the reference with the smooth sine  %s" % (hz, line[0], line[1], "PASS" if good else "FAIL"))
     return ok
 
 

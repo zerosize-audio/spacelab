@@ -125,6 +125,101 @@ test "render: the modulation oscillator into TIMBRE and AM, and into the pitch" 
     }
 }
 
+// The same three through the pair: two different voices in the two lanes, so that each stops at
+// the other's corners. Lane 1 runs the cases in another order (the script knows it).
+
+fn golden_knobs(i: u64) -> Knobs {
+    let t = i % 4
+    knobs(110.0 / 96000.0, if t == 0 { 0.0 } else if t == 1 { 0.35 } else if t == 2 { 0.7 } else { 1.0 }, ((i / 4) % 2).to_f64(), 0.5 * (i / 8).to_f64())
+}
+
+test "render: lanes, the reference's 24 settings at 110 Hz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 48016
+            let out0 = std.bytes.Bytes.with_capacity(24 * ticks * 8)
+            let out1 = std.bytes.Bytes.with_capacity(24 * ticks * 8)
+            for j in 0..24u64 {
+                let v0 = voice()
+                let v1 = voice()
+                let k0 = golden_knobs(j)
+                let k1 = golden_knobs((j + 7) % 24)
+                for n in 0..ticks {
+                    let both = tick2(mut v0, mut v1, b, proj, k0, k1, steady(0.0), steady(0.0))
+                    keep(mut out0, both[0].fin)
+                    keep(mut out1, both[1].fin)
+                }
+            }
+            save("build/b259/golden_lane0.f64", move out0)
+            save("build/b259/golden_lane1.f64", move out1)
+        }
+    }
+}
+
+fn alias_knobs(c: u64) -> Knobs {
+    let wave = c % 3
+    knobs((if c < 3 { 1300.0 } else { 3500.0 }) / 96000.0, 1.0, if wave == 2 { 1.0 } else { 0.0 }, if wave == 0 { 0.0 } else { 1.0 })
+}
+
+test "render: lanes, full fold, saw and M wave at 1.3 and 3.5 kHz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 384000
+            let out0 = std.bytes.Bytes.with_capacity(6 * 96000 * 8)
+            let out1 = std.bytes.Bytes.with_capacity(6 * 96000 * 8)
+            for c in 0..6u64 {
+                // the same wave at the other pitch in the other lane
+                let v0 = voice()
+                let v1 = voice()
+                let k0 = alias_knobs(c)
+                let k1 = alias_knobs((c + 3) % 6)
+                for n in 0..ticks {
+                    let both = tick2(mut v0, mut v1, b, proj, k0, k1, steady(0.0), steady(0.0))
+                    if n >= ticks - 96000 {
+                        keep(mut out0, both[0].fin)
+                        keep(mut out1, both[1].fin)
+                    }
+                }
+            }
+            save("build/b259/alias_lane0.f64", move out0)
+            save("build/b259/alias_lane1.f64", move out1)
+        }
+    }
+}
+
+test "render: lanes, TIMBRE swung at 82, 440 and 1760 Hz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 144016
+            let out0 = std.bytes.Bytes.with_capacity(3 * ticks * 8)
+            let out1 = std.bytes.Bytes.with_capacity(3 * ticks * 8)
+            let rates: [f64; 3] = [82.0, 440.0, 1760.0]
+            for f in 0..3u64 {
+                let v0 = voice()
+                let v1 = voice()
+                v0.last = Jacks { w: 110.0 / 96000.0, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+                v1.last = v0.last
+                for n in 0..ticks {
+                    let at = (n + 1).to_f64() / 96000.0
+                    let k0 = knobs(110.0 / 96000.0, 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * rates[f] * at), 0.0, 0.0)
+                    let k1 = knobs(110.0 / 96000.0, 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * rates[(f + 1) % 3] * at), 0.0, 0.0)
+                    let both = tick2(mut v0, mut v1, b, proj, k0, k1, steady(0.0), steady(0.0))
+                    keep(mut out0, both[0].fin)
+                    keep(mut out1, both[1].fin)
+                }
+            }
+            save("build/b259/swing_lane0.f64", move out0)
+            save("build/b259/swing_lane1.f64", move out1)
+        }
+    }
+}
+
 // What a tick costs: a million ticks each, timed by the script from `--slowest`.
 
 fn million(hz: f64, timbre: f64, order: f64, sine: bool, busy: bool) -> f64 {
@@ -160,6 +255,62 @@ fn million(hz: f64, timbre: f64, order: f64, sine: bool, busy: bool) -> f64 {
         }
     }
     sum
+}
+
+/// The same for two voices in lanes: the second starts 0.37 of a cycle on, so that its corners
+/// fall in other steps. A million ticks of the pair; a voice costs half of it.
+fn million_pairs(hz: f64, timbre: f64, order: f64, sine: bool, busy: bool) -> f64 {
+    let b = board(96000.0)
+    let proj = spacelab.exco.projector()
+    let v0 = voice()
+    let v1 = voice()
+    v1.reset(0.37)
+    let k = knobs(hz / 96000.0, timbre, 0.3, order)
+    k.want_sine = sine
+    if busy {
+        k.to_pitch = true
+        k.to_timbre = true
+        k.to_amp = true
+        k.index = 0.5
+    }
+    let sum: f64 = 0.0
+    for n in 0..1000000u64 {
+        if busy {
+            let high = (n / 96) % 2 == 0
+            let w = steady(if high { 4.0 } else { 1.0 })
+            if n % 96 == 95 {
+                w.n = 1
+                w.at = [0.37, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                w.before = [w.start, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                w.after = [5.0 - w.start, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                w.end = 5.0 - w.start
+            }
+            k.timbre = timbre + 0.2 * std.f64.sin(0.01 * n.to_f64())
+            k.fm = std.f64.sin(0.013 * n.to_f64())
+            let both = tick2(mut v0, mut v1, b, proj, k, k, w, w)
+            sum = sum + both[0].fin + both[1].fin
+        } else {
+            let both = tick2(mut v0, mut v1, b, proj, k, k, steady(0.0), steady(0.0))
+            sum = sum + both[0].fin + both[1].fin
+        }
+    }
+    sum
+}
+
+test "cost: lanes, 220 Hz, TIMBRE 0.7, FINAL only" {
+    provide { std.sys.Host } { if wanted() { assert million_pairs(220.0, 0.7, 0.3, false, false) != 0.0 } }
+}
+
+test "cost: lanes, 220 Hz, TIMBRE 0.7, FINAL and sine" {
+    provide { std.sys.Host } { if wanted() { assert million_pairs(220.0, 0.7, 0.3, true, false) != 0.0 } }
+}
+
+test "cost: lanes, 1760 Hz, full fold, FINAL only" {
+    provide { std.sys.Host } { if wanted() { assert million_pairs(1760.0, 1.0, 0.3, false, false) != 0.0 } }
+}
+
+test "cost: lanes, 220 Hz, the modulation oscillator into all three, TIMBRE and FM moving, FINAL and sine" {
+    provide { std.sys.Host } { if wanted() { assert million_pairs(220.0, 0.6, 0.3, true, true) != 0.0 } }
 }
 
 test "cost: 220 Hz, TIMBRE 0.7, FINAL only" {

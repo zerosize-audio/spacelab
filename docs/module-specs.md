@@ -103,7 +103,7 @@ Status of the constants. [D] read or derived from the drawings, [P] published, [
 
 Three resistor readings from the hand-written scans are taken from the model's author and have not been checked against the drawings: R201A (200k), R120 (20k; it looks like 30k, but the 0.714 V noted beside it needs 20k), R125 and R126 (2.49k and 10.1k).
 
-How it is solved: four Runge-Kutta steps of order four in each tick of twice the host rate; a step ends at every corner or jump of the right-hand side and the next starts on its other side; each step's output is kept as a cubic and integrated exactly against the Legendre polynomials for the projector. Nothing is oversampled and no filter hides a mismatch.
+How it is solved: four Runge-Kutta steps of order four in each tick of twice the host rate; a step ends at every corner or jump of the right-hand side and the next starts on its other side; each step's output is kept as a cubic and integrated exactly against the Legendre polynomials for the projector. Nothing is oversampled and no filter hides a mismatch. Two voices are stepped side by side in the two lanes of a vector, sharing their steps (a step of the pair ends where either voice has a corner); a voice without a partner, and the tests' reference, is the same oscillator one voice at a time. The pair agrees with the two voices alone to 136 dB under the signal or better.
 
 Measured (`python3 tools/b259_accept.py`): the reference's 24 settings to 0.045 dB (harmonics within 40 dB of the strongest) and 0.097 dB (40 to 50 dB under it); between the harmonics below 20 kHz, 148 to 158 dB down at 1.3 kHz and 135 to 145 dB at 3.5 kHz for full fold, saw and M wave; TIMBRE swung by 0.35 at 82, 440 and 1760 Hz within 56 to 57 dB of the reference.
 

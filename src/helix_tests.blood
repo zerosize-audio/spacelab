@@ -169,3 +169,73 @@ test "HELIX does not allocate, with its modulation oscillator in every range and
         assert sum == sum
     }
 }
+
+test "HELIX for a pair of voices gives what it gives for each alone" {
+    // two engines with the same two notes held: in one the two voices' HELIX runs in lanes, in
+    // the other one after the other
+    let lanes = blank()
+    lanes.init(48000.0)
+    let alone = blank()
+    alone.init(48000.0)
+    lanes.shared.params[K_HELIX_TIMBRE] = 0.7
+    alone.shared.params[K_HELIX_TIMBRE] = 0.7
+    lanes.shared.params[K_HELIX_INDEX] = 0.4
+    alone.shared.params[K_HELIX_INDEX] = 0.4
+    lanes.shared.params[K_HELIX_SHAPE] = 0.5
+    alone.shared.params[K_HELIX_SHAPE] = 0.5
+    lanes.shared.params[B_HELIX_TO_TIMBRE] = 1.0
+    alone.shared.params[B_HELIX_TO_TIMBRE] = 1.0
+    lanes.shared.used[O_HELIX_MAIN_SINE] = 1
+    alone.shared.used[O_HELIX_MAIN_SINE] = 1
+    lanes.note_on(45.0, 0.9)
+    lanes.note_on(64.0, 0.9)
+    alone.note_on(45.0, 0.9)
+    alone.note_on(64.0, 0.9)
+    let off: f64 = 0.0
+    let all: f64 = 0.0
+    for n in 0..4000u64 {
+        lanes.helix_pair(0, 1)
+        helix(mut alone.voices[0], alone.shared)
+        helix(mut alone.voices[1], alone.shared)
+        for v in 0..2u64 {
+            let a = lanes.voices[v].out[O_HELIX_MAIN_WAVE]
+            let c = alone.voices[v].out[O_HELIX_MAIN_WAVE]
+            let sa = lanes.voices[v].out[O_HELIX_MAIN_SINE]
+            let sc = alone.voices[v].out[O_HELIX_MAIN_SINE]
+            assert a == a
+            off += (a - c) * (a - c) + (sa - sc) * (sa - sc)
+            all += c * c + sc * sc
+            // the modulation oscillator is the same code either way
+            assert lanes.voices[v].out[O_HELIX_MOD_WAVE] == alone.voices[v].out[O_HELIX_MOD_WAVE]
+        }
+    }
+    assert all > 1.0
+    let down = -10.0 * std.f64.log10(std.f64.max(off, 1.0e-300) / all)
+    dbg(down)
+    assert down >= 120.0
+    assert HELIX_IN_LANES
+}
+
+@budget(max_heap_allocs: 0)
+fn helix_pair_ticks(mut e: Engine) -> f64 {
+    let sum: f64 = 0.0
+    for n in 0..300u64 {
+        e.helix_pair(0, 1)
+        sum = sum + e.voices[0].out[O_HELIX_MAIN_WAVE] + e.voices[1].out[O_HELIX_MAIN_WAVE]
+    }
+    sum
+}
+
+test "HELIX for a pair of voices does not allocate" {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[K_HELIX_INDEX] = 0.7
+    e.shared.params[K_HELIX_TIMBRE] = 0.8
+    e.shared.params[B_HELIX_TO_TIMBRE] = 1.0
+    e.shared.params[B_HELIX_TO_AMP] = 1.0
+    e.shared.used[O_HELIX_MOD_WAVE] = 1
+    e.note_on(50.0, 0.9)
+    e.note_on(57.0, 0.9)
+    let sum = helix_pair_ticks(mut e)
+    assert sum == sum
+}

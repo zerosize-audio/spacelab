@@ -1,0 +1,209 @@
+namespace spacelab.b259
+
+// Two voices in lanes against the same two run alone.
+
+/// How far the pair is from the two voices alone, in dB under the signal: the worst of the
+/// heard FINAL, the heard sine and FINAL now, over `ticks` ticks of what `knobs_for` sets for each
+/// voice and tick. Also checks the states stay together.
+fn apart(ticks: u64, which: u64) -> f64 {
+    let b = board(96000.0)
+    let proj = spacelab.exco.projector()
+    let alone0 = voice()
+    let alone1 = voice()
+    let pair0 = voice()
+    let pair1 = voice()
+    if which != 0 {
+        alone1.reset(0.37)
+        pair1.reset(0.37)
+    }
+    let off: f64 = 0.0
+    let all: f64 = 0.0
+    let far: f64 = 0.0
+    for n in 0..ticks {
+        let k0 = knobs_for(which, 0, n)
+        let k1 = knobs_for(which, 1, n)
+        let w0 = wave_for(which, 0, n)
+        let w1 = wave_for(which, 1, n)
+        let a0 = alone0.tick(b, proj, k0, w0)
+        let a1 = alone1.tick(b, proj, k1, w1)
+        let both = tick2(mut pair0, mut pair1, b, proj, k0, k1, w0, w1)
+        assert both[0].fin == both[0].fin && both[1].fin == both[1].fin
+        off = off + (both[0].fin - a0.fin) * (both[0].fin - a0.fin) + (both[1].fin - a1.fin) * (both[1].fin - a1.fin)
+        off = off + (both[0].sine - a0.sine) * (both[0].sine - a0.sine) + (both[1].sine - a1.sine) * (both[1].sine - a1.sine)
+        all = all + a0.fin * a0.fin + a1.fin * a1.fin + a0.sine * a0.sine + a1.sine * a1.sine
+        far = std.f64.max(far, std.f64.abs(both[0].fin_now - a0.fin_now))
+        far = std.f64.max(far, std.f64.abs(both[1].fin_now - a1.fin_now))
+        // the phases are the same phases
+        let d0 = std.f64.abs(pair0.st.phi - alone0.st.phi)
+        let d1 = std.f64.abs(pair1.st.phi - alone1.st.phi)
+        assert std.f64.min(d0, 1.0 - d0) < 1.0e-6 && std.f64.min(d1, 1.0 - d1) < 1.0e-6
+        assert pair0.rg.run == alone0.rg.run || d0 < 1.0e-6
+    }
+    assert pair0.hurried == 0 && pair1.hurried == 0
+    dbg(far)
+    -10.0 * std.f64.log10(std.f64.max(off, 1.0e-300) / all)
+}
+
+/// The controls of voice `lane` at tick `n` in case `which`.
+fn knobs_for(which: u64, lane: u64, n: u64) -> Knobs {
+    if which == 0 {
+        // the same voice twice: every event falls in the same step for both
+        return knobs(220.0 / 96000.0, 0.8, 0.3, 0.4)
+    }
+    if which == 1 {
+        // two pitches, two timbres, either end of SYMMETRY and ORDER: events in different steps
+        return if lane == 0 { knobs(110.0 / 96000.0, 0.7, 0.0, 0.0) } else { knobs(1760.0 / 96000.0, 1.0, 1.0, 1.0) }
+    }
+    if which == 2 {
+        // TIMBRE swung at audio rate in one lane while the other holds still
+        let k = knobs((if lane == 0 { 110.0 } else { 311.0 }) / 96000.0, 0.5, 0.2, 0.3)
+        if lane == 0 { k.timbre = 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * 1760.0 * (n + 1).to_f64() / 96000.0) }
+        return k
+    }
+    if which == 3 {
+        // the modulation oscillator into all three, the FM jack moving too
+        let k = knobs((if lane == 0 { 220.0 } else { 147.0 }) / 96000.0, 0.6, 0.4, 0.5)
+        k.to_pitch = true
+        k.to_timbre = true
+        k.to_amp = true
+        k.index = if lane == 0 { 0.6 } else { 0.35 }
+        k.fm = (if lane == 0 { 1.0 } else { 2.5 }) * std.f64.sin(0.021 * (n + 1).to_f64())
+        return k
+    }
+    // LOW, INDEX 1: the frequency stops for part of each cycle of the wave, in each lane at its own times
+    let k = knobs((if lane == 0 { 440.0 } else { 330.0 }) / 96000.0, 0.6, 0.0, 0.2)
+    k.to_pitch = true
+    k.low = true
+    k.index = 1.0
+    k
+}
+
+/// A triangle of `period` ticks, 0 to 5 V, at tick `n`.
+fn triangle_at(n: u64, period: u64) -> f64 {
+    let at = (n % period).to_f64() / period.to_f64()
+    if at < 0.5 { 10.0 * at } else { 10.0 * (1.0 - at) }
+}
+
+fn wave_for(which: u64, lane: u64, n: u64) -> Wave {
+    if which < 3 { return steady(0.0) }
+    if which == 3 {
+        // a square with its edge inside a tick, at other times in each lane
+        let period: u64 = if lane == 0 { 97 } else { 61 }
+        let high = (n / period) % 2 == 0
+        let w = steady(if high { 4.2 } else { 0.7 })
+        if n % period == period - 1 {
+            w.n = 1
+            w.at = [if lane == 0 { 0.37 } else { 0.81 }, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            w.before = [w.start, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            w.after = [4.9 - w.start, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            w.end = 4.9 - w.start
+        }
+        return w
+    }
+    let period: u64 = if lane == 0 { 138 } else { 200 }
+    line(triangle_at(n, period), triangle_at(n + 1, period))
+}
+
+test "two voices in lanes give what the two give alone: the same voice twice" {
+    let down = apart(3000, 0)
+    dbg(down)
+    // the same steps and the same arithmetic: the same numbers but for rounding
+    assert down >= 150.0
+}
+
+test "two voices in lanes give what the two give alone: different pitches and settings" {
+    let down = apart(6000, 1)
+    dbg(down)
+    assert down >= 120.0
+}
+
+test "two voices in lanes give what the two give alone: TIMBRE swung in one lane" {
+    let down = apart(6000, 2)
+    dbg(down)
+    assert down >= 120.0
+}
+
+test "two voices in lanes give what the two give alone: the modulation oscillator into all three" {
+    let down = apart(6000, 3)
+    dbg(down)
+    assert down >= 120.0
+}
+
+test "two voices in lanes give what the two give alone: FM that stops the phase" {
+    let down = apart(6000, 4)
+    dbg(down)
+    assert down >= 120.0
+}
+
+@budget(max_heap_allocs: 0)
+fn busy_pairs(mut v0: Voice, mut v1: Voice, b: Board, proj: spacelab.exco.Projector) -> f64 {
+    let sum: f64 = 0.0
+    for n in 0..300u64 {
+        let both = tick2(mut v0, mut v1, b, proj, knobs_for(3, 0, n), knobs_for(3, 1, n), wave_for(3, 0, n), wave_for(3, 1, n))
+        sum = sum + both[0].fin + both[1].fin + both[0].sine + both[1].sine
+    }
+    sum
+}
+
+test "a tick of a pair does not allocate" {
+    let b = board(96000.0)
+    let proj = spacelab.exco.projector()
+    let v0 = voice()
+    let v1 = voice()
+    let sum = busy_pairs(mut v0, mut v1, b, proj)
+    assert sum == sum
+}
+
+test "a pair driven hard from every side stays finite, and each voice keeps its own corners" {
+    let b = board(96000.0)
+    let proj = spacelab.exco.projector()
+    let v0 = voice()
+    let v1 = voice()
+    let seed: u64 = 88172645463325252
+    let k0 = knobs(0.01, 0.5, 0.5, 0.5)
+    let k1 = knobs(0.003, 0.9, 0.1, 0.8)
+    let m: f64 = 2.5
+    let steps: u64 = 0
+    for n in 0..12000u64 {
+        seed = shuffle(seed)
+        let r0 = (seed % 10007).to_f64() / 10007.0
+        let r1 = ((seed >> 20) % 10007).to_f64() / 10007.0
+        let r2 = ((seed >> 40) % 10007).to_f64() / 10007.0
+        if n % 500 == 0 {
+            k0.w = 0.0002 * std.f64.exp(7.6 * r0)
+            k1.w = 0.0002 * std.f64.exp(7.6 * r2)
+            k0.order = r1
+            k1.index = r2
+            k0.index = r0
+            k0.to_pitch = seed % 2 == 0
+            k1.to_pitch = seed % 3 == 0
+            k0.to_timbre = seed % 3 == 0
+            k1.to_amp = seed % 5 < 3
+            k0.low = seed % 7 < 3
+            k1.low = seed % 11 < 5
+        }
+        k0.timbre = 1.3 * r0 - 0.15
+        k1.symmetry = r1
+        k0.fm = 14.0 * (r2 - 0.5)
+        k1.fm = 9.0 * (r0 - 0.5)
+        let to = 5.0 * r1
+        let w = line(m, to)
+        if n % 3 == 0 {
+            w.n = 1
+            w.at = [r2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            w.before = [5.0 * r0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            w.after = [5.0 * (1.0 - r0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        }
+        m = to
+        let both = tick2(mut v0, mut v1, b, proj, k0, k1, w, steady(5.0 * r2))
+        for i in 0..2u64 {
+            assert both[i].fin == both[i].fin && both[i].sine == both[i].sine && both[i].fin_now == both[i].fin_now
+            assert std.f64.abs(both[i].fin) < 60.0 && std.f64.abs(both[i].sine) < 4.0
+        }
+        assert v0.st.phi >= 0.0 && v0.st.phi <= 1.0 && v1.st.phi >= 0.0 && v1.st.phi <= 1.0
+        steps = steps + v0.steps
+    }
+    dbg(steps)
+    dbg(v0.hurried)
+    assert steps < 12000 * 60
+}
