@@ -1,0 +1,339 @@
+namespace spacelab.engine
+
+// Phase 4's acceptance, measured for tools/b259_loops.py. The long runs do nothing unless the
+// script's marker file is there; a short form of the random patches is in the regular suite.
+
+@inline fn xs(x: u64) -> u64 { xorshift(x) }
+@inline fn unit_of(x: u64) -> f64 { (x >> 11).to_f64() / 9007199254740992.0 }
+
+/// One acceptance case at one pitch: as the engine did it before (every loop waits), then
+/// solved in 32, 8, 4 and 2 steps: the pitch HELIX plays and twenty harmonics of MAIN WAVE
+/// each. Then how far two four-step runs that start 1e-9 apart (HELIX's phase, in cycles, moved
+/// after 10 ms) end up from each other after three seconds, as a share of the wave. Where that
+/// has grown a hundredfold the patch is taken for chaotic, and twenty seconds of the four-step
+/// and the 32-step run are kept for their long-term spectra.
+fn accept_case(which: u64, p: u64, hz: f64, mut out: std.bytes.Bytes) needs { std.sys.Fs } {
+    let kinds: [u64; 5] = [0, 32, 8, 4, 2]
+    for kind in 0..5u64 {
+        let e = looped_engine(which, hz, if kinds[kind] == 0 { 4 } else { kinds[kind] }, if kinds[kind] == 0 { 0 } else { 1 })
+        let turns: f64 = 0.0
+        let last: f64 = 0.0
+        for n in 0..192000u64 {
+            let _ = e.half(1, 0.0, true)
+            if n >= 96000 { turns = turns + ahead(e.voices[0].hx.st.phi, last) }
+            last = e.voices[0].hx.st.phi
+        }
+        let h = harmonics(turns, 96000)
+        for n in 0..96000u64 {
+            let _ = e.half(1, 0.0, true)
+            h.take(e.voices[0].out[O_HELIX_MAIN_WAVE])
+        }
+        h.put(mut out)
+    }
+    // two runs that start 1e-9 apart
+    let a = looped_engine(which, hz, 4, 1)
+    let b = looped_engine(which, hz, 4, 1)
+    for n in 0..960u64 {
+        let _ = a.half(1, 0.0, true)
+        let _ = b.half(1, 0.0, true)
+    }
+    b.voices[0].hx.st.phi = b.voices[0].hx.st.phi + 1.0e-9
+    let apart: f64 = 0.0
+    let level: f64 = 0.0
+    for n in 0..288000u64 {
+        let _ = a.half(1, 0.0, true)
+        let _ = b.half(1, 0.0, true)
+        if n >= 278400 {
+            let d = a.voices[0].out[O_HELIX_MAIN_WAVE] - b.voices[0].out[O_HELIX_MAIN_WAVE]
+            apart += d * d
+            level += a.voices[0].out[O_HELIX_MAIN_WAVE] * a.voices[0].out[O_HELIX_MAIN_WAVE]
+        }
+    }
+    let share = std.f64.sqrt(apart / std.f64.max(level, 1.0e-30))
+    put(mut out, share)
+    for k in 0..20u64 { put(mut out, 0.0) }
+    if share > 1.0e-6 {
+        for kind in 0..2u64 {
+            let e = looped_engine(which, hz, if kind == 0 { 4 } else { 32 }, 1)
+            let long = std.bytes.Bytes.with_capacity(1920000 * 8)
+            for n in 0..96000u64 { let _ = e.half(1, 0.0, true) }
+            for n in 0..1920000u64 {
+                let _ = e.half(1, 0.0, true)
+                put(mut long, e.voices[0].out[O_HELIX_MAIN_WAVE])
+            }
+            store(if kind == 0 { "build/b259/isl_long_${which}_${p}_4.f64" } else { "build/b259/isl_long_${which}_${p}_32.f64" }, move long)
+        }
+    }
+}
+
+fn accept_all(which: u64, path: str) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.with_capacity(5 * 6 * 21 * 8)
+    let pitch: [f64; 5] = [55.0, 110.0, 220.0, 880.0, 1760.0]
+    for p in 0..5u64 { accept_case(which, p, pitch[p], mut out) }
+    store(path, move out)
+}
+
+test "render: islands, MAIN WAVE into its own TIMBRE CV" { provide { std.sys.Host } { if asked() { accept_all(0, "build/b259/isl_0.f64") } } }
+test "render: islands, MAIN WAVE into its own MAIN FM" { provide { std.sys.Host } { if asked() { accept_all(1, "build/b259/isl_1.f64") } } }
+test "render: islands, MAIN WAVE through a gate into MAIN FM" { provide { std.sys.Host } { if asked() { accept_all(2, "build/b259/isl_2.f64") } } }
+test "render: islands, HELIX and PRISM into each other's FM" { provide { std.sys.Host } { if asked() { accept_all(3, "build/b259/isl_3.f64") } } }
+test "render: islands, slot 86" { provide { std.sys.Host } { if asked() { accept_all(4, "build/b259/isl_4.f64") } } }
+test "render: islands, slot 87" { provide { std.sys.Host } { if asked() { accept_all(5, "build/b259/isl_5.f64") } } }
+
+// ---- Clicks: the largest step from one sample to the next after a cable that closes a loop
+// goes in or comes out, as a share of the peak: the detector of "a cable plugged into a running
+// signal, or pulled out of it, makes no step" in engine_tests.blood.
+
+/// The patch a closing cable is plugged into, and that cable. 0: MAIN WAVE into TIMBRE CV.
+/// 1: into MAIN FM. 2: gate A's output into MAIN FM. 3: MAIN WAVE into PRISM's FM, with PRISM
+/// already in HELIX's.
+fn click_patch(mut e: Engine, which: u64) -> (u64, u64) {
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[B_PRISM_NOTES] = 0.0
+    e.shared.params[K_HELIX_MAIN_PITCH] = 0.25
+    e.shared.params[K_PRISM_PITCH] = 0.25
+    e.shared.params[K_HELIX_TIMBRE] = 0.35
+    e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.6
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+    e.shared.params[K_PRISM_FM] = 0.8
+    e.shared.params[K_APERTURE_LEVEL_A] = 1.0
+    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0
+    if which == 3 { let _ = e.connect(O_PRISM_OUT_1, I_HELIX_MAIN_FM) }
+    if which == 0 { (O_HELIX_MAIN_WAVE, I_HELIX_TIMBRE_CV) } else if which == 1 { (O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM) }
+    else if which == 2 { (O_APERTURE_OUT_A, I_HELIX_MAIN_FM) } else { (O_HELIX_MAIN_WAVE, I_PRISM_FM_IN) }
+}
+
+/// The largest step after plugging and after pulling, and the largest step and the peak of
+/// the patch while the cable stays in, over sixteen rounds at different moments of the wave.
+fn clicks(which: u64, solve: u8) -> [f64; 4] {
+    let e = blank()
+    fresh(mut e)
+    e.shared.isl.solve = solve
+    let (o, i) = click_patch(mut e, which)
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let res: [f64; 4] = [0.0; 4]
+    for round in 0..16u64 {
+        let plug = round % 2 == 0
+        for b in 0..(60 + round) { e.render(mut l, mut r, []) }
+        let last: f64 = l[63].to_f64()
+        if plug { let _ = e.connect(o, i) } else { let _ = e.disconnect(o, i) }
+        for b in 0..60u64 {
+            e.render(mut l, mut r, [])
+            for k in 0..64u64 {
+                let d = std.f64.abs(l[k].to_f64() - last)
+                last = l[k].to_f64()
+                // the first 40 blocks (53 ms) are the plug or the pull; then, plugged, the patch as it plays
+                let slot: u64 = if plug { 0 } else { 1 }
+                if b < 40 { res[slot] = std.f64.max(res[slot], d) } else if plug { res[2] = std.f64.max(res[2], d) }
+                res[3] = std.f64.max(res[3], std.f64.abs(last))
+            }
+        }
+    }
+    res
+}
+
+test "render: islands, clicks" {
+    provide { std.sys.Host } {
+        if asked() {
+            let out = std.bytes.Bytes.with_capacity(4 * 2 * 4 * 8)
+            for which in 0..4u64 {
+                for solve in 0..2u64 {
+                    let c = clicks(which, solve.to_u8())
+                    for k in 0..4u64 { put(mut out, c[k]) }
+                }
+            }
+            store("build/b259/isl_clicks.f64", move out)
+        }
+    }
+}
+
+// ---- Random patches with loops and extreme controls.
+
+/// A random patch: every control at a random place, half of the knobs at one end of their
+/// travel; a handful of random cables, most of them between sockets that can be on a ring;
+/// and one cable that surely closes a ring.
+fn random_patch(mut e: Engine, seed: u64) {
+    let rng = seed
+    e.clear_cables()
+    for i in 0..HEADER_FIRST {
+        rng = xs(rng)
+        let a = unit_of(rng)
+        rng = xs(rng)
+        let b = unit_of(rng)
+        let v = if PARAM_STEPPED[i] { std.f64.round(a * PARAM_MAX[i]) } else if b < 0.25 { 0.0 } else if b < 0.5 { PARAM_MAX[i] } else { a * PARAM_MAX[i] }
+        e.shared.params[i] = v
+    }
+    e.release_relay_buttons()
+    e.shared.params[K_VECTOR_VOICES] = 1.0 / 3.0
+    for c in 0..5u64 { e.shared.params[K_DOCK_LEVEL_1 + c] = 0.5 }
+    let outs: [u64; 12] = [O_HELIX_MAIN_WAVE, O_HELIX_MAIN_SINE, O_PRISM_OUT_1, O_PRISM_OUT_2, O_APERTURE_OUT_A, O_APERTURE_OUT_B, O_APERTURE_OUT_C, O_APERTURE_OUT_D, O_FLUX_OUT_A, O_FLUX_OUT_B, O_SIDEBAND_RING_1, O_SIDEBAND_BLEND_1]
+    let _ = e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+    let _ = e.connect(O_PRISM_OUT_1, I_DOCK_IN_2)
+    let _ = e.connect(O_APERTURE_OUT_A, I_DOCK_IN_3)
+    let _ = e.connect(O_FLUX_OUT_A, I_DOCK_IN_4)
+    let _ = e.connect(O_SIDEBAND_BLEND_1, I_DOCK_IN_5)
+    rng = xs(rng)
+    let n = 3 + rng % 10
+    for c in 0..n {
+        rng = xs(rng)
+        let o = if rng % 4 == 0 { (rng >> 8) % 73 } else { outs[(rng >> 8) % 12] }
+        rng = xs(rng)
+        let i = if rng % 5 == 0 { (rng >> 8) % 78 } else { UJ[(rng >> 8) % 33] }
+        let _ = e.connect(o, i)
+    }
+    // a ring for sure: a group into a jack it reads itself
+    rng = xs(rng)
+    let g = rng % 11
+    let u = GROUP_UNIT[g]
+    rng = xs(rng)
+    let j = if g == 1 { 0 } else { UJ_AT[u] + rng % (UJ_AT[u + 1] - UJ_AT[u]) }
+    let from: [u64; 11] = [O_HELIX_MAIN_WAVE, O_HELIX_MAIN_SINE, O_PRISM_OUT_1, O_APERTURE_OUT_A, O_APERTURE_OUT_B, O_APERTURE_OUT_C, O_APERTURE_OUT_D, O_FLUX_OUT_A, O_FLUX_OUT_B, O_SIDEBAND_RING_1, O_SIDEBAND_BLEND_1]
+    let _ = e.connect(from[g], UJ[if g == 9 && j == 30 { 28 } else { j }])
+    rng = xs(rng)
+    e.note_on(24.0 + (rng % 73).to_f64(), 0.9)
+    rng = xs(rng)
+    e.note_on(24.0 + (rng % 73).to_f64(), 0.6)
+}
+
+/// `patches` random patches for `blocks` blocks of 256 samples each. Returns how many had an
+/// island, and how many samples were not finite; with `log`, a row a patch: its seed, the
+/// ticks held in it, its cables, its islands, the units in them as bits, its peak.
+fn random_run(patches: u64, blocks: u64, mut log: std.bytes.Bytes, keep: bool) -> (u64, u64) {
+    let e = blank()
+    fresh(mut e)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let with: u64 = 0
+    let bad: u64 = 0
+    for k in 0..patches {
+        let seed = 0x9E3779B97F4A7C15 ^ (k + 1).wrapping_mul(0x2545F4914F6CDD1D)
+        e.reset_voices()
+        random_patch(mut e, seed)
+        if e.shared.isl.on == 1 { with += 1 }
+        let before = e.island_holds()
+        let peak: f64 = 0.0
+        for b in 0..blocks {
+            render_block(mut e, mut l, mut r)
+            for i in 0..256u64 {
+                if !(l[i] == l[i]) || !(r[i] == r[i]) { bad += 1 }
+                peak = std.f64.max(peak, std.f64.abs(l[i].to_f64()))
+            }
+        }
+        if keep {
+            let units: u64 = 0
+            for u in 0..UNITS { if e.shared.isl.unit[u] == 1 { units = units | (1 << u) } }
+            put(mut log, k.to_f64())
+            put(mut log, (e.island_holds() - before).to_f64())
+            put(mut log, e.shared.ncab.to_f64())
+            put(mut log, e.shared.isl.count.to_f64())
+            put(mut log, units.to_f64())
+            put(mut log, peak)
+        }
+        for key in 24..97u64 { e.note_off(key.to_f64(), 0.5) }
+    }
+    (with, bad)
+}
+
+test "island: random patches with loops and extreme controls stay finite and allocate nothing" {
+    let log = std.bytes.Bytes.with_capacity(8)
+    let (with, bad) = random_run(24, 6, mut log, false)
+    assert with == 24
+    assert bad == 0
+}
+
+test "render: islands, ten minutes of random patches" {
+    provide { std.sys.Host } {
+        if asked() {
+            // 300 patches, two seconds each
+            let log = std.bytes.Bytes.with_capacity(300 * 6 * 8)
+            let (with, bad) = random_run(300, 375, mut log, true)
+            put(mut log, with.to_f64())
+            put(mut log, bad.to_f64())
+            store("build/b259/isl_random.f64", move log)
+            assert bad == 0
+        }
+    }
+}
+
+// ---- Cost: one voice of a patch with an island, a million ticks of the whole voice, solved
+// and not solved. Timed by the script from `--slowest`.
+
+fn cost_of(which: u64, solve: u8) -> f64 {
+    let e = looped_engine(which, 220.0, 4, solve)
+    let sum: f64 = 0.0
+    for n in 0..1000000u64 {
+        let (l, r) = e.half(1, 0.0, true)
+        sum = sum + l
+    }
+    sum
+}
+
+test "cost: island, HELIX into its own MAIN FM, solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(1, 1) != 1.0e300 } } }
+test "cost: island, HELIX into its own MAIN FM, not solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(1, 0) != 1.0e300 } } }
+test "cost: island, HELIX through a gate, solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(2, 1) != 1.0e300 } } }
+test "cost: island, HELIX through a gate, not solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(2, 0) != 1.0e300 } } }
+test "cost: island, HELIX and PRISM, solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(3, 1) != 1.0e300 } } }
+test "cost: island, HELIX and PRISM, not solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(3, 0) != 1.0e300 } } }
+test "cost: island, slot 87 (HELIX, PRISM, two gates), solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(5, 1) != 1.0e300 } } }
+test "cost: island, slot 87 (HELIX, PRISM, two gates), not solved, a million ticks" { provide { std.sys.Host } { if asked() { assert cost_of(5, 0) != 1.0e300 } } }
+
+// ---- The renders the owner judges by ear: each patch as it was (every loop waits) and with
+// its islands solved; the script levels each pair and writes the WAV files.
+
+/// `seconds` of patch `which` to `path`, left and right, as the engine gives them. 0 to 2: the
+/// starting patch with a loop (MAIN WAVE into TIMBRE CV; gate A's output into MAIN FM; HELIX
+/// and PRISM into each other's FM), six notes an octave apart from 55 Hz. 3: the starting
+/// patch with MAIN WAVE straight into MAIN FM, the same notes. 4 and 5: slots 86 and 87 as
+/// they are, playing by themselves.
+fn render_pair(which: u64, solve: u8, path: str) needs { std.sys.Fs } {
+    let e = blank()
+    fresh(mut e)
+    e.shared.isl.solve = solve
+    let seconds: u64 = if which < 4 { 6 } else { 8 }
+    if which < 4 {
+        e.shared.params[K_HELIX_TIMBRE] = 0.35
+        e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.6
+        e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+        if which == 0 { let _ = e.connect(O_HELIX_MAIN_WAVE, I_HELIX_TIMBRE_CV) }
+        if which == 1 { let _ = e.connect(O_APERTURE_OUT_A, I_HELIX_MAIN_FM) }
+        if which == 2 {
+            let _ = e.connect(O_HELIX_MAIN_WAVE, I_PRISM_FM_IN)
+            let _ = e.connect(O_PRISM_OUT_1, I_HELIX_MAIN_FM)
+            e.shared.params[K_PRISM_FM] = 0.8
+            e.shared.params[K_PRISM_PITCH] = e.shared.params[K_HELIX_MAIN_PITCH]
+            e.shared.params[B_PRISM_NOTES] = 1.0
+        }
+        if which == 3 { let _ = e.connect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM) }
+    } else {
+        let _ = e.recall_slot(81 + which)
+    }
+    let out = std.bytes.Bytes.with_capacity(seconds * 48000 * 16)
+    let l: [f32; 480] = [0.0; 480]
+    let r: [f32; 480] = [0.0; 480]
+    let keys: [f64; 6] = [33.0, 45.0, 57.0, 69.0, 81.0, 93.0]
+    for blk in 0..(seconds * 100) {
+        if which < 4 {
+            if blk % 100 == 0 { e.note_on(keys[blk / 100], 0.9) }
+            if blk % 100 == 80 { e.note_off(keys[blk / 100], 0.5) }
+        }
+        e.render(mut l, mut r, [])
+        for i in 0..480u64 {
+            put(mut out, l[i].to_f64())
+            put(mut out, r[i].to_f64())
+        }
+    }
+    put(mut out, e.island_holds().to_f64())
+    store(path, move out)
+}
+
+test "render: islands, the pairs to listen to" {
+    provide { std.sys.Host } {
+        if asked() {
+            for which in 0..6u64 {
+                render_pair(which, 0, "build/b259/isl_pair_${which}_before.f64")
+                render_pair(which, 1, "build/b259/isl_pair_${which}_after.f64")
+            }
+        }
+    }
+}

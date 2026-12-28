@@ -1,0 +1,47 @@
+Loops before and after: what to listen for
+==========================================
+
+Each pair is the same patch, the same notes and the same level. "before" is the engine with
+every loop waiting, as it was up to this phase (a cable that closes a loop is a tick late, and
+through an oscillator's heard output sixteen more: 177 microseconds through HELIX, 344 with
+PRISM in the ring). "after" is the same engine with the ring solved inside the tick, as a wire.
+48 kHz, 24-bit, stereo. Made by `python3 tools/b259_loops.py --pairs`; the switch is
+`Isles.solve` in src/island.blood.
+
+Files 1 to 4 play six notes an octave apart, A at 55, 110, 220, 440, 880 and 1760 Hz, one a
+second, on the starting patch (HELIX through gate A, TIMBRE 0.35) with one loop added.
+
+1_loop_timbre_cv      MAIN WAVE into HELIX's own TIMBRE CV (+0.6 of its travel).
+                      The delay is a fixed time, so before, it is a different share of the cycle
+                      on every note (2% of a cycle at 110 Hz, 31% at 1760 Hz), and the fold's
+                      colour changes from note to note for no musical reason. After, the wave
+                      bends itself in step with itself on every note. Measured: harmonics 6 to
+                      16 dB apart between the two; the pitch is the same.
+
+2_loop_main_fm_through_gate
+                      Gate A's output into HELIX's MAIN FM (0.6): the envelope opens the feedback.
+                      Listen to the lowest and the highest note: at 55 Hz and 1760 Hz the two
+                      differ most (37 and 59 dB in single harmonics); in the middle 7 to 15 dB.
+                      Before, the top note is rough; listen whether after it is one tone.
+
+3_loop_helix_prism_fm HELIX's MAIN WAVE into PRISM's FM and PRISM's output into HELIX's MAIN FM,
+                      both following the keys at the same pitch. Before, this ring is 33 ticks
+                      late. Harmonics 4 to 16 dB apart; the pitch is the same within 0.02 cents.
+
+4_loop_main_fm        MAIN WAVE straight into its own MAIN FM (0.6). Harmonics 9 to 21 dB apart.
+                      At 1760 Hz the note before is 10.6 cents sharp of the note after.
+
+5_slot86_crosstalk    Preset 86 as it is, playing by itself for eight seconds: HELIX's sine into
+                      PRISM's FM and PRISM into HELIX's MAIN FM, deep.
+6_slot87_feedback_bloom
+                      Preset 87 as it is: HELIX through gate A into PRISM's FM, PRISM through
+                      gate B into HELIX's MAIN FM.
+                      These two do not repeat: a small change grows (see the acceptance table),
+                      so the two files are not the same performance, and no moment of one can be
+                      held against the same moment of the other. Listen to the character over
+                      the whole file: how rough the cross-modulation is, whether the pitch
+                      centre holds as the envelopes open, how the bloom of 87 builds.
+
+If you hear no difference worth having, the document says the phase is not worth keeping:
+`Isles.solve = 0` (the default in `no_isles`, src/island.blood) gives the engine before, and
+a patch without a loop is not touched either way.

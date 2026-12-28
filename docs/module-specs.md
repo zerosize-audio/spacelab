@@ -119,7 +119,7 @@ Still open (the recordings cover one unit, in MP3, through another maker's gate 
 - One of the 23 spots (21.7 s of the "Tweaking" file) matches no knob setting well.
 - The lean, the second harmonic and the 7.8 V belong to that unit; another 259 will differ. `MEASURED = False` in the reference gives a perfectly trimmed one; the Blood voice has no such switch.
 - If a 259 turns up: record sine and FINAL as two channels, straight into a DC-coupled interface at 24-bit, with marked positions of every knob at three pitches, steps into ORDER and INDEX, and a slow FM sweep; with the owner's written permission.
-- Feedback patches are still one tick late through a cable and sixteen through HELIX's outputs; solving them inside the tick is the next piece of work.
+- SETTLED 2026-12-28 - Feedback patches through MAIN FM, TIMBRE CV and SYM CV are solved inside the tick: see "Loops between modules" at the end of this document. A ring through MAIN CV, ORDER CV, INDEX CV or the modulation oscillator still waits a tick.
 
 ### Behaviour notes for DSP
 
@@ -232,7 +232,7 @@ Reference for function: 259e. Panel width: one unit.
 - TRACK: the modulator follows main oscillator pitch, with MOD PITCH as an offset that is zero at its centre (440 Hz) mark. Show flat, in-tune or sharp by the knob; in LOW show the cycle's polarity there.
 - Sync acts on the modulator, with the main oscillator or notes as master. SOFT is a PLL that settles on a frequency ratio; HARD resets phase and needs band-limited discontinuity correction. All three buttons off means free running.
 - Reviewers describe audible aliasing on bright settings as part of the character. Default to anti-aliased shaping, such as antiderivative anti-aliasing or oversampling.
-- Patching outputs back to the module's own inputs is expected; keep feedback delay to one sample where the graph permits.
+- Patching outputs back to the module's own inputs is expected. SETTLED 2026-12-28: a ring through FM, MORPH or WARP has no delay ("Loops between modules"); through any other input it waits one tick.
 - SETTLED 2026-12-23 - Per voice. Alias-free by design; a published review notes the reference's complex waves alias audibly at high pitch, and SpaceLab does not reproduce that.
 
 ### Open questions
@@ -975,3 +975,60 @@ SpaceLab's own module; no reference. Panel width: one unit.
 ### Sources
 
 - SpaceLab original design; MPE per-note controls as defined in the MIDI Polyphonic Expression specification (MIDI Association)
+
+## Loops between modules (settled 2026-12-28)
+
+A cable is a wire. Where cables form a ring, every voltage on it is settled at once, inside the tick; nothing on the ring waits.
+
+### Finding them
+
+- A table says which inputs each output depends on (`depends` in `src/island.blood`). Outputs, cables and inputs make a graph; a strongly connected component with a cable in it is an island; a cable with both ends in one island is an inner cable.
+- Not loops: HELIX MOD SINE into MAIN FM (the modulation oscillator does not depend on MAIN FM); MAIN SINE into TIMBRE CV (the sine does not depend on TIMBRE).
+- Loops: MAIN WAVE or MAIN SINE into MAIN FM; MAIN WAVE into TIMBRE CV; a module patched to itself through any pair in the table; any ring of such pairs across modules.
+- Planning runs when a cable is plugged or pulled or a preset is recalled, in fixed storage. A unit that enters or leaves an island has its jacks and its listeners spliced, as any moved cable is.
+
+### What is solved inside an island
+
+| Unit | Inputs it is solved through | Outputs |
+|---|---|---|
+| HELIX principal oscillator | MAIN FM, TIMBRE CV, SYM CV | MAIN WAVE, MAIN SINE (the sine through MAIN FM only) |
+| PRISM oscillator | FM, MORPH, WARP | OUT 1, OUT 2 |
+| APERTURE gate A to D | IN, CV, VEL of that gate | OUT of that gate |
+| FLUX filter A, B | IN, MOD, FRQ CV, WID CV, DEP CV of that filter | OUT of that filter |
+| SIDEBAND balanced modulator | MOD, CAR, BLEND CV, CAR CV, CAR FM | RING 1 and 2, BLEND 1 and 2 (RING not through BLEND CV) |
+
+- The equations are the modules' own: the 259's circuit; PRISM's tables at the sine of its phase with its 5 Hz DC blocker; the gate's level (1 ms up, 30 ms down) and the two saturating poles of its ladder; the filter's band and low states with its soft knee; the modulator's carrier phase.
+- The states of all units in islands are one vector, stepped by Runge-Kutta of order four, four steps a tick. At each stage: outputs now from the states; jacks from the inner cables plus what arrives from outside, which runs straight across the tick; slopes from states and jacks. A step ends early at each of HELIX's corners, at a jump of its modulation wave, and where a gate's level turns between attack and release.
+- Every output of a unit in an island is heard through the projector, sixteen ticks late and band-limited. Outside an island a gate and a filter are not delayed, and PRISM is eight ticks late.
+- A voice with an island runs HELIX on the scalar path; a patch without an island is untouched and runs in lanes.
+
+### The 40 kHz stage
+
+An output that follows an input with no state between cannot be on a ring: the ring would have no single solution. Inside an island such an output is given one pole at 40 kHz, and the pole's state is the output:
+
+- PRISM's outputs, while an inner cable arrives at MORPH or WARP (or at FM while table B is a scan bank and FM places its window);
+- a gate in plain-gain mode;
+- a filter's output, while an inner cable arrives at MOD, WID CV or DEP CV;
+- RING and BLEND;
+- HELIX's FINAL through its AM path, with TO AMP on.
+
+Outside an island nothing has this stage.
+
+### What keeps the cable that waits a tick
+
+SIDEBAND's shifter, ARC, CADENCE, RELAY, VECTOR, DOCK (mixer and preamp), APERTURE's MIX, FLUX's noise and random voltages, the modulation oscillators of HELIX and PRISM (so also SYNC to the main oscillator), every pitch CV jack, HELIX's ORDER CV and INDEX CV, PRISM's MOD FM jack. A ring through any of these is cut where it always was and the closing cable carries the last tick. A cable from one island to another is an ordinary cable and carries the heard value.
+
+### Safety
+
+If a state is not finite or passes 100 V at the end of a tick, the island's states are put back to where the tick began, the outputs stand still for that tick, and the tick is counted. If the tick began past the bound, or 64 ticks in a row are held, the island starts again from rest. A ring whose gain is really above one is held this way: RING into its own MOD input with an outside carrier above 5 V, or a filter with AM into its own input.
+
+### Cost and accuracy
+
+- Without a loop: no extra cost.
+- With one, on the build machine (Intel Xeon, 2.3 GHz): 3.2 microseconds a voice and tick for HELIX in its own FM (1.4 unsolved), 6.1 for preset 87 (2.3 unsolved). Open: bring this down.
+- Four steps against thirty-two, the three reference loops and HELIX with PRISM, 55 to 1760 Hz: within 0.00002 cents and 0.003 dB in harmonics 1 to 20. Presets 86 and 87 are chaotic at several pitches and are compared by long-term spectrum (`python3 tools/b259_loops.py`).
+
+### Open questions
+
+- Whether pitch CV jacks should be solved inside an island (exponential FM of an oscillator by itself).
+- Whether the guard's 100 V is right for FLUX's states, which pass it in a self-oscillating patch while its output stays within 10 V.

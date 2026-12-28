@@ -88,6 +88,9 @@ struct Work {
     sk: f64
     fa: f64
     am: bool                // FINAL's AM path has its stage
+    sine: bool              // somebody hears the sine or it is on a ring
+    still: bool             // TIMBRE, SYMMETRY and the modulation wave stand still on this stretch and no
+    feed: spacelab.b259.Feed    // inner cable bends them: what they make of themselves is worked out once
     ta: f64                 // the stretch of the modulation wave being stepped
     tb: f64
     ma: f64
@@ -102,6 +105,9 @@ struct Ev {
     r: [f64; 32]
     out: [f64; 11]
     jv: [f64; 33]
+    g: [f64; 4]             // with `full` and HELIX standing still: its four quantities with corners,
+    gr: [f64; 4]            // and their slopes but for what the FM jack's own slope adds
+    te: f64
 }
 
 /// A step's end: the states, `Ev` there, how fast the outputs move, and the quantities that
@@ -144,7 +150,7 @@ fn island_outs(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.R
     let out: [f64; 11] = [0.0; 11]
     if wk.unit[0] == 1 {
         out[0] = spacelab.b259.MAKEUP * st.z + (if wk.am { x[X_AM] } else { 0.0 })
-        out[1] = HELIX_SINE_GAIN * spacelab.b259.sine_now(wk.slow, st, rg)
+        if wk.sine { out[1] = HELIX_SINE_GAIN * spacelab.b259.sine_now(wk.slow, st, rg) }
     }
     if wk.unit[1] == 1 { out[2] = prism_output(s, wk.pr, x, wk.ext(3, t), wk.ext(4, t), wk.ext(5, t), wk.pr.m0 + (wk.pr.m1 - wk.pr.m0) * t) }
     for c in 0..4u64 { if wk.unit[2 + c] == 1 { out[3 + c] = gate_output(s.circuit, wk.gate[c], x, X_GATE + 4 * c) } }
@@ -159,8 +165,8 @@ fn island_outs(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.R
 }
 
 /// `slopes(state, jacks)` for every unit, with the jacks made from the outputs *now*.
-fn island_eval(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.Regime, x: [f64; 32], t: f64) -> Ev {
-    let ev = Ev { hr: spacelab.b259.rest(), r: [0.0; 32], out: island_outs(s, wk, st, rg, x, t), jv: [0.0; 33] }
+fn island_eval(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.Regime, x: [f64; 32], t: f64, full: bool) -> Ev {
+    let ev = Ev { hr: spacelab.b259.rest(), r: [0.0; 32], out: island_outs(s, wk, st, rg, x, t), jv: [0.0; 33], g: [0.0; 4], gr: [0.0; 4], te: 0.0 }
     for u in 0..UNITS {
         if wk.unit[u] == 0 { continue }
         for j in UJ_AT[u]..UJ_AT[u + 1] {
@@ -170,8 +176,18 @@ fn island_eval(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.R
         }
     }
     if wk.unit[0] == 1 {
-        let e = spacelab.b259.eval(s.b259, wk.slow, st, rg, spacelab.b259.feed(wk.slow, wk.helix_jacks(ev.jv, [0.0; 33], t)), false)
+        let f = wk.feed
+        if wk.still {
+            f.w = wk.w0 + (wk.w1 - wk.w0) * t
+            f.jack = spacelab.b259.JACK_GAIN * wk.fa * ev.jv[0]
+        } else {
+            f = spacelab.b259.feed(wk.slow, wk.helix_jacks(ev.jv, [0.0; 33], t))
+        }
+        let e = spacelab.b259.eval(s.b259, wk.slow, st, rg, f, full && wk.still)
         ev.hr = e.rate
+        ev.g = e.g
+        ev.gr = e.gr
+        ev.te = f.te
         if wk.am { ev.r[X_AM] = wk.k40 * (e.fin - spacelab.b259.MAKEUP * st.z - x[X_AM]) }
     }
     if wk.unit[1] == 1 { prism_slopes(s, wk.pr, wk.k40, x, ev.jv[3], ev.jv[4], ev.jv[5], wk.pr.m0 + (wk.pr.m1 - wk.pr.m0) * t, mut ev.r) }
@@ -196,15 +212,56 @@ fn island_eval(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.R
     y
 }
 
-/// A step's end at `t`: `island_eval` there, then how fast each output moves (along the
-/// solution, by a centred difference a thousandth of a tick either side), how fast the jacks
-/// move, and the quantities with corners.
+/// A step's end at `t`: `island_eval` there, then how fast each output moves, how fast the
+/// jacks move, and the quantities with corners.
 fn island_node(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.Regime, x: [f64; 32], t: f64) -> Node {
-    let nd = Node { st: st, x: x, ev: island_eval(s, wk, st, rg, x, t), outr: [0.0; 11], g: [0.0; 8], gr: [0.0; 8], te: 0.0 }
+    let nd = Node { st: st, x: x, ev: island_eval(s, wk, st, rg, x, t, true), outr: [0.0; 11], g: [0.0; 8], gr: [0.0; 8], te: 0.0 }
+    // how fast each output moves: a stage's output is its state; HELIX's and a gate's are worked
+    // out; PRISM's and a filter's without a stage by a centred difference along the solution, a
+    // thousandth of a tick either side
     let eps = 1.0e-3
-    let ahead = island_outs(s, wk, spacelab.b259.step_to(st, nd.ev.hr, eps), rg, along(x, nd.ev.r, eps), t + eps)
-    let behind = island_outs(s, wk, spacelab.b259.step_to(st, nd.ev.hr, -eps), rg, along(x, nd.ev.r, -eps), t - eps)
-    for g in 0..GROUPS { nd.outr[g] = (ahead[g] - behind[g]) / (2.0 * eps) }
+    let r = nd.ev.r
+    if wk.unit[0] == 1 {
+        nd.outr[0] = spacelab.b259.MAKEUP * nd.ev.hr.z + (if wk.am { r[X_AM] } else { 0.0 })
+        nd.outr[1] = HELIX_SINE_GAIN * spacelab.b259.sine_rate(wk.slow, st, rg, nd.ev.hr.phi)
+    }
+    if wk.unit[1] == 1 {
+        if wk.pr.staged {
+            nd.outr[2] = r[X_PRISM + 2]
+        } else {
+            let mr = wk.pr.m1 - wk.pr.m0
+            let m = wk.pr.m0 + mr * t
+            let ahead = prism_raw(s, wk.pr, x[X_PRISM] + eps * r[X_PRISM], wk.ext(3, t + eps), wk.ext(4, t + eps), wk.ext(5, t + eps), m + eps * mr)
+            let behind = prism_raw(s, wk.pr, x[X_PRISM] - eps * r[X_PRISM], wk.ext(3, t - eps), wk.ext(4, t - eps), wk.ext(5, t - eps), m - eps * mr)
+            nd.outr[2] = 5.0 * ((ahead - behind) / (2.0 * eps) - r[X_PRISM + 1])
+        }
+    }
+    for c in 0..4u64 {
+        if wk.unit[2 + c] == 0 { continue }
+        let at = X_GATE + 4 * c
+        if wk.gate[c].mode == 0 {
+            nd.outr[3 + c] = r[at + 3]
+        } else {
+            let th = spacelab.exco.tanh(x[at + 1] / s.circuit.output_ceiling)
+            let lp_r = 20.0 * (1.0 - th * th) * r[at + 1]
+            nd.outr[3 + c] = if wk.gate[c].mode == 1 { lp_r * x[at + 2] + 20.0 * s.circuit.output_ceiling * th * r[at + 2] } else { lp_r }
+        }
+    }
+    for q in 0..2u64 {
+        if wk.unit[6 + q] == 0 { continue }
+        let at = X_FLUX + 3 * q
+        if wk.fx[q].staged {
+            nd.outr[7 + q] = r[at + 2]
+        } else {
+            let ca = wk.flux_co(q, t + eps)
+            let cb = wk.flux_co(q, t - eps)
+            nd.outr[7 + q] = (flux_knee((x[at] + eps * r[at]) * ca[1] * ca[2]) - flux_knee((x[at] - eps * r[at]) * cb[1] * cb[2])) / (2.0 * eps)
+        }
+    }
+    if wk.unit[8] == 1 {
+        nd.outr[9] = r[X_RING + 1]
+        nd.outr[10] = r[X_RING + 2]
+    }
     let jr: [f64; 33] = [0.0; 33]
     for u in 0..UNITS {
         if wk.unit[u] == 0 { continue }
@@ -214,7 +271,14 @@ fn island_node(s: Shared, wk: Work, st: spacelab.b259.State, rg: spacelab.b259.R
             jr[j] = sum
         }
     }
-    if wk.unit[0] == 1 {
+    if wk.unit[0] == 1 && wk.still {
+        for i in 0..4u64 {
+            nd.g[i] = nd.ev.g[i]
+            nd.gr[i] = nd.ev.gr[i]
+        }
+        nd.gr[2] = nd.gr[2] + spacelab.b259.JACK_GAIN * wk.fa * jr[0]
+        nd.te = nd.ev.te
+    } else if wk.unit[0] == 1 {
         let f = spacelab.b259.feed(wk.slow, wk.helix_jacks(nd.ev.jv, jr, t))
         let e = spacelab.b259.eval(s.b259, wk.slow, st, rg, f, true)
         for i in 0..4u64 {
@@ -344,7 +408,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         pr: prism_par(v, s, pd, v.isle.m_prism), gate: [gate_par(v, s, 0), gate_par(v, s, 1), gate_par(v, s, 2), gate_par(v, s, 3)],
         fx: [flux_par(s, 0), flux_par(s, 1)], fx_own: [true; 2], fx_x0: [0.0; 2], fx_x1: [0.0; 2], fx_fixed: [false; 2], fx_c0: [0.0; 6], fx_c1: [0.0; 6],
         ring: ring_par(s), slow: v.hx.slow, w0: 0.0, w1: 0.0, tk: s.params[K_HELIX_TIMBRE], tg: bip(s.params[K_HELIX_TIMBRE_AMT]) / 10.0,
-        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am: false, ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
+        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am: false, sine: p.comp[1] != 0 || p.heard[1] == 1, still: false, feed: spacelab.b259.feed(v.hx.slow, v.hx.last), ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
     // what arrives from outside: every cable into a unit jack that is not inner
     for m in 0..5u64 {
         if p.member[m] == 0 { continue }
@@ -430,7 +494,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         bare.pr.staged = false
         bare.fx[0].staged = false
         bare.fx[1].staged = false
-        let ev = island_eval(s, bare, st, rg, x, 0.0)
+        let ev = island_eval(s, bare, st, rg, x, 0.0, false)
         if wk.am && (fresh || v.isle.stg & 1 == 0) {
             let e = spacelab.b259.eval(b, wk.slow, st, rg, spacelab.b259.feed(wk.slow, bare.helix_jacks(ev.jv, [0.0; 33], 0.0)), false)
             x[X_AM] = e.fin - spacelab.b259.MAKEUP * st.z
@@ -465,21 +529,28 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
     let speed_was: f64 = 0.0
     let t: f64 = 0.0
     let place: u64 = 0
+    let jumps = if wk.unit[0] == 0 { 0 } else if wave.n < spacelab.b259.WAVE_MOST { wave.n } else { spacelab.b259.WAVE_MOST }
     wk.ta = 0.0
-    wk.tb = 1.0
+    wk.tb = if jumps == 0 { 1.0 } else { std.f64.clamp(wave.at[0], 0.0, 1.0) }
     wk.ma = wave.start
-    wk.mb = wave.start
+    wk.mb = if jumps == 0 { wave.end } else { wave.before[0] }
+    let quiet = wk.unit[0] == 1 && wk.ic_at[3] == wk.ic_at[1] && wk.ext0[1] == wk.ext1[1] && wk.ext0[2] == wk.ext1[2]
+    wk.still = quiet && wk.ma == wk.mb
+    if wk.still { wk.feed = spacelab.b259.feed(wk.slow, wk.helix_jacks(wk.ext0, [0.0; 33], 0.0)) }
     let n0 = island_node(s, wk, st, rg, x, 0.0)
     for c in 0..4u64 { up[c] = n0.g[4 + c] >= 0.0 }
-    let jumps = if wk.unit[0] == 0 { 0 } else if wave.n < spacelab.b259.WAVE_MOST { wave.n } else { spacelab.b259.WAVE_MOST }
     for stretch in 0..(jumps + 1) {
         wk.ta = if stretch == 0 { 0.0 } else { std.f64.clamp(wave.at[stretch - 1], t, 1.0) }
         wk.tb = if stretch == jumps { 1.0 } else { std.f64.clamp(wave.at[stretch], wk.ta, 1.0) }
         wk.ma = if stretch == 0 { wave.start } else { wave.after[stretch - 1] }
         wk.mb = if stretch == jumps { wave.end } else { wave.before[stretch] }
+        if stretch > 0 {
+            wk.still = quiet && wk.ma == wk.mb
+            if wk.still { wk.feed = spacelab.b259.feed(wk.slow, wk.helix_jacks(wk.ext0, [0.0; 33], t)) }
+        }
         if stretch > 0 && wave.after[stretch - 1] != wave.before[stretch - 1] {
             // the wave jumped: what it bends may have landed past a corner
-            let ev = island_eval(s, wk, st, rg, x, t)
+            let ev = island_eval(s, wk, st, rg, x, t, false)
             rg = spacelab.b259.rejoin(b, wk.slow, st, rg, spacelab.b259.feed(wk.slow, wk.helix_jacks(ev.jv, [0.0; 33], t)))
         }
         island_bounds(s, wk, rg, up, mut lo, mut hi)
@@ -497,9 +568,9 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
             let tries: u64 = 0
             loop {
                 // one Runge-Kutta step of order four, the loop closed at every stage
-                let e2 = island_eval(s, wk, spacelab.b259.step_to(st, n0.ev.hr, 0.5 * h), rg, along(x, n0.ev.r, 0.5 * h), t + 0.5 * h)
-                let e3 = island_eval(s, wk, spacelab.b259.step_to(st, e2.hr, 0.5 * h), rg, along(x, e2.r, 0.5 * h), t + 0.5 * h)
-                let e4 = island_eval(s, wk, spacelab.b259.step_to(st, e3.hr, h), rg, along(x, e3.r, h), t + h)
+                let e2 = island_eval(s, wk, spacelab.b259.step_to(st, n0.ev.hr, 0.5 * h), rg, along(x, n0.ev.r, 0.5 * h), t + 0.5 * h, false)
+                let e3 = island_eval(s, wk, spacelab.b259.step_to(st, e2.hr, 0.5 * h), rg, along(x, e2.r, 0.5 * h), t + 0.5 * h, false)
+                let e4 = island_eval(s, wk, spacelab.b259.step_to(st, e3.hr, h), rg, along(x, e3.r, h), t + h, false)
                 let sixth = h / 6.0
                 let k1 = n0.ev.hr
                 let st1 = spacelab.b259.State { phi: st.phi + sixth * (k1.phi + 2.0 * (e2.hr.phi + e3.hr.phi) + e4.hr.phi),

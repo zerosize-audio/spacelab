@@ -248,7 +248,7 @@ const PER_SPAN: f64 = 1.0 / JFET_SPAN
 const PER_GROUND: f64 = 1.0 / R_GROUND
 const PER_TIMBRE: f64 = 1.0 / R_TIMBRE
 const JFET_GAIN: f64 = (A_MAX / A_SINE - GAIN_SHUT) / R_FEEDBACK
-const JACK_GAIN: f64 = FM_JACK / 5.0
+pub const JACK_GAIN: f64 = FM_JACK / 5.0
 const QUARTER: f64 = 0.5 * std.f64.PI
 
 pub fn feed(k: Slow, j: Jacks) -> Feed {
@@ -357,6 +357,16 @@ pub fn sine_now(k: Slow, st: State, rg: Regime) -> f64 {
     let tri_raw = if rg.seg == 0 { st.phi * tri_slope } else if rg.seg == 3 { (st.phi - 1.0) * tri_slope } else { 1.0 + (st.phi - 0.5 * k.d) * tri_slope }
     let p = unit(std.f64.clamp(tri_raw, -1.0, 1.0))
     SINE * (p + SINE_H2 * (1.0 - 2.0 * p * p))
+}
+
+/// How fast the sine output moves, volts a tick, while the phase moves at `speed` cycles a tick.
+pub fn sine_rate(k: Slow, st: State, rg: Regime, speed: f64) -> f64 {
+    let tri_slope = if rg.seg == 0 || rg.seg == 3 { k.climb } else { k.drop }
+    let tri_raw = if rg.seg == 0 { st.phi * tri_slope } else if rg.seg == 3 { (st.phi - 1.0) * tri_slope } else { 1.0 + (st.phi - 0.5 * k.d) * tri_slope }
+    let tri = std.f64.clamp(tri_raw, -1.0, 1.0)
+    let p = unit(tri)
+    let tri_r = if tri_raw == tri { tri_slope * speed } else { 0.0 }
+    SINE * (1.0 - 4.0 * SINE_H2 * p) * QUARTER * std.f64.sqrt(std.f64.max(1.0 - p * p, 0.0)) * tri_r
 }
 
 /// The slopes of the state for what arrives at the jacks: the right-hand side.

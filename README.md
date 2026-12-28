@@ -269,21 +269,64 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     tick 794 and 600 ns (152 ns for the old oscillator); and four voices of the starting
     patch take 30% of real time (44% before the lanes). The speed figures under "Not done"
     below are still those of the old oscillator.
-  - **Loops.** A cable that closes a loop still waits a tick, and through HELIX's outputs,
-    which are sixteen ticks late, a loop is seventeen ticks late (177 microseconds at 48 kHz):
-    MAIN WAVE into HELIX's own MAIN FM or TIMBRE CV, directly or through a gate; with PRISM
-    in the loop (its output eight ticks late, its FM jack eight more) thirty-three. That
-    delay is heard as colour: against the same loop closed with no delay, MAIN WAVE into
-    its own MAIN FM (amount 0.6, TIMBRE 0.35) is off by 9 to 46 dB in its harmonics from
-    55 Hz to 1760 Hz, and into its own TIMBRE CV by 6 to 25 dB; the pitch hardly moves
-    (under 0.6 cents), since the FM jack's DC is taken off. The oscillator can already
-    close those two loops inside the tick (`self_fm` and `self_timbre` in
-    `src/b259_voice.blood`): every stage of every step takes FINAL as that stage's state has
-    it. Four steps then agree with thirty-two to 0.00001 cents and 0.0002 dB in harmonics 1
-    to 20, and two against four differ sixteen times more than four against eight
-    (`python3 tools/b259_accept.py --loops`). The engine does not use it yet: finding the
-    loops in a patch and solving a whole loop of several modules as one system is the next
-    piece of work.
+  - **Loops.** Cables that form a ring are found and solved inside the tick, as wires
+    (`src/island.blood`, `src/island_units.blood`, `src/island_solve.blood`).
+    - *What a loop is.* A table says which inputs each output depends on. Outputs, cables
+      and inputs make a graph; its strongly connected components are the *islands*, and a
+      cable with both ends in one is an *inner* cable. The modulation oscillator's sine into
+      MAIN FM is no loop; MAIN WAVE into MAIN FM is; MAIN SINE into TIMBRE CV is not, since
+      the sine does not depend on TIMBRE. Planning runs when a cable changes, in fixed
+      storage.
+    - *What is solved.* Nine units a voice: HELIX's principal oscillator (through MAIN FM,
+      TIMBRE CV and SYM CV), PRISM's oscillator (FM, MORPH, WARP), each of APERTURE's four
+      gates (IN, CV, VEL), each of FLUX's two filters (IN, MOD, FRQ CV, WID CV, DEP CV) and
+      SIDEBAND's balanced modulator (MOD, CAR, BLEND CV, CAR CV, CAR FM). Each is written as
+      `outputs(state)` and `slopes(state, jacks)`. The states of all units in islands are one
+      vector; at each stage of each Runge-Kutta step the outputs *now* come from the
+      states, the inner cables are summed into the jacks beside what arrives from outside
+      (a straight line across the tick), and all slopes follow. Steps end at HELIX's corners,
+      at its modulation wave's jumps and where a gate's level turns from attack to release.
+    - *What keeps the cable that waits a tick.* A ring through anything else: a modulation
+      oscillator of HELIX or PRISM, a pitch CV jack, HELIX's ORDER and INDEX CV (vactrols),
+      PRISM's MOD FM jack as a scan position, FLUX's noise and random voltages, SIDEBAND's
+      shifter, APERTURE's MIX, ARC, CADENCE, RELAY, VECTOR and DOCK. A cable from one island
+      to another is not inner and carries the heard value.
+    - *The 40 kHz stage.* An output that follows an input with no state between would
+      leave a ring with no single solution: PRISM from MORPH and WARP, a gate in plain-gain
+      mode, a filter from what moves its width or level, RING and BLEND, and HELIX's FINAL
+      through its AM path with TO AMP on. Such an output gets one pole at 40 kHz while a
+      cable of an island arrives at that input (the gate in plain-gain mode, RING, BLEND
+      and HELIX's AM path whenever they are in an island). Outside an island nothing has it.
+    - *What is heard.* Every output of a unit in an island reaches the rest of the patch as
+      HELIX's always did: moments of the tick through the projector, sixteen ticks late.
+      Outside an island a gate and a filter have no such delay and PRISM has eight ticks.
+      Knobs of a unit in an island move once a tick.
+    - *Safety.* If a state is not finite or passes 100 V, the island is put back where the
+      tick began, the tick is heard standing still, and it is counted
+      (`Engine.island_holds`). A tick that began past the bound, or 64 held in a row, starts
+      the island again from rest. A ring with real gain above one does this: RING into its
+      own MOD with an outside carrier above 5 V, or a filter with AM into its own input.
+    - *Measured* (`python3 tools/b259_loops.py`): MAIN WAVE into its own TIMBRE CV, into
+      its own MAIN FM, the same through a gate, and HELIX and PRISM into each other's FM,
+      at 55 to 1760 Hz: four steps against thirty-two within 0.00002 cents and 0.003 dB in
+      harmonics 1 to 20, and two steps against four differ about fifteen times more than
+      four against eight. The engine as it was differs from the solved loop by 4 to 59 dB
+      in single harmonics, and in pitch by up to 10.6 cents (MAIN WAVE into MAIN FM at
+      1760 Hz). Presets 86 and 87 are chaotic at five of their ten pitches (two runs that
+      start 1e-9 apart separate a hundredfold or more in three seconds); there the
+      long-term spectra of four and thirty-two steps agree within 0.6 dB. Two rows miss
+      their target: preset 86 at 1760 Hz differs by 2.6 dB in harmonics 56 dB and more
+      below the strongest (0.05 dB among those within 40 dB), and preset 87 at 110 Hz shows
+      no convergence because all its differences are below 0.001 dB.
+      Plugging or pulling the closing cable makes no step larger than the wave's own.
+    - *Cost.* A patch without a loop costs what it did (four voices of the starting patch,
+      ten seconds: 4.30 s before, 4.19 s after, on the build machine). A voice with an
+      island runs HELIX on the scalar path and costs, on that machine, 3.2 microseconds a
+      tick with HELIX alone in it (1.4 with the loop not solved), 3.8 with a gate (1.7),
+      4.4 with PRISM (1.6) and 6.1 for preset 87 (2.3): 31% to 58% of a core a voice, about
+      two and a half times the same patch unsolved. That is far above the prototype's
+      figure and has not been brought down yet; rerun `python3 tools/b259_loops.py --cost`.
+    - *The switch.* `Isles.solve = 0` gives the engine as it was: every loop waits a tick.
   In their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
   projection core.
 - PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables
@@ -341,9 +384,15 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 **Not done**
 
 - The engine the spec describes. Signals are plain samples at twice the host rate. Modules run
-  in the order the patch implies, so a chain of modules has no cable delay, but a cable that
-  closes a loop carries the previous tick (about 10 microseconds); the spec's
-  polynomial-and-events signals and delay-free feedback loops are not started.
+  in the order the patch implies, so a chain of modules has no cable delay. A ring of cables
+  through the oscillators, the gates, FLUX's filters or the balanced modulator is solved
+  inside the tick (see "Loops" above); a ring through anything else still carries the
+  previous tick on the cable that closes it (about 10 microseconds). The spec's
+  polynomial-and-events signals between all modules are not started.
+- Loops: the cost of an island (two and a half times the unsolved voice) has not been brought
+  down; pitch CV jacks, ORDER CV and INDEX CV are not solved inside an island; a knob of a
+  unit in an island moves in steps of a tick; SYNC to the main oscillator is not counted as a
+  dependence.
 - Of CB-SPMP (as of its commit 68793f2), the low-latency output chain, left out on purpose,
   and vector lanes across voices. Its voice bank is ported (`src/cbbank.blood`,
   `src/cbnetwork.blood`, `src/cbcores.blood`): the clock, the finder of the instants at which a
