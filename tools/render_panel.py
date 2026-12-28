@@ -5,22 +5,23 @@ Design units: 1 unit = 1 design pixel, built under a root scaled to metres (1 px
 import bpy, bmesh, math, sys
 from mathutils import Vector, Matrix
 
+if '--' in sys.argv: sys.argv = ['x'] + sys.argv[sys.argv.index('--') + 1:]      # run by Blender itself: blender -b -P render_panel.py -- OUT ...
 OUT = sys.argv[1]
 PCT = int(sys.argv[2]) if len(sys.argv) > 2 else 50
 SAMPLES = int(sys.argv[3]) if len(sys.argv) > 3 else 32
 CROP = [float(v) for v in sys.argv[4:8]] if len(sys.argv) > 7 else None
 import os
 # The look: bright brushed aluminium that is real metal, lit by a small hard sun and a large
-# soft box; black plastics matte enough to stay black beside it; spun, dished caps on the big
-# knobs and moulded plastic small knobs. Each value can be overridden from the environment.
+# soft box; black plastics matte enough to stay black beside it; lathe-turned, satin caps with a
+# cut chamfer on the big knobs (SPUNV) and moulded plastic small knobs. Each value can be overridden from the environment.
 for _k, _v in dict(VIEW='Standard', LOOK='None', EXPO='-0.1', PCOL='#F4F5F7', PMET='1.0', GRAIN='1.5', BUMP='0.35', WEAR='0.35',
                    SOFT='160', SUN='2.4', SUNANG='5', SUNX='-34', SUNY='-30', SBOX='30', WORLD='0.03',
-                   SPEC='0.16', DEEP='0.6', CAPC='#A9ABAF', CAPR='0.42', CAPA='0.85', SPUN='0.25', DISH='1.6').items():
+                   SPEC='0.16', DEEP='0.6', CAPC='#A9ABAF', CAPR='0.42', CAPA='0.85', SPUN='0.25', DISH='1.6', SPUNV='2').items():
     os.environ.setdefault(_k, _v)
 SOFT = float(os.environ.get('SOFT', 210)); SUN = float(os.environ.get('SUN', 1.6))
 
 import json, glob
-MODDIR = '/home/claude/modules'
+MODDIR = os.environ.get('MODDIR', '/home/claude/modules')
 ORDER = [['helix', 'prism', 'flux', 'sideband', 'aperture'], ['relay', 'cadence', 'arc', 'dock', 'vector']]
 UNITS = {}
 AUD = {'helix': {'MOD FM', 'MAIN FM', 'MOD SINE', 'MOD WAVE', 'MAIN SINE', 'MAIN WAVE'},
@@ -186,13 +187,16 @@ def brushed(m, sx, sy, strength, radial=False):
         nt.links.new(tc.outputs['Object'], sx_.inputs[0])
         nt.links.new(sx_.outputs['Y'], at.inputs[0]); nt.links.new(sx_.outputs['X'], at.inputs[1])
         nt.links.new(tc.outputs['Object'], ln.inputs[0])
-        nt.links.new(at.outputs[0], cb.inputs['X']); nt.links.new(ln.outputs['Value'], cb.inputs['Y'])
+        # Round the axis by a point on a circle and not by the angle itself, which jumps where it wraps.
+        fl_ = nt.nodes.new('ShaderNodeCombineXYZ'); nm = nt.nodes.new('ShaderNodeVectorMath'); nm.operation = 'NORMALIZE'; sn = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(sx_.outputs['X'], fl_.inputs['X']); nt.links.new(sx_.outputs['Y'], fl_.inputs['Y']); nt.links.new(fl_.outputs[0], nm.inputs[0]); nt.links.new(nm.outputs['Vector'], sn.inputs[0])
+        nt.links.new(sn.outputs['X'], cb.inputs['X']); nt.links.new(sn.outputs['Y'], cb.inputs['Y']); nt.links.new(ln.outputs['Value'], cb.inputs['Z'])
         nt.links.new(cb.outputs[0], mp.inputs['Vector'])
         tg = nt.nodes.new('ShaderNodeTangent'); tg.direction_type = 'RADIAL'; tg.axis = 'Z'
     else:
         nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
         tg = nt.nodes.new('ShaderNodeTangent'); tg.direction_type = 'RADIAL'; tg.axis = 'Y'
-    mp.inputs['Scale'].default_value = (sx, sy, 1)
+    mp.inputs['Scale'].default_value = (sx, sx, sy) if radial else (sx, sy, 1)
     nt.links.new(mp.outputs[0], nz.inputs['Vector'])
     nt.links.new(nz.outputs['Fac'], bp.inputs['Height'])
     nt.links.new(bp.outputs[0], b.inputs['Normal'])
@@ -383,6 +387,40 @@ def knob_std(R, h, cap='cap'):
     return mesh('knob%d%s' % (R, cap), build, [M['body'], capm, M['ink' if cap == 'cap_level' else 'ivory']])
 
 
+SPUNV = int(os.environ.get('SPUNV', 0) or 0)       # which lathe-turned finish the big caps have; 0: the plain radial brushing
+# Colours are well under aluminium's own: the soft box mirrored in a smooth cap is brighter than
+# the picture's white, and a turned face photographed under one is exposed down the same way.
+SPUN_FINISH = {1: dict(col='#6E7074', rough=0.28, aniso=0.95, fine=0.10, dr=0.06, coat=0.0),      # turned on a lathe, left bare
+               2: dict(col='#74767A', rough=0.38, aniso=0.80, fine=0.06, dr=0.04, coat=0.2),      # turned, then satin anodised
+               3: dict(col='#6E7074', rough=0.20, aniso=0.97, fine=0.08, dr=0.05, coat=0.0)}      # diamond cut: crisp and bright
+
+
+def spun(m, f):
+    """A face turned on a lathe: concentric grooves too fine to count, a few broader bands where
+    the tool fed unevenly, and highlights that fan out from the centre because every groove
+    reflects along its own direction."""
+    nt = m.node_tree; b = nt.nodes['Principled BSDF']; new = nt.nodes.new; link = nt.links.new
+    tc = new('ShaderNodeTexCoord'); sp = new('ShaderNodeSeparateXYZ'); fl = new('ShaderNodeCombineXYZ')
+    ln = new('ShaderNodeVectorMath'); ln.operation = 'LENGTH'
+    link(tc.outputs['Object'], sp.inputs[0]); link(sp.outputs['X'], fl.inputs['X']); link(sp.outputs['Y'], fl.inputs['Y']); link(fl.outputs[0], ln.inputs[0])
+    def rings(per_unit, detail):
+        mu = new('ShaderNodeMath'); mu.operation = 'MULTIPLY'; mu.inputs[1].default_value = per_unit
+        cb = new('ShaderNodeCombineXYZ'); nz = new('ShaderNodeTexNoise')
+        nz.inputs['Scale'].default_value = 1.0; nz.inputs['Detail'].default_value = detail
+        link(ln.outputs['Value'], mu.inputs[0]); link(mu.outputs[0], cb.inputs['X']); link(cb.outputs[0], nz.inputs['Vector'])
+        return nz
+    fine, broad = rings(9.0, 2.0), rings(1.3, 1.0)
+    b1 = new('ShaderNodeBump'); b1.inputs['Strength'].default_value = f['fine']; b1.inputs['Distance'].default_value = 0.05
+    b2 = new('ShaderNodeBump'); b2.inputs['Strength'].default_value = f['fine'] * 0.6; b2.inputs['Distance'].default_value = 0.12
+    link(fine.outputs['Fac'], b1.inputs['Height']); link(broad.outputs['Fac'], b2.inputs['Height'])
+    link(b1.outputs[0], b2.inputs['Normal']); link(b2.outputs[0], b.inputs['Normal'])
+    mr = new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value = 0.3; mr.inputs['From Max'].default_value = 0.7
+    mr.inputs['To Min'].default_value = f['rough'] - f['dr']; mr.inputs['To Max'].default_value = f['rough'] + f['dr']
+    link(broad.outputs['Fac'], mr.inputs['Value']); link(mr.outputs[0], b.inputs['Roughness'])
+    tg = new('ShaderNodeTangent'); tg.direction_type = 'RADIAL'; tg.axis = 'Z'; link(tg.outputs[0], b.inputs['Tangent'])
+    b.inputs['Coat Roughness'].default_value = 0.2
+
+
 def knob_mesh(R, h, cap='cap'):
     k = R / 30.0
     if R <= 30: return knob_std(R, h, cap)
@@ -390,12 +428,30 @@ def knob_mesh(R, h, cap='cap'):
         lathe(bm, [(R, 0), (R, 2.2 * k), (R - 1 * k, 3.2 * k), (R - 11 * k, 4.6 * k)], 0)
         lathe(bm, [(R - 11 * k, 4.6 * k), (R - 11.6 * k, h - 2 * k), (R - 13 * k, h)], 0)
         _d = float(os.environ.get('DISH', 0.0)) * k
-        lathe(bm, [(R - 13 * k, h), (R - 13.3 * k, h - 0.15 * k), (R - 13.9 * k, h - 0.4 * k), ((R - 13.9 * k) * 0.66, h - 0.4 * k - 0.45 * _d), ((R - 13.9 * k) * 0.33, h - 0.4 * k - 0.85 * _d), (0, h - 0.4 * k - _d)], 1)
-        box(bm, 0, (R - 13 * k) * 0.5, h - 0.1 * k, 2.6 * k, (R - 13 * k) * 0.95, 0.6 * k, 2)
+        if SPUNV and cap != 'cap':
+            # The cap as a turned disc standing a little proud of its bezel: a polished chamfer
+            # round the edge, a shallow dish, and the pointer as a filled engraving that follows it.
+            rc = R - 13 * k; ch = (1.5 if SPUNV == 3 else 1.0) * k; rf = rc - ch; top = h + 0.3 * k + ch * 0.8
+            lathe(bm, [(rc, h), (rc, h + 0.3 * k), (rf, top)], 4)
+            dish = lambda r: top - _d * 0.6 * (1.0 - (r / rf) ** 2)
+            lathe(bm, [(rf * (1.0 - q / 12.0), dish(rf * (1.0 - q / 12.0))) for q in range(13)], 1)
+            w = 1.0 * k; row = []
+            for q in range(13):
+                y = rf * 0.96 * q / 12.0; z = dish(y) + 0.05 * k
+                row.append((bm.verts.new((-w, y, z)), bm.verts.new((w, y, z))))
+            for (a0, a1), (b0, b1) in zip(row, row[1:]):
+                fc = bm.faces.new([a0, a1, b1, b0]); fc.material_index = 2
+        else:
+            # The dish as a smooth bowl in many rings: in a few conical bands, each band mirrored
+            # the sun along one radius, a thin bright line from the centre that did not turn with the knob.
+            rf = R - 13.9 * k
+            lathe(bm, [(R - 13 * k, h), (R - 13.3 * k, h - 0.15 * k)] + [(rf * (1.0 - q / 16.0), h - 0.4 * k - _d * (1.0 - (1.0 - q / 16.0) ** 2)) for q in range(17)], 1)
+            box(bm, 0, (R - 13 * k) * 0.5, h - 0.1 * k, 2.6 * k, (R - 13 * k) * 0.95, 0.6 * k, 2)
         for q in range(9):
             a = math.radians(-120 + 30 * q)
             box(bm, (R - 5.5 * k) * math.sin(a), (R - 5.5 * k) * math.cos(a), 3.9 * k, 1.5 * k, (6.5 if q % 4 == 0 else 4.2) * k, 0.5 * k, 3, -a)
-    return mesh('knobC%d%s' % (R, cap), build, [M['k_skirt'], M[cap], M['ink' if cap == 'cap_level' else 'ivory'], M['ink']])
+    if 'cap_edge' not in M: M['cap_edge'] = mat('cap_edge', '#D8DADC', 0.12, 1.0)      # the chamfer, cut bright
+    return mesh('knobC%d%s' % (R, cap), build, [M['k_skirt'], M[cap], M['ink' if cap == 'cap_level' else 'ivory'], M['ink'], M['cap_edge']])
 
 
 def jack_mesh(t):
@@ -477,7 +533,13 @@ for cid, _n, _hx in CODE:
     else:
         # bead-blasted aluminium: matte, but metal
         M['cap_' + cid] = mat('cap_' + cid, _hx, float(os.environ.get('CAPR', 0.55)), float(os.environ.get('CAPM', 1.0)), coat=0.0, aniso=float(os.environ.get('CAPA', 0.0)))
-        if os.environ.get('SPUN'): brushed(M['cap_' + cid], 0.3, 55.0, float(os.environ.get('SPUN')), radial=True)
+        if SPUNV:
+            _f = SPUN_FINISH[SPUNV]
+            if os.environ.get('SPUNC'): _f = dict(_f, col=os.environ['SPUNC'])
+            for _q in ('rough', 'aniso', 'fine', 'dr'):
+                if os.environ.get('SPUN_' + _q): _f = dict(_f, **{_q: float(os.environ['SPUN_' + _q])})
+            M['cap_' + cid] = mat('cap_' + cid, _f['col'], _f['rough'], 1.0, coat=_f['coat'], aniso=_f['aniso']); spun(M['cap_' + cid], _f)
+        elif os.environ.get('SPUN'): brushed(M['cap_' + cid], 0.3, 55.0, float(os.environ.get('SPUN')), radial=True)
 import re as _re
 def code_of(mid, lb):
     lb = lb.upper()
@@ -796,12 +858,19 @@ c = scene.cycles
 c.samples = SAMPLES; c.use_adaptive_sampling = True; c.adaptive_threshold = 0.03
 c.max_bounces = 5; c.diffuse_bounces = 2; c.glossy_bounces = 3; c.caustics_reflective = False; c.caustics_refractive = False
 c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'
+if os.environ.get('GPU'):       # GPU=METAL (or OPTIX, ...) renders on the graphics card
+    _cp = bpy.context.preferences.addons['cycles'].preferences
+    _cp.compute_device_type = os.environ['GPU']; _cp.get_devices()
+    for _d in _cp.devices: _d.use = True
+    c.device = 'GPU'; print('GPU', [(_d.name, _d.type) for _d in _cp.devices])
 scene.view_settings.view_transform = os.environ.get('VIEW', 'AgX'); scene.view_settings.exposure = float(os.environ.get('EXPO', 0.0))
 try: scene.view_settings.look = os.environ.get('LOOK', 'AgX - Medium High Contrast')
 except Exception: pass
 if os.environ.get('NOKNOBS'):
     # the plate by itself: the knobs are drawn over it from their own frames
-    for ko_ in KALL: ko_.hide_render = True
+    # (they stay in the scene, unseen by the camera: their soft shadows and their reflections in
+    # the metal are part of the plate, since a knob's body does not move when it is turned)
+    for ko_ in KALL: ko_.visible_camera = False
 GPASS = os.environ.get('GPASS')
 if GPASS:
     # What the real-time renderer shades from: every surface gives out, unlit, its colour
@@ -844,6 +913,9 @@ if CROP:
 if os.environ.get('STRIP'):
     kind, want = os.environ['STRIP'].split(':')
     key = next((m_, l_) for (m_, l_, c_) in CODED if (c_ or 'plain') == want and (kpos[(m_, l_)][2] >= 70) == (kind == 'big'))
+    # A smooth metal cap mirrors the lights differently from place to place on the panel, so a
+    # strip looks like the knob it was rendered from. STRIPAT=module:LABEL picks that knob.
+    if os.environ.get('STRIPAT'): key = tuple(os.environ['STRIPAT'].split(':'))
     print('strip of', key)
     ko = KOBJ[key]; cx, cy, sz = kpos[key]; half = 46 if kind == 'big' else 34
     if os.environ.get('ALPHA'):
@@ -856,6 +928,7 @@ if os.environ.get('STRIP'):
     r.use_border = True; r.use_crop_to_border = True
     r.border_min_x, r.border_max_x = (cx - half) / W, (cx + half) / W
     r.border_min_y, r.border_max_y = 1 - (cy + half) / H, 1 - (cy - half) / H
+    r.use_persistent_data = True      # keep the scene on the render device between the 64 frames
     for f in range(64):
         ko.rotation_euler = (0, 0, -math.radians(-135 + 270 * f / 63.0))
         r.filepath = '%s_%02d.png' % (OUT[:-4], f)

@@ -356,12 +356,12 @@ static float3 shade(float2 xy, float3 base, float flat, float4 shape, constant C
                 float3 foot = float3(post.xy, 0.0);
                 // the cap stands on a skirt that slopes away: a rounded top casts the shadow
                 float through = light_past(so, light, foot, foot + float3(0.0, 0.0, post.w - post.z * 0.55), post.z * 0.93);
-                knob_light = min(knob_light, mix(0.62, 1.0, through));
+                knob_light = min(knob_light, mix(0.84, 1.0, through));
                 float gap = length(d) - post.z;
-                knob_light = min(knob_light, mix(0.80, 1.0, smoothstep(0.0, 7.0, gap)));
+                knob_light = min(knob_light, mix(0.92, 1.0, smoothstep(0.0, 7.0, gap)));
             }
         }
-        return base * (mix(0.40, 1.0, lit) * knob_light + lamp_light(point, normal, u, k, m));
+        return base * (mix(0.68, 1.0, lit) * knob_light + lamp_light(point, normal, u, k, m));
     }
     // A knob beside the cable stands in its light.
     for (int i = 0; i < posts; i++) {

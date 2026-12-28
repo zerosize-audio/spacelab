@@ -183,17 +183,21 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   second ray toward the key light gives cables and plugs soft shadows on the panel and on each
   other, four samples a pixel. The knobs are in the scene as geometry. Their pictures are the
   path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
-  are cast by the shader: a ray from the panel toward the light against every knob nearby, plus
-  the dimming of the sky close under a knob's edge. A cable's shadow falls on a knob's cap at
+  are part of the plate's picture, path traced with the knobs standing unseen in the scene: a
+  knob's body does not move when it is turned. A cable's shadow falls on a knob's cap at
   the cap's height, and a knob shades a cable that passes it. The lamps that are lit, the
   buttons and the route and activity lamps, are lights in the scene: each lights the panel, the
   knobs' sides and the cables near it in its own colour, and what stands between a lamp and a
   surface shades it. The panel and the knobs themselves are not shaded in the window: they are
   shown as they were path traced once, offline (`assets/plate.png` and `knob_*_a.png`, rendered
-  by `tools/render_panel.py` at 160 samples and put together by `tools/assemble_lit.py`):
+  by `tools/render_panel.py` at three times the size the window draws and 256 samples, then
+  brought down to 2232 by 1512 by `tools/assemble_lit.py`, so each pixel is the average of nine):
   brushed aluminium as real metal under a small hard sun and a large soft box, matte black
-  plastics, spun and dished caps on the big knobs, moulded plastic small knobs. The shader adds
-  only what moves. Run on a CPU, the same frame takes 10.8 s this way against 17.4 s with the
+  plastics, lathe-turned satin caps with a cut chamfer on the big knobs, moulded plastic small
+  knobs. Every big silver cap is one
+  picture, rendered from HELIX's SHAPE knob: a smooth metal cap mirrors the lights differently
+  from place to place, and one rendered mid-panel came out dark. The shader adds
+  only what moves. Run on a CPU, the frame of 0.1.8 took 10.8 s this way against 17.4 s with the
   panel shaded live, so about 38% less work a frame; that has not been timed on a GPU, and
   the cables are still traced at four samples a pixel. The shader can still shade the panel
   from unlit pictures (`assets/plate_albedo.png`, `plate_shape.png`, `knob_*_g.png`,
