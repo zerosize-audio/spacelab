@@ -44,7 +44,7 @@ pub const STEPS: u64 = 4
 
 /// Steps a tick may take in all; past that the rest of the tick is stepped without stopping at
 /// events. A tick at 20 kHz and full fold has about twenty.
-const STEPS_MOST: u64 = 96
+pub const STEPS_MOST: u64 = 96
 
 /// What one voice carries from tick to tick through its poles.
 @repr(C)
@@ -149,7 +149,7 @@ pub struct Board {
 
 /// The Legendre polynomials' first four antiderivatives at `x`, -1 to 1: `q[n * 16 + d]` is the
 /// one of P_d taken n + 1 times. Integrating a cubic against P_d by parts needs no more.
-fn antiderivatives(odd: [f64; 20], x: f64, mut q: [f64; 64]) {
+pub fn antiderivatives(odd: [f64; 20], x: f64, mut q: [f64; 64]) {
     let p: [f64; 20] = [0.0; 20]
     p[0] = 1.0
     p[1] = x
@@ -351,6 +351,14 @@ pub fn eval(b: Board, k: Slow, st: State, rg: Regime, f: Feed, full: bool) -> Ev
     e
 }
 
+/// The sine output *now*: it depends on the core's phase and on nothing else.
+pub fn sine_now(k: Slow, st: State, rg: Regime) -> f64 {
+    let tri_slope = if rg.seg == 0 || rg.seg == 3 { k.climb } else { k.drop }
+    let tri_raw = if rg.seg == 0 { st.phi * tri_slope } else if rg.seg == 3 { (st.phi - 1.0) * tri_slope } else { 1.0 + (st.phi - 0.5 * k.d) * tri_slope }
+    let p = unit(std.f64.clamp(tri_raw, -1.0, 1.0))
+    SINE * (p + SINE_H2 * (1.0 - 2.0 * p * p))
+}
+
 /// The slopes of the state for what arrives at the jacks: the right-hand side.
 pub fn slopes(b: Board, k: Slow, st: State, rg: Regime, j: Jacks) -> State { eval(b, k, st, rg, feed(k, j), false).rate }
 
@@ -361,7 +369,7 @@ pub fn outputs(b: Board, k: Slow, st: State, rg: Regime, j: Jacks) -> Outputs {
 }
 
 /// The lower and upper bound of each of the four quantities in a regime.
-fn bounds(b: Board, k: Slow, rg: Regime, mut lo: [f64; 4], mut hi: [f64; 4]) {
+pub fn bounds(b: Board, k: Slow, rg: Regime, mut lo: [f64; 4], mut hi: [f64; 4]) {
     let turn = 0.5 * k.d
     lo[0] = if rg.seg == 0 { 0.0 } else if rg.seg == 1 { turn } else if rg.seg == 2 { 0.5 } else { 1.0 - turn }
     hi[0] = if rg.seg == 0 { turn } else if rg.seg == 1 { 0.5 } else if rg.seg == 2 { 1.0 - turn } else { 1.0 }
@@ -396,7 +404,7 @@ pub fn locate(b: Board, k: Slow, st: State, j: Jacks) -> Regime {
 
 /// The regime after the modulation wave has jumped: the core is where it was, but the folder's
 /// input, the frequency and the limiter may have landed past a corner.
-fn rejoin(b: Board, k: Slow, st: State, was: Regime, f: Feed) -> Regime {
+pub fn rejoin(b: Board, k: Slow, st: State, was: Regime, f: Feed) -> Regime {
     let rg = was
     let e = eval(b, k, st, rg, f, false)
     let zone: u64 = 0
@@ -410,7 +418,7 @@ fn rejoin(b: Board, k: Slow, st: State, was: Regime, f: Feed) -> Regime {
 
 /// Whether the cubic through `f0` and `f1`, with slopes `d0` and `d1` per unit, cannot rise
 /// above zero between them: it lies inside the hull of its four control points.
-@inline fn stays_below(f0: f64, d0: f64, f1: f64, d1: f64) -> bool {
+@inline pub fn stays_below(f0: f64, d0: f64, f1: f64, d1: f64) -> bool {
     f0 <= 0.0 && f1 <= 0.0 && 3.0 * f0 + d0 <= 0.0 && 3.0 * f1 - d1 <= 0.0
 }
 
@@ -638,13 +646,13 @@ fn Voice.hold(mut v: Voice, b: Board, k: Knobs) {
 /// integration by parts: f, f'/2, f''/4, f'''/8 with the tick as the unit of time.
 @repr(C)
 @derive(Copy)
-struct Ends {
+pub struct Ends {
     a: [f64; 4]
     b: [f64; 4]
 }
 
 /// The cubic over a step of length `h` through `f0` and `f1` with slopes `r0` and `r1`.
-@inline fn piece(f0: f64, r0: f64, f1: f64, r1: f64, h: f64) -> Ends {
+@inline pub fn piece(f0: f64, r0: f64, f1: f64, r1: f64, h: f64) -> Ends {
     let jump = f1 - f0
     if h < 1.0e-4 {
         // too short for its bends to be told from rounding: a straight line, which is as good there
@@ -683,7 +691,7 @@ struct Ends {
     }
 }
 
-@inline fn step_to(st: State, r: State, h: f64) -> State {
+@inline pub fn step_to(st: State, r: State, h: f64) -> State {
     State { phi: st.phi + h * r.phi, u: st.u + h * r.u, q: st.q + h * r.q, dc: st.dc + h * r.dc, z: st.z + h * r.z, jdc: st.jdc + h * r.jdc, idc: st.idc + h * r.idc }
 }
 

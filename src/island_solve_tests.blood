@@ -1,0 +1,250 @@
+namespace spacelab.engine
+
+// Islands stepped as one system (island_solve.blood).
+
+/// An engine with no cable, HELIX at `hz` and not following the keys, TIMBRE at 0.35.
+fn drone(hz: f64) -> Engine {
+    let e = bare()
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[K_HELIX_MAIN_PITCH] = std.f64.ln(hz / 27.5) / (8.0 * std.f64.ln(2.0))
+    e.shared.params[K_HELIX_MAIN_FINE] = 0.5
+    e.shared.params[K_HELIX_TIMBRE] = 0.35
+    e
+}
+
+/// Forget the splices of the cables just plugged: the tests that tick a voice by hand want the
+/// patch as if it had always been there.
+fn unspliced(mut e: Engine) {
+    e.shared.fade_left = 0
+    for vi in 0..4u64 {
+        for i in 0..NIN {
+            e.voices[vi].pend[i] = 0
+            e.voices[vi].off[i] = 0.0
+        }
+    }
+}
+
+test "island: MAIN WAVE into its own MAIN FM, stepped by the engine, is the voice's own closed loop" {
+    let e = drone(220.0)
+    e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.6
+    assert e.connect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+    assert e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+    assert e.shared.isl.on == 1
+    unspliced(mut e)
+    let v = spacelab.b259.voice()
+    let k = spacelab.b259.knobs(audio_hz(e.shared.params[K_HELIX_MAIN_PITCH]) / 96000.0, 0.35, 0.0, 0.0)
+    k.want_sine = false
+    k.self_fm = 0.6
+    let worst: f64 = 0.0
+    let top: f64 = 0.0
+    for n in 0..9600u64 {
+        e.voices[0].island_tick(e.shared)
+        assert k.w == e.voices[0].hx.last.w
+        let alone = v.tick(e.shared.b259, e.shared.proj, k, spacelab.b259.steady(2.5))
+        worst = std.f64.max(worst, std.f64.abs(alone.fin - e.voices[0].out[O_HELIX_MAIN_WAVE]))
+        top = std.f64.max(top, std.f64.abs(alone.fin))
+    }
+    assert top > 2.0
+    assert worst < 1.0e-6
+    assert e.voices[0].isle.holds == 0
+}
+
+/// The patches of the acceptance tests, HELIX at `hz`. 0: MAIN WAVE into its own TIMBRE CV.
+/// 1: into its own MAIN FM. 2: the same through gate A. 3: HELIX and PRISM into each other's
+/// FM. 4 and 5: preset slots 86 and 87 with their oscillators moved to `hz`.
+fn loop_case(mut e: Engine, which: u64, hz: f64) {
+    let knob = std.f64.ln(hz / 27.5) / (8.0 * std.f64.ln(2.0))
+    if which < 4 {
+        e.clear_cables()
+        e.shared.params[K_HELIX_TIMBRE] = 0.35
+        let _ = e.connect(O_HELIX_MAIN_WAVE, I_DOCK_IN_1)
+        e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.6
+        if which == 0 {
+            let _ = e.connect(O_HELIX_MAIN_WAVE, I_HELIX_TIMBRE_CV)
+            e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+        } else if which == 1 {
+            let _ = e.connect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+        } else if which == 2 {
+            let _ = e.connect(O_HELIX_MAIN_WAVE, I_APERTURE_IN_A)
+            let _ = e.connect(O_APERTURE_OUT_A, I_HELIX_MAIN_FM)
+            e.shared.params[K_APERTURE_LEVEL_A] = 1.0
+            e.shared.params[S_APERTURE_MODE_A] = 1.0
+            e.shared.params[B_APERTURE_NOTE_VEL] = 0.0
+        } else {
+            let _ = e.connect(O_HELIX_MAIN_WAVE, I_PRISM_FM_IN)
+            let _ = e.connect(O_PRISM_OUT_1, I_HELIX_MAIN_FM)
+            e.shared.params[K_PRISM_FM] = 0.8
+            e.shared.params[K_PRISM_PITCH] = knob
+        }
+    } else {
+        let _ = e.recall_slot(81 + which)
+        e.shared.params[K_PRISM_PITCH] = knob + 0.0625
+    }
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[B_PRISM_NOTES] = 0.0
+    e.shared.params[K_HELIX_MAIN_FINE] = 0.5
+    e.shared.params[K_PRISM_FINE] = 0.5
+    e.shared.params[K_HELIX_MAIN_PITCH] = knob
+    e.voices[0].live = 1
+}
+
+/// An engine with one of those patches, its islands stepped in `steps` steps a tick; with
+/// `solve` 0 nothing is solved and every loop waits, as before.
+fn looped_engine(which: u64, hz: f64, steps: u64, solve: u8) -> Engine {
+    let e = blank()
+    fresh(mut e)
+    e.shared.isl.solve = solve
+    e.shared.isl.steps = steps
+    loop_case(mut e, which, hz)
+    e
+}
+
+/// Twenty harmonics of HELIX's MAIN WAVE over `span` ticks, after `lead` ticks to settle.
+fn loop_harmonics(mut e: Engine, hz: f64, lead: u64, span: u64) -> Harmonics {
+    for n in 0..lead { let _ = e.half(1, 0.0, true) }
+    let h = harmonics(hz, span)
+    for n in 0..span {
+        let _ = e.half(1, 0.0, true)
+        h.take(e.voices[0].out[O_HELIX_MAIN_WAVE])
+    }
+    h
+}
+
+/// The largest difference in dB between two sets of harmonics, among those within 40 dB of
+/// the strongest of the second.
+fn colour_between(a: Harmonics, r: Harmonics) -> f64 {
+    let top: f64 = 0.0
+    for k in 0..20u64 { top = std.f64.max(top, std.f64.hypot(r.re[k], r.im[k])) }
+    let worst: f64 = 0.0
+    for k in 0..20u64 {
+        let rk = std.f64.hypot(r.re[k], r.im[k])
+        if rk > 0.01 * top { worst = std.f64.max(worst, std.f64.abs(20.0 * std.f64.log10(std.f64.hypot(a.re[k], a.im[k]) / rk))) }
+    }
+    worst
+}
+
+test "island: the loop through a gate in four steps is the loop in thirty-two, within 0.1 dB" {
+    let four = looped_engine(2, 220.0, 4, 1)
+    let many = looped_engine(2, 220.0, 32, 1)
+    assert four.shared.isl.on == 1 && four.shared.isl.unit[0] == 1 && four.shared.isl.unit[2] == 1
+    let a = loop_harmonics(mut four, 220.0, 9600, 9600)
+    let r = loop_harmonics(mut many, 220.0, 9600, 9600)
+    assert std.f64.hypot(r.re[0], r.im[0]) > 0.5
+    assert colour_between(a, r) < 0.1
+    assert four.voices[0].isle.holds == 0
+}
+
+test "island: HELIX and PRISM into each other's FM in four steps is the same in thirty-two, within 0.1 dB" {
+    let four = looped_engine(3, 110.0, 4, 1)
+    let many = looped_engine(3, 110.0, 32, 1)
+    assert four.shared.isl.unit[0] == 1 && four.shared.isl.unit[1] == 1
+    let a = loop_harmonics(mut four, 110.0, 9600, 9600)
+    let r = loop_harmonics(mut many, 110.0, 9600, 9600)
+    assert std.f64.hypot(r.re[0], r.im[0]) > 0.5
+    assert colour_between(a, r) < 0.1
+}
+
+test "island: with nothing coming back, a gate in an island gives what the module gives" {
+    // HELIX through gate A and back into MAIN FM with the FM amount at nothing: the island's
+    // gate against the same patch with the loop not solved
+    let inside = looped_engine(2, 220.0, 4, 1)
+    let outside = looped_engine(2, 220.0, 4, 0)
+    inside.shared.params[K_HELIX_MAIN_FM_AMT] = 0.0
+    outside.shared.params[K_HELIX_MAIN_FM_AMT] = 0.0
+    assert inside.connect(O_APERTURE_OUT_A, I_DOCK_IN_2) && outside.connect(O_APERTURE_OUT_A, I_DOCK_IN_2)
+    assert inside.shared.isl.on == 1 && outside.shared.isl.on == 0
+    let a = harmonics(220.0, 9600)
+    let r = harmonics(220.0, 9600)
+    for n in 0..19200u64 {
+        let _ = inside.half(1, 0.0, true)
+        let _ = outside.half(1, 0.0, true)
+        if n >= 9600 {
+            a.take(inside.voices[0].out[O_APERTURE_OUT_A])
+            r.take(outside.voices[0].out[O_APERTURE_OUT_A])
+        }
+    }
+    assert std.f64.hypot(r.re[0], r.im[0]) > 0.5
+    // Within 0.07 dB in every harmonic within 40 dB of the strongest, up to the twentieth at
+    // 4.4 kHz. They are not closer because the module's tick joins its input's samples with
+    // straight lines, which costs 0.06 dB at 4.4 kHz (the square of sin(x) / x at 4400 / 96000
+    // of a cycle); the island's gate hears the wave as it runs. (Measured: 0.059 dB.)
+    assert colour_between(a, r) < 0.07
+}
+
+test "island: a loop elsewhere leaves the rest of the patch as it was" {
+    // the starting patch, and beside it PRISM through gate B into its own FM
+    let plain = blank()
+    fresh(mut plain)
+    let with = blank()
+    fresh(mut with)
+    assert with.connect(O_PRISM_OUT_1, I_APERTURE_IN_B)
+    assert with.connect(O_APERTURE_OUT_B, I_PRISM_FM_IN)
+    assert with.shared.isl.on == 1 && with.shared.isl.unit[0] == 0 && with.shared.isl.unit[1] == 1 && with.shared.isl.unit[3] == 1
+    plain.note_on(57.0, 0.8)
+    with.note_on(57.0, 0.8)
+    let worst: f64 = 0.0
+    let top: f64 = 0.0
+    for n in 0..9600u64 {
+        let (l, r) = plain.half(1, 0.0, false)
+        let (wl, wr) = with.half(1, 0.0, false)
+        worst = std.f64.max(worst, std.f64.abs(l - wl) + std.f64.abs(r - wr))
+        top = std.f64.max(top, std.f64.abs(l))
+    }
+    assert top > 0.5
+    assert worst == 0.0
+}
+
+@budget(max_heap_allocs: 0)
+fn render_block(mut e: Engine, mut l: [f32], mut r: [f32]) { e.render(mut l, mut r, []) }
+
+test "island: slots 86 and 87 render with their loops solved: finite, nothing allocated, nothing held" {
+    for slot in 85..87u64 {
+        let e = blank()
+        fresh(mut e)
+        assert e.recall_slot(slot)
+        assert e.shared.isl.on == 1
+        e.note_on(50.0, 0.9)
+        e.note_on(57.0, 0.9)
+        let l: [f32; 256] = [0.0; 256]
+        let r: [f32; 256] = [0.0; 256]
+        let top: f64 = 0.0
+        for blk in 0..12u64 {
+            render_block(mut e, mut l, mut r)
+            for i in 0..256u64 {
+                assert l[i] == l[i] && r[i] == r[i]
+                top = std.f64.max(top, std.f64.abs(l[i].to_f64()))
+            }
+        }
+        assert top > 0.0
+        for vi in 0..4u64 { assert e.voices[vi].isle.holds == 0 }
+    }
+}
+
+test "island: every kind of unit on one ring, each stateless output behind its stage: finite, nothing held" {
+    let e = drone(110.0)
+    e.shared.params[B_HELIX_TO_AMP] = 1.0
+    e.shared.params[K_HELIX_INDEX] = 0.5
+    e.shared.params[S_APERTURE_MODE_C] = 0.0
+    e.shared.params[K_APERTURE_LEVEL_C] = 0.8
+    e.shared.params[B_APERTURE_NOTE_VEL] = 0.0
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+    e.shared.params[K_PRISM_MORPH_CV] = 0.9
+    assert e.connect(O_HELIX_MAIN_WAVE, I_FLUX_IN_A)
+    assert e.connect(O_FLUX_OUT_A, I_SIDEBAND_MOD_IN)
+    assert e.connect(O_SIDEBAND_RING_1, I_PRISM_MORPH_IN)
+    assert e.connect(O_PRISM_OUT_1, I_APERTURE_IN_C)
+    assert e.connect(O_APERTURE_OUT_C, I_HELIX_TIMBRE_CV)
+    assert e.connect(O_APERTURE_OUT_C, I_DOCK_IN_1)
+    assert e.shared.isl.on == 1 && e.shared.isl.count == 1
+    assert e.shared.isl.unit[0] == 1 && e.shared.isl.unit[1] == 1 && e.shared.isl.unit[4] == 1 && e.shared.isl.unit[6] == 1 && e.shared.isl.unit[8] == 1
+    let top: f64 = 0.0
+    for n in 0..9600u64 {
+        let (l, r) = e.half(1, 0.0, true)
+        assert l == l && r == r
+        top = std.f64.max(top, std.f64.abs(l))
+    }
+    assert top > 0.01
+    // HELIX's AM path and PRISM have their stages; the filter, which nothing in the ring bends, has not
+    assert e.voices[0].isle.stg == 3
+    assert e.island_holds() == 0
+}

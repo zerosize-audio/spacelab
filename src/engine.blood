@@ -6,7 +6,10 @@
 ///   sample's value. The spec's polynomial-and-events signal model with delay-free feedback
 ///   (ported from CB-SPMP and EXCO) replaces this inner loop later.
 /// - HELIX's principal oscillator is a circuit model of the Buchla 259's, solved inside the tick
-///   (src/b259_voice.blood); a cable that closes a loop through it still waits a tick.
+///   (src/b259_voice.blood).
+/// - Cables that form a loop through HELIX's or PRISM's oscillator, a gate, one of FLUX's filters
+///   or SIDEBAND's balanced modulator are found (src/island.blood) and solved inside the tick as
+///   one system (src/island_solve.blood). Any other loop waits a tick.
 /// - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use
 ///   twelve fixed MIDI controller numbers; preset slots hold controls and cables for the whole
 ///   instrument (no per-module RECALL yet).
@@ -76,6 +79,7 @@ pub struct Voice {
     pr_prev: f64
     expr: [f64; 3]          // targets: pressure 0..1, slide 0..1, bend in semitones
     expr_s: [f64; 3]        // smoothed
+    isle: Isle              // what the voice keeps for its islands (island_solve.blood)
 }
 
 /// Everything the voices read but do not write.
@@ -341,6 +345,9 @@ fn Voice.reset(mut v: Voice, index: u64) {
         v.pend[i] = 0
     }
     v.detune = 0.0
+    let held = v.isle.holds
+    v.isle = isle()
+    v.isle.holds = held
     for i in 0..NOUT { v.out[i] = 0.0 }
     for i in 0..NIN { v.inp[i] = 0.0 }
     v.hx_pm = 0.0
@@ -513,6 +520,14 @@ fn Engine.plan(mut e: Engine) {
         }
     }
     e.shared.cab_at[10] = at
+}
+
+/// Ticks in which an island was held by its guard (`Voice.island_tick`), over all voices,
+/// since the engine started.
+pub fn Engine.island_holds(e: Engine) -> u64 {
+    let n: u64 = 0
+    for vi in 0..VOICES { n += e.voices[vi].isle.holds }
+    n
 }
 
 /// A hand on the panel wakes the first voice: a drone patched with no key held has to sound.
@@ -2263,6 +2278,103 @@ fn limit(x: f64) -> f64 {
     if a <= 0.8 { x } else { std.f64.copysign(0.8 + 0.2 * std.f64.tanh((a - 0.8) / 0.2), x) }
 }
 
+/// One oversampled tick of everything: the shared sources, then every live voice's modules in
+/// the patch's order. Returns left and right, in volts, summed over the voices.
+fn Engine.half(mut e: Engine, limit_v: u64, monitor: f64, self_playing: bool) -> (f64, f64) {
+    if e.shared.need[3] == 1 { e.cadence() }
+    if e.shared.need[4] == 1 { e.preamp() }
+    e.arpeggiate()
+    let l: f64 = 0.0
+    let r: f64 = 0.0
+    // The modules go across the voices, each in the patch's order: a voice hears only
+    // itself within a tick, so the order between voices is free, and two voices can
+    // then share one solve where a module has a form for two (the gates' filters).
+    let vl: [f64; 4] = [0.0; 4]
+    let vr: [f64; 4] = [0.0; 4]
+    for k in 0..10 {
+        let m = e.shared.order[k].to_u64()
+        if e.shared.isl.on == 1 && e.shared.isl.member[m] == 1 {
+            // the modules with a unit in an island are stepped together, each voice by
+            // itself and HELIX on the scalar path, where the first of them comes
+            if m == e.shared.isl.first.to_u64() {
+                for vi in 0..limit_v {
+                    if e.voices[vi].live == 1 { e.voices[vi].island_tick(e.shared) }
+                }
+            }
+            continue
+        }
+        for vi in 0..limit_v {
+            if e.voices[vi].live == 1 { e.voices[vi].gather(e.shared, m) }
+        }
+        if m == 0 && HELIX_IN_LANES {
+            for pair in 0..2 {
+                let a = 2 * pair
+                let b = a + 1
+                let live_a = a < limit_v && e.voices[a].live == 1
+                let live_b = b < limit_v && e.voices[b].live == 1
+                if live_a && live_b { e.helix_pair(a, b) }
+                else if live_a { helix(mut e.voices[a], e.shared) }
+                else if live_b { helix(mut e.voices[b], e.shared) }
+            }
+        } else if m == 4 {
+            for pair in 0..2 {
+                let a = 2 * pair
+                let b = a + 1
+                let live_a = a < limit_v && e.voices[a].live == 1
+                let live_b = b < limit_v && e.voices[b].live == 1
+                if live_a && live_b { e.aperture_pair(a, b) }
+                else if live_a { aperture(mut e.voices[a], e.shared) }
+                else if live_b { aperture(mut e.voices[b], e.shared) }
+            }
+        } else {
+            for vi in 0..limit_v {
+                if e.voices[vi].live == 1 {
+                    let (dl, dr) = e.voices[vi].module(e.shared, m)
+                    if m == 8 {
+                        vl[vi] = dl
+                        vr[vi] = dr
+                    }
+                }
+            }
+        }
+    }
+    for vi in 0..limit_v {
+        if e.voices[vi].live == 1 {
+            l = l + vl[vi]
+            r = r + vr[vi]
+            e.voices[vi].out[O_DOCK_OUT_L] = vl[vi]
+            e.voices[vi].out[O_DOCK_OUT_R] = vr[vi]
+            e.voices[vi].out[O_DOCK_MON_L] = vl[vi] * monitor
+            e.voices[vi].out[O_DOCK_MON_R] = vr[vi] * monitor
+            // A voice that has been let go and has put out nothing (120 dB down) for a
+            // second is stopped until its next note: a voice used to run for ever once
+            // it had played, so four notes in a chord cost four voices from then on.
+            // Not while the sequencer or a cycling envelope may be about to play it.
+            if e.voices[vi].gate < 0.5 && std.f64.abs(vl[vi]) + std.f64.abs(vr[vi]) < 5.0e-6 {
+                e.voices[vi].quiet = e.voices[vi].quiet + 1
+                if e.voices[vi].quiet > e.shared.sr2.to_u64() && e.shared.need[3] == 0 && !self_playing {
+                    e.voices[vi].live = 0
+                    e.voices[vi].quiet = 0
+                    e.voices[vi].idle = 0
+                }
+            } else {
+                e.voices[vi].quiet = 0
+            }
+        }
+    }
+    if e.shared.fade_left > 0 {
+        e.shared.fade_left = e.shared.fade_left - 1
+        let k = if e.shared.fade_left == 0 { 0.0 } else { e.shared.fade_k }
+        for vi in 0..4 {
+            for i in 0..NIN {
+                e.voices[vi].off[i] = e.voices[vi].off[i] * k
+                if k == 0.0 { e.voices[vi].pend[i] = 0 }
+            }
+        }
+    }
+    (l, r)
+}
+
 /// Render `left.len()` stereo samples at the host rate. `ext` is the host's audio input, mono,
 /// as full-scale floats; pass an empty slice when there is none.
 pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32]) {
@@ -2282,87 +2394,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
         if e.nglide > 0 { e.glide() }
         e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
         for half in 0..2 {
-            if e.shared.need[3] == 1 { e.cadence() }
-            if e.shared.need[4] == 1 { e.preamp() }
-            e.arpeggiate()
-            let l: f64 = 0.0
-            let r: f64 = 0.0
-            // The modules go across the voices, each in the patch's order: a voice hears only
-            // itself within a tick, so the order between voices is free, and two voices can
-            // then share one solve where a module has a form for two (the gates' filters).
-            let vl: [f64; 4] = [0.0; 4]
-            let vr: [f64; 4] = [0.0; 4]
-            for k in 0..10 {
-                let m = e.shared.order[k].to_u64()
-                for vi in 0..limit_v {
-                    if e.voices[vi].live == 1 { e.voices[vi].gather(e.shared, m) }
-                }
-                if m == 0 && HELIX_IN_LANES {
-                    for pair in 0..2 {
-                        let a = 2 * pair
-                        let b = a + 1
-                        let live_a = a < limit_v && e.voices[a].live == 1
-                        let live_b = b < limit_v && e.voices[b].live == 1
-                        if live_a && live_b { e.helix_pair(a, b) }
-                        else if live_a { helix(mut e.voices[a], e.shared) }
-                        else if live_b { helix(mut e.voices[b], e.shared) }
-                    }
-                } else if m == 4 {
-                    for pair in 0..2 {
-                        let a = 2 * pair
-                        let b = a + 1
-                        let live_a = a < limit_v && e.voices[a].live == 1
-                        let live_b = b < limit_v && e.voices[b].live == 1
-                        if live_a && live_b { e.aperture_pair(a, b) }
-                        else if live_a { aperture(mut e.voices[a], e.shared) }
-                        else if live_b { aperture(mut e.voices[b], e.shared) }
-                    }
-                } else {
-                    for vi in 0..limit_v {
-                        if e.voices[vi].live == 1 {
-                            let (dl, dr) = e.voices[vi].module(e.shared, m)
-                            if m == 8 {
-                                vl[vi] = dl
-                                vr[vi] = dr
-                            }
-                        }
-                    }
-                }
-            }
-            for vi in 0..limit_v {
-                if e.voices[vi].live == 1 {
-                    l = l + vl[vi]
-                    r = r + vr[vi]
-                    e.voices[vi].out[O_DOCK_OUT_L] = vl[vi]
-                    e.voices[vi].out[O_DOCK_OUT_R] = vr[vi]
-                    e.voices[vi].out[O_DOCK_MON_L] = vl[vi] * monitor
-                    e.voices[vi].out[O_DOCK_MON_R] = vr[vi] * monitor
-                    // A voice that has been let go and has put out nothing (120 dB down) for a
-                    // second is stopped until its next note: a voice used to run for ever once
-                    // it had played, so four notes in a chord cost four voices from then on.
-                    // Not while the sequencer or a cycling envelope may be about to play it.
-                    if e.voices[vi].gate < 0.5 && std.f64.abs(vl[vi]) + std.f64.abs(vr[vi]) < 5.0e-6 {
-                        e.voices[vi].quiet = e.voices[vi].quiet + 1
-                        if e.voices[vi].quiet > e.shared.sr2.to_u64() && e.shared.need[3] == 0 && !self_playing {
-                            e.voices[vi].live = 0
-                            e.voices[vi].quiet = 0
-                            e.voices[vi].idle = 0
-                        }
-                    } else {
-                        e.voices[vi].quiet = 0
-                    }
-                }
-            }
-            if e.shared.fade_left > 0 {
-                e.shared.fade_left = e.shared.fade_left - 1
-                let k = if e.shared.fade_left == 0 { 0.0 } else { e.shared.fade_k }
-                for vi in 0..4 {
-                    for i in 0..NIN {
-                        e.voices[vi].off[i] = e.voices[vi].off[i] * k
-                        if k == 0.0 { e.voices[vi].pend[i] = 0 }
-                    }
-                }
-            }
+            let (l, r) = e.half(limit_v, monitor, self_playing)
             // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter
             // works here, before the decimator, so that what its knee adds above the band is
             // filtered out with everything else up there instead of folding into the output.

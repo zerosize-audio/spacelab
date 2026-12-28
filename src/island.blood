@@ -111,10 +111,13 @@ pub struct Isles {
     member: [u8; 10]        // 1 for a module with a unit in an island
     first: u8               // the first such module: the islands are stepped where it comes in the order
     over: u64               // plans that found more inner cables than fit
+    heard: [u8; 11]         // 1 for a group that a cable which is not inner listens to
+    steps: u64              // Runge-Kutta steps a tick: `spacelab.b259.STEPS`, or more for a reference
+    gen: u64                // counts the plans that changed an island: a voice starts afresh on a new one
 }
 
 pub fn no_isles() -> Isles {
-    Isles { solve: 0, on: 0, count: 0, comp: [0; 11], unit: [0; 9], jack: [0; 89], inner: [0; 256], ic_at: [0; 34], ic_src: [0; 64], member: [0; 10], first: 255, over: 0 }
+    Isles { solve: 1, on: 0, count: 0, comp: [0; 11], unit: [0; 9], jack: [0; 89], inner: [0; 256], ic_at: [0; 34], ic_src: [0; 64], member: [0; 10], first: 255, over: 0, heard: [0; 11], steps: spacelab.b259.STEPS, gen: 0 }
 }
 
 /// Find the islands among `ncab` cables. Returns true when any unit entered or left an island
@@ -180,11 +183,17 @@ pub fn Isles.find(mut p: Isles, src: [u8; 256], dst: [u8; 256], ncab: u64) -> bo
         }
     }
     p.ic_at[UJACKS] = n.to_u8()
+    for g in 0..GROUPS { p.heard[g] = 0 }
+    for c in 0..ncab {
+        let a = group_of(src[c].to_u64())
+        if a != 255 && p.inner[c] == 0 { p.heard[a] = 1 }
+    }
     if !fits { p.over += 1 }
     p.on = if p.count > 0 && p.solve == 1 && fits { 1 } else { 0 }
     let changed = p.on != was.on
     for u in 0..UNITS { if p.unit[u] != was.unit[u] { changed = true } }
     for c in 0..256u64 { if p.inner[c] != was.inner[c] { changed = true } }
     for j in 0..(UJACKS + 1) { if p.ic_at[j] != was.ic_at[j] { changed = true } }
+    if changed { p.gen += 1 }
     changed
 }
