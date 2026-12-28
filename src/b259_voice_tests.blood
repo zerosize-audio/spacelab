@@ -579,3 +579,92 @@ test "a tick of the voice does not allocate" {
     let sum = busy_ticks(mut v, b, proj)
     assert sum == sum
 }
+
+// ---- a loop closed inside the tick -----------------------------------------------------------
+
+/// FINAL patched into the voice's own FM jack (`way` 0) or TIMBRE (`way` 1), closed inside the
+/// tick in `fine` steps against `coarse`: how far apart the heard waves are, in dB under the
+/// wave, and by how much of a cycle the phases differ at the end.
+fn closed_apart(way: u64, hz: f64, coarse: u64, fine: u64) -> (f64, f64) {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let a = voice()
+    let c = voice()
+    let k = knobs(hz / RATE, 0.35, 0.0, 0.0)
+    k.want_sine = false
+    if way == 0 { k.self_fm = 0.6 } else { k.self_timbre = 0.06 }
+    let off: f64 = 0.0
+    let all: f64 = 0.0
+    for n in 0..5000u64 {
+        let x = a.tick_in(b, proj, k, steady(0.0), coarse).fin
+        let y = c.tick_in(b, proj, k, steady(0.0), fine).fin
+        assert x == x
+        off = off + (x - y) * (x - y)
+        all = all + y * y
+    }
+    assert a.hurried == 0 && c.hurried == 0
+    let d = std.f64.abs(a.st.phi - c.st.phi)
+    (-10.0 * std.f64.log10(std.f64.max(off, 1.0e-300) / all), std.f64.min(d, 1.0 - d))
+}
+
+test "a voice patched into its own FM or TIMBRE is solved inside the tick: four steps give what thirty-two give" {
+    let (fm, fm_phase) = closed_apart(0, 220.0, 4, 32)
+    let (timbre, timbre_phase) = closed_apart(1, 220.0, 4, 32)
+    let (high, high_phase) = closed_apart(0, 1760.0, 4, 32)
+    dbg(fm)
+    dbg(timbre)
+    dbg(high)
+    dbg(fm_phase)
+    dbg(high_phase)
+    // 0.1 cents over these 5000 ticks would be 7e-4 of a cycle at 220 Hz and 5e-3 at 1760 Hz:
+    // the phases are held to a hundredth of that. 0.1 dB in a harmonic is a difference 39 dB
+    // under it.
+    assert fm >= 80.0 && timbre >= 80.0 && high >= 80.0
+    assert fm_phase < 7.0e-6 && timbre_phase < 7.0e-6 && high_phase < 5.0e-5
+}
+
+test "the loop's solution converges: two steps against four differ by more than four against eight" {
+    let (two, p2) = closed_apart(0, 880.0, 2, 4)
+    let (four, p4) = closed_apart(0, 880.0, 4, 8)
+    dbg(two)
+    dbg(four)
+    assert four > two + 12.0
+    assert p2 < 1.0e-4 && p4 < 1.0e-4
+}
+
+test "with nothing patched back the voice is what it was, and a tick in more steps is the same voice" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let a = voice()
+    let c = voice()
+    let k = knobs(330.0 / RATE, 0.8, 0.2, 0.3)
+    let off: f64 = 0.0
+    let all: f64 = 0.0
+    for n in 0..3000u64 {
+        let x = a.tick(b, proj, k, steady(0.0))
+        let y = c.tick_in(b, proj, k, steady(0.0), 16)
+        off = off + (x.fin - y.fin) * (x.fin - y.fin)
+        all = all + y.fin * y.fin
+    }
+    let down = -10.0 * std.f64.log10(off / all)
+    dbg(down)
+    assert down >= 100.0
+}
+
+@budget(max_heap_allocs: 0)
+fn closed_ticks(mut v: Voice, b: Board, proj: spacelab.exco.Projector) -> f64 {
+    let k = knobs(440.0 / RATE, 0.6, 0.3, 0.4)
+    k.self_fm = 0.5
+    k.self_timbre = 0.04
+    let sum: f64 = 0.0
+    for n in 0..300u64 { sum = sum + v.tick(b, proj, k, steady(0.0)).fin }
+    sum
+}
+
+test "a tick with the loop closed does not allocate" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let sum = closed_ticks(mut v, b, proj)
+    assert sum == sum
+}

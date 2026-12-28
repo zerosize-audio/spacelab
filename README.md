@@ -262,10 +262,28 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     tick was 0.32 microseconds a voice before the rewrite and is 0.74 in a pair and 1.2
     alone; four voices of the starting patch take 40% of real time (23% before the
     rewrite, 59 to 64% with every voice on the scalar oscillator).
-    `python3 tools/b259_accept.py --cost` measures all of it. On Apple Silicon only the
-    scalar oscillator has been timed (an M4 Max, in a Linux virtual machine: 0.88 to 1.18
-    microseconds a voice and tick, 44 to 47% of real time for the four voices), so the speed
-    figures under "Not done" below are still those of the old oscillator.
+    `python3 tools/b259_accept.py --cost` measures all of it. On Apple Silicon (an M4 Max,
+    in a Linux virtual machine, best of three) a voice and tick cost, alone and in a pair:
+    780 and 545 ns at 220 Hz with FINAL only, 887 and 713 with the sine too, 976 and 826 at
+    1760 Hz and full fold, 971 and 811 with the modulator into all three; HELIX's part of a
+    tick 794 and 600 ns (152 ns for the old oscillator); and four voices of the starting
+    patch take 30% of real time (44% before the lanes). The speed figures under "Not done"
+    below are still those of the old oscillator.
+  - **Loops.** A cable that closes a loop still waits a tick, and through HELIX's outputs,
+    which are sixteen ticks late, a loop is seventeen ticks late (177 microseconds at 48 kHz):
+    MAIN WAVE into HELIX's own MAIN FM or TIMBRE CV, directly or through a gate; with PRISM
+    in the loop (its output eight ticks late, its FM jack eight more) thirty-three. That
+    delay is heard as colour: against the same loop closed with no delay, MAIN WAVE into
+    its own MAIN FM (amount 0.6, TIMBRE 0.35) is off by 9 to 46 dB in its harmonics from
+    55 Hz to 1760 Hz, and into its own TIMBRE CV by 6 to 25 dB; the pitch hardly moves
+    (under 0.6 cents), since the FM jack's DC is taken off. The oscillator can already
+    close those two loops inside the tick (`self_fm` and `self_timbre` in
+    `src/b259_voice.blood`): every stage of every step takes FINAL as that stage's state has
+    it. Four steps then agree with thirty-two to 0.00001 cents and 0.0002 dB in harmonics 1
+    to 20, and two against four differ sixteen times more than four against eight
+    (`python3 tools/b259_accept.py --loops`). The engine does not use it yet: finding the
+    loops in a patch and solving a whole loop of several modules as one system is the next
+    piece of work.
   In their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
   projection core.
 - PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables

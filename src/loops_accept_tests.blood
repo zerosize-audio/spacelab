@@ -1,0 +1,105 @@
+namespace spacelab.engine
+
+// Loops through HELIX, measured for tools/b259_accept.py --loops: how far today's delayed loop
+// is from the same loop closed inside the tick. They run only while the script's marker file
+// is there.
+
+/// Twenty harmonics of a wave of `hz`, gathered a sample at a time under a Hann window of
+/// `n` samples.
+struct Harmonics {
+    re: [f64; 20]
+    im: [f64; 20]
+    hz: f64
+    n: f64
+    at: f64
+    weight: f64
+}
+
+fn harmonics(hz: f64, n: u64) -> Harmonics { Harmonics { re: [0.0; 20], im: [0.0; 20], hz: hz, n: n.to_f64(), at: 0.0, weight: 0.0 } }
+
+fn Harmonics.take(mut h: Harmonics, y: f64) {
+    let w = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * h.at / h.n)
+    for k in 0..20u64 {
+        let turn = 2.0 * std.f64.PI * (k + 1).to_f64() * h.hz * h.at / 96000.0
+        h.re[k] += w * y * std.f64.cos(turn)
+        h.im[k] += w * y * std.f64.sin(turn)
+    }
+    h.weight = h.weight + w
+    h.at = h.at + 1.0
+}
+
+fn Harmonics.put(h: Harmonics, mut out: std.bytes.Bytes) {
+    put(mut out, h.hz)
+    for k in 0..20u64 { put(mut out, 2.0 * std.f64.hypot(h.re[k], h.im[k]) / h.weight) }
+}
+
+@inline fn ahead(now: f64, last: f64) -> f64 { if now - last < -0.5 { now - last + 1.0 } else { now - last } }
+
+/// HELIX's MAIN WAVE patched into its own MAIN FM (`way` 0, amount 0.6) or TIMBRE CV (`way` 1,
+/// amount +0.6 of its range) as the engine does it today: the heard wave, sixteen ticks late,
+/// through a cable that waits a tick. A second to settle while the pitch is measured, then a
+/// second of harmonics.
+fn loop_today(way: u64, hz: f64, mut out: std.bytes.Bytes) {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[K_HELIX_MAIN_PITCH] = std.f64.ln(hz / 27.5) / (8.0 * std.f64.ln(2.0))
+    e.shared.params[K_HELIX_TIMBRE] = 0.35
+    e.shared.used[O_HELIX_MAIN_WAVE] = 1
+    let jack = if way == 0 { I_HELIX_MAIN_FM } else { I_HELIX_TIMBRE_CV }
+    e.shared.params[K_HELIX_MAIN_FM_AMT] = 0.6
+    e.shared.params[K_HELIX_TIMBRE_AMT] = 0.8
+    e.shared.patched[jack] = 1
+    let turns: f64 = 0.0
+    let last: f64 = 0.0
+    for n in 0..192000u64 {
+        e.voices[0].inp[jack] = e.voices[0].out[O_HELIX_MAIN_WAVE]
+        helix(mut e.voices[0], e.shared)
+        if n >= 96000 { turns = turns + ahead(e.voices[0].hx.st.phi, last) }
+        last = e.voices[0].hx.st.phi
+    }
+    let h = harmonics(turns, 96000)
+    for n in 0..96000u64 {
+        e.voices[0].inp[jack] = e.voices[0].out[O_HELIX_MAIN_WAVE]
+        helix(mut e.voices[0], e.shared)
+        h.take(e.voices[0].out[O_HELIX_MAIN_WAVE])
+    }
+    h.put(mut out)
+}
+
+/// The same loop closed inside the tick, in `count` steps a tick.
+fn loop_closed(way: u64, hz: f64, count: u64, mut out: std.bytes.Bytes) {
+    let b = spacelab.b259.board(96000.0)
+    let proj = spacelab.exco.projector()
+    let v = spacelab.b259.voice()
+    let k = spacelab.b259.knobs(hz / 96000.0, 0.35, 0.0, 0.0)
+    k.want_sine = false
+    if way == 0 { k.self_fm = 0.6 } else { k.self_timbre = 0.06 }
+    let turns: f64 = 0.0
+    let last: f64 = 0.0
+    for n in 0..192000u64 {
+        let _ = v.tick_in(b, proj, k, spacelab.b259.steady(0.0), count)
+        if n >= 96000 { turns = turns + ahead(v.st.phi, last) }
+        last = v.st.phi
+    }
+    let h = harmonics(turns, 96000)
+    for n in 0..96000u64 { h.take(v.tick_in(b, proj, k, spacelab.b259.steady(0.0), count).fin) }
+    h.put(mut out)
+}
+
+fn loops_at(way: u64, path: str) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.with_capacity(5 * 6 * 21 * 8)
+    let pitch: [f64; 5] = [55.0, 110.0, 220.0, 880.0, 1760.0]
+    for p in 0..5u64 {
+        loop_today(way, pitch[p], mut out)
+        loop_closed(way, pitch[p], 32, mut out)
+        loop_closed(way, pitch[p], 8, mut out)
+        loop_closed(way, pitch[p], 4, mut out)
+        loop_closed(way, pitch[p], 2, mut out)
+        loop_closed(way, pitch[p], 64, mut out)
+    }
+    store(path, move out)
+}
+
+test "render: loops, MAIN WAVE into its own MAIN FM" { provide { std.sys.Host } { if asked() { loops_at(0, "build/b259/loop_fm.f64") } } }
+test "render: loops, MAIN WAVE into its own TIMBRE CV" { provide { std.sys.Host } { if asked() { loops_at(1, "build/b259/loop_timbre.f64") } } }

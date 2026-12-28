@@ -6,6 +6,7 @@
     python3 tools/b259_accept.py --cost      # what a tick costs, alone and in the engine, from a release build
     python3 tools/b259_accept.py --presets   # every factory preset's level against tools/helix_levels_before.json
     python3 tools/b259_accept.py --am        # HELIX's level with TO AMPLITUDE off and on
+    python3 tools/b259_accept.py --loops     # loops through HELIX: today's delay, and closed in the tick
     python3 tools/b259_accept.py --fixture   # write src/b259_golden_tests.blood from the reference
 
 The renders are made by the tests named "render: ..." in src/b259_accept_tests.blood, which run
@@ -144,14 +145,40 @@ def engine_cost():
             print("   %5.0f ms, %.0f%% of real time: %s" % (ms - idle, (ms - idle) / 100.0, name))
 
 
+def loops(measure=True):
+    """Loops through HELIX: today's delayed loop, and the loop closed inside the tick in 2, 4, 8 and 64
+    steps, each against the same loop closed in 32 steps."""
+    if measure:
+        engine_tests(["render: loops"])
+    def colour(a, r):
+        keep = r[1:] > r[1:].max() * 10 ** (-40 / 20)
+        return np.max(np.abs(20 * np.log10(a[1:][keep] / r[1:][keep])))
+    for name, path in (("MAIN WAVE into its own MAIN FM, amount 0.6, TIMBRE 0.35", "loop_fm.f64"), ("MAIN WAVE into its own TIMBRE CV, amount +0.6, TIMBRE 0.35", "loop_timbre.f64")):
+        y = np.fromfile(os.path.join(OUT, path)).reshape(5, 6, 21)
+        print("loop: %s. Cents and the largest difference among harmonics 1-20 within 40 dB of the strongest, against 32 steps closed in the tick:" % name)
+        print("   pitch set   32 steps plays    today (17 ticks late)       2 steps            4 steps            8 steps           64 steps")
+        for p, hz in enumerate((55, 110, 220, 880, 1760)):
+            r = y[p][1]
+            row = "   %5d Hz   %9.3f Hz  " % (hz, r[0])
+            for i in (0, 4, 3, 2, 5):
+                row += "  %+9.3f c %6.3f dB" % (1200 * np.log2(y[p][i][0] / r[0]), colour(y[p][i], r))
+            print(row)
+        print("   the same in full: 4 steps against 32, and whether the method converges (2 against 4 must differ by more than 4 against 8):")
+        for p, hz in enumerate((55, 110, 220, 880, 1760)):
+            c = lambda i, j: abs(1200 * np.log2(y[p][i][0] / y[p][j][0]))
+            print("   %5d Hz   4 against 32: %.1e cents, %.1e dB;   2 against 4: %.1e cents, %.1e dB;   4 against 8: %.1e cents, %.1e dB" % (hz, c(3, 1), colour(y[p][3], y[p][1]), c(4, 3), colour(y[p][4], y[p][3]), c(3, 2), colour(y[p][3], y[p][2])))
+
+
 def render():
     os.makedirs(OUT, exist_ok=True)
     mark = os.path.join(OUT, "on")
     open(mark, "w").write("on\n")
     try:
         env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1")
-        r = subprocess.run(["blood", "test", "--release", "-k", "render:"], cwd=ROOT, env=env, capture_output=True, text=True)
-        print(r.stdout.strip().splitlines()[-1])
+        args = ["blood", "test", "--release", "--timeout", "900"]
+        for k in ("render: the reference", "render: full fold", "render: TIMBRE swung", "render: the modulation oscillator", "render: lanes"): args += ["-k", k]
+        r = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
+        print((r.stdout.strip().splitlines() or [r.stderr.strip()])[-1])
         if r.returncode != 0:
             sys.exit(r.stdout + r.stderr)
     finally:
@@ -318,6 +345,8 @@ if __name__ == "__main__":
         fixture(); sys.exit(0)
     if "--presets" in sys.argv:
         sys.exit(0 if presets("--measure" not in sys.argv) else 1)
+    if "--loops" in sys.argv:
+        loops("--measure" not in sys.argv); sys.exit(0)
     if "--am" in sys.argv:
         am("--measure" not in sys.argv); sys.exit(0)
     if "--cost" in sys.argv:

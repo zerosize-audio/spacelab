@@ -527,10 +527,12 @@ pub struct Knobs {
     to_amp: bool
     low: bool           // the modulation oscillator is in LOW
     want_sine: bool     // the sine output is patched: project it
+    self_fm: f64        // a cable from FINAL into the voice's own FM jack: its amount. The loop is
+    self_timbre: f64    // solved inside the tick, on FINAL as it stands. The same into TIMBRE, per volt.
 }
 
 pub fn knobs(w: f64, timbre: f64, symmetry: f64, order: f64) -> Knobs {
-    Knobs { w: w, timbre: timbre, symmetry: symmetry, order: order, index: 0.0, fm: 0.0, to_pitch: false, to_timbre: false, to_amp: false, low: false, want_sine: true }
+    Knobs { w: w, timbre: timbre, symmetry: symmetry, order: order, index: 0.0, fm: 0.0, to_pitch: false, to_timbre: false, to_amp: false, low: false, want_sine: true, self_fm: 0.0, self_timbre: 0.0 }
 }
 
 /// A tick's two outputs, each *now* (from the state at the tick's end) and *heard* (the
@@ -729,8 +731,27 @@ pub fn Voice.begin(mut v: Voice, b: Board, k: Knobs, wave_start: f64, wave_end: 
     j1
 }
 
+/// What arrives at the jacks of a voice whose FINAL is patched back into it: the lines, plus
+/// FINAL as the state `z` has it, and how fast that moves.
+@inline fn looped(j: Jacks, k: Knobs, z: f64, z_r: f64) -> Jacks {
+    let back = j
+    back.fm = j.fm + k.self_fm * MAKEUP * z
+    back.fmr = j.fmr + k.self_fm * MAKEUP * z_r
+    back.t = j.t + k.self_timbre * MAKEUP * z
+    back.tr = j.tr + k.self_timbre * MAKEUP * z_r
+    back
+}
+
 /// One tick. `wave` is the modulation oscillator's wave over it, 0 to 5 V.
-pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out {
+pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out { v.tick_in(b, proj, k, wave, STEPS) }
+
+/// One tick in `count` steps where no event cuts one short: `STEPS` for the voice as it plays,
+/// more for a reference to hold it against.
+pub fn Voice.tick_in(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave, count: u64) -> Out {
+    // FINAL patched back into the voice makes what arrives at its jacks depend on its state:
+    // the loop is closed at every stage of every step, with no delay. (With TO AMPLITUDE on,
+    // FINAL also follows the mix with no state between; that part is left out of the loop here.)
+    let closed = k.self_fm != 0.0 || k.self_timbre != 0.0
     let j1 = v.begin(b, k, wave.start, wave.end)
     let j0 = v.last
     let w_r = j1.w - j0.w
@@ -766,8 +787,12 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         let ma = if stretch == 0 { wave.start } else { wave.after[stretch - 1] }
         let mb = if stretch == jumps { wave.end } else { wave.before[stretch] }
         // while TIMBRE, SYMMETRY and the modulation wave stand still, the JFET does too
-        let still = j0.t == j1.t && j0.s == j1.s && ma == mb
+        let still = j0.t == j1.t && j0.s == j1.s && ma == mb && !closed
         let f0 = feed(slow, jacks_at(j0, j1, t, ta, tb, ma, mb))
+        if closed {
+            let open = eval(b, slow, st, rg, feed(slow, looped(jacks_at(j0, j1, t, ta, tb, ma, mb), k, st.z, 0.0)), false)
+            f0 = feed(slow, looped(jacks_at(j0, j1, t, ta, tb, ma, mb), k, st.z, open.rate.z))
+        }
         if stretch > 0 && wave.after[stretch - 1] != wave.before[stretch - 1] {
             // the wave jumped: what it bends may have landed past a corner
             rg = rejoin(b, slow, st, rg, f0)
@@ -778,9 +803,10 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         loop {
             if t >= tb { break }
             // to the next step's end, or the stretch's
-            let next = std.f64.floor(t * STEPS.to_f64() + 1.0 + 1.0e-9)
-            let goal = std.f64.min(next / STEPS.to_f64(), tb)
-            let goal_place = if goal < tb || tb == 1.0 { std.f64.min(next, (STEPS + 1).to_f64()).to_u64() } else { STEPS + 1 }
+            let next = std.f64.floor(t * count.to_f64() + 1.0 + 1.0e-9)
+            let goal = std.f64.min(next / count.to_f64(), tb)
+            // the board's table holds the ends of `STEPS` steps; any other place is worked out
+            let goal_place = if count == STEPS && (goal < tb || tb == 1.0) { std.f64.min(next, (STEPS + 1).to_f64()).to_u64() } else { STEPS + 1 }
             let h = goal - t
             let cut = false
             let fired: u64 = 4          // the corner this step was cut short for
@@ -801,9 +827,24 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
                     mid = feed(slow, jacks_at(j0, j1, t + 0.5 * h, ta, tb, ma, mb))
                     far = feed(slow, jacks_at(j0, j1, t + h, ta, tb, ma, mb))
                 }
-                let k2 = eval(b, slow, step_to(st, e0.rate, 0.5 * h), rg, mid, false).rate
-                let k3 = eval(b, slow, step_to(st, k2, 0.5 * h), rg, mid, false).rate
-                let k4 = eval(b, slow, step_to(st, k3, h), rg, far, false).rate
+                let k2 = e0.rate
+                let k3 = e0.rate
+                let k4 = e0.rate
+                if closed {
+                    // each stage's jacks carry FINAL as that stage's state has it
+                    let at_mid = jacks_at(j0, j1, t + 0.5 * h, ta, tb, ma, mb)
+                    let at_far = jacks_at(j0, j1, t + h, ta, tb, ma, mb)
+                    let s2 = step_to(st, e0.rate, 0.5 * h)
+                    k2 = eval(b, slow, s2, rg, feed(slow, looped(at_mid, k, s2.z, 0.0)), false).rate
+                    let s3 = step_to(st, k2, 0.5 * h)
+                    k3 = eval(b, slow, s3, rg, feed(slow, looped(at_mid, k, s3.z, 0.0)), false).rate
+                    let s4 = step_to(st, k3, h)
+                    k4 = eval(b, slow, s4, rg, feed(slow, looped(at_far, k, s4.z, 0.0)), false).rate
+                } else {
+                    k2 = eval(b, slow, step_to(st, e0.rate, 0.5 * h), rg, mid, false).rate
+                    k3 = eval(b, slow, step_to(st, k2, 0.5 * h), rg, mid, false).rate
+                    k4 = eval(b, slow, step_to(st, k3, h), rg, far, false).rate
+                }
                 let sixth = h / 6.0
                 st1 = State { phi: st.phi + sixth * (e0.rate.phi + 2.0 * (k2.phi + k3.phi) + k4.phi),
                     u: st.u + sixth * (e0.rate.u + 2.0 * (k2.u + k3.u) + k4.u),
@@ -812,6 +853,12 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
                     z: st.z + sixth * (e0.rate.z + 2.0 * (k2.z + k3.z) + k4.z),
                     jdc: st.jdc + sixth * (e0.rate.jdc + 2.0 * (k2.jdc + k3.jdc) + k4.jdc),
                     idc: st.idc + sixth * (e0.rate.idc + 2.0 * (k2.idc + k3.idc) + k4.idc) }
+                if closed {
+                    // FINAL's slope is the state's, which the evaluation gives: once for it, once with it
+                    let at_far = jacks_at(j0, j1, t + h, ta, tb, ma, mb)
+                    let open = eval(b, slow, st1, rg, feed(slow, looped(at_far, k, st1.z, 0.0)), false)
+                    far = feed(slow, looped(at_far, k, st1.z, open.rate.z))
+                }
                 e1 = eval(b, slow, st1, rg, far, true)
                 steps = steps + 1
                 if hurry { break }
@@ -849,7 +896,7 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
                     break
                 }
             }
-            if steps >= STEPS_MOST { hurry = true }
+            if steps >= STEPS_MOST * count / STEPS { hurry = true }
 
             // the step's outputs, as cubics, into the moments
             if h > 0.0 {
