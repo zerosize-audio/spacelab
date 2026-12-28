@@ -1,0 +1,65 @@
+namespace spacelab.engine
+
+// The guard of an island: a state that is not finite or passes 100 V (island_solve.blood).
+
+test "island: a state that is not a number, or past 100 V, is put back and the tick held and counted" {
+    let e = looped_engine(2, 220.0, 4, 1)
+    for n in 0..2000u64 { let _ = e.half(1, 0.0, true) }
+    assert e.island_holds() == 0
+    // the output stage runs away
+    let z = e.voices[0].hx.st.z
+    e.voices[0].hx.st.z = 1.0e3
+    let (l, r) = e.half(1, 0.0, true)
+    assert e.island_holds() == 1
+    assert l == l && std.f64.abs(l) < 50.0
+    // a tick that began past the bound starts again from rest
+    assert e.voices[0].hx.st.z == 0.0
+    // a gate's pole is not a number
+    e.voices[0].isle.x[X_GATE] = std.f64.NAN
+    let (l2, r2) = e.half(1, 0.0, true)
+    assert e.island_holds() == 2
+    assert l2 == l2 && r2 == r2
+    assert e.voices[0].isle.x[X_GATE] == e.voices[0].isle.x[X_GATE]
+    // and it plays on
+    let top: f64 = 0.0
+    for n in 0..4000u64 {
+        let (a, b) = e.half(1, 0.0, true)
+        assert a == a
+        top = std.f64.max(top, std.f64.abs(a))
+    }
+    assert e.island_holds() == 2
+    assert top > 0.5 && z == z
+}
+
+/// A filter that feeds itself with more than it loses: its band climbs past 100 V in a few
+/// milliseconds.
+fn runaway() -> Engine {
+    let e = bare()
+    e.shared.params[K_FLUX_FREQ_A] = 0.6
+    e.shared.params[K_FLUX_WIDTH_A] = 1.0
+    e.shared.params[B_FLUX_AM_A] = 1.0
+    e.shared.params[K_FLUX_DEPTH_A] = 1.0
+    let _ = e.connect(O_FLUX_OUT_A, I_FLUX_IN_A)
+    let _ = e.connect(O_RELAY_1A, I_FLUX_MOD_A)
+    let _ = e.connect(O_FLUX_OUT_A, I_DOCK_IN_1)
+    e.shared.ctrl[0] = 10.0
+    e.voices[0].live = 1
+    e.voices[0].svf[0] = 1.0
+    e
+}
+
+test "island: a filter that runs away is held at 100 V, counted, and what is heard stays finite" {
+    let e = runaway()
+    assert e.shared.isl.on == 1 && e.shared.isl.unit[6] == 1
+    let top: f64 = 0.0
+    let most: f64 = 0.0
+    for n in 0..48000u64 {
+        let (l, r) = e.half(1, 0.0, true)
+        assert l == l && r == r
+        top = std.f64.max(top, std.f64.abs(l))
+        most = std.f64.max(most, std.f64.abs(e.voices[0].isle.x[X_FLUX]))
+    }
+    assert e.island_holds() > 0
+    assert most <= GUARD_VOLTS
+    assert top < 100.0
+}
