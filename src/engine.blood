@@ -168,19 +168,25 @@ pub struct Engine {
     arp_gate: u64           // ticks until the sounding note is released; 0 = tied
     arp_clock: f64
     arp_rng: u64
-    // RELAY presets: SLOTS slots of controls, cables and sequences
-    slot_used: [u8; 128]
-    slot_params: [f64; 26112]
-    slot_src: [u8; 32768]
-    slot_dst: [u8; 32768]
-    slot_ncab: [u64; 128]
-    slot_cad_f: [f64; 16384]    // per slot: CADENCE's 64 voltages and 64 fine tunings
-    slot_cad_b: [u8; 58368]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
-    slot_factory: [u8; 128]
+    // RELAY presets: SLOTS slots of controls, cables and sequences, and two more that only
+    // RANDOM's undo uses (random.blood)
+    slot_used: [u8; 130]
+    slot_params: [f64; 26520]
+    slot_src: [u8; 33280]
+    slot_dst: [u8; 33280]
+    slot_ncab: [u64; 130]
+    slot_cad_f: [f64; 16640]    // per slot: CADENCE's 64 voltages and 64 fine tunings
+    slot_cad_b: [u8; 59280]     // per slot: seven 64-byte stage tables, four end stages, four cycle flags
+    slot_factory: [u8; 130]
     glide_id: [u64; 16]     // knobs on their way to where they were set: a knob moved by hand or by the host
     glide_to: [f64; 16]     // arrives in steps, and a step in a control is a click in the sound
     nglide: u64
     glide_step: f64         // the share of the way covered each sample: about 6 ms to arrive     // 1 while a slot still holds its factory preset
+    undo_at: u64            // the slot that holds the panel as it was before the last roll, or 0
+    undo_level: [u8; 2]     // what the two undo slots' patches were
+    undo_own: [u8; 2]
+    roll_level: u8          // the level of the random patch on the panel, 0 when it is not one
+    roll_own: u8            // 1 when that patch plays by itself
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -274,10 +280,13 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.arp_gate = 0
     e.arp_clock = 0.0
     e.arp_rng = 0x1234567887654321
-    for i in 0..SLOTS {
+    for i in 0..SLOTS_KEPT {
         e.slot_used[i] = 0
         e.slot_ncab[i] = 0
     }
+    e.undo_at = 0
+    e.roll_level = 0
+    e.roll_own = 0
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
     e.shared.b259 = spacelab.b259.board(2.0 * sr)
     for b in 0..4 {
@@ -585,6 +594,13 @@ fn Engine.splice(mut e: Engine, i: u64) {
 }
 
 pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
+    let laid = e.lay(o, i)
+    if laid { e.mark_needed() }
+    laid
+}
+
+/// `connect` without working out the patch again: for many cables at once, `mark_needed` last.
+fn Engine.lay(mut e: Engine, o: u64, i: u64) -> bool {
     if o >= NOUT || i >= NIN || e.shared.ncab >= MAXC { return false }
     for c in 0..e.shared.ncab {
         if e.shared.src[c].to_u64() == o && e.shared.dst[c].to_u64() == i { return false }
@@ -594,7 +610,7 @@ pub fn Engine.connect(mut e: Engine, o: u64, i: u64) -> bool {
     e.shared.ncab += 1
     e.splice(i)
     e.shared.patched[i] = e.shared.patched[i] + 1
-    e.mark_needed()
+    e.shared.used[o] = 1
     true
 }
 
@@ -616,10 +632,17 @@ pub fn Engine.disconnect(mut e: Engine, o: u64, i: u64) -> bool {
 }
 
 pub fn Engine.clear_cables(mut e: Engine) {
+    e.roll_level = 0
+    e.lift_cables()
+    e.mark_needed()
+}
+
+/// `clear_cables` without working out the patch again.
+fn Engine.lift_cables(mut e: Engine) {
     for c in 0..e.shared.ncab { e.splice(e.shared.dst[c].to_u64()) }
     e.shared.ncab = 0
     for i in 0..NIN { e.shared.patched[i] = 0 }
-    e.mark_needed()
+    for o in 0..NOUT { e.shared.used[o] = 0 }
 }
 
 /// VECTOR: give a note to a voice. ASSIGN picks how; a busy pool steals the quietest.
@@ -750,9 +773,10 @@ pub fn Engine.set_tempo(mut e: Engine, bpm: f64) {
 
 pub fn Engine.slot_index(e: Engine) -> u64 { (clamp01(e.shared.params[K_RELAY_PRESET]) * (SLOTS - 1).to_f64() + 0.5).to_u64() }
 
-pub fn Engine.store_slot(mut e: Engine, slot: u64) {
+pub fn Engine.store_slot(mut e: Engine, slot: u64) { if slot < SLOTS { e.store_at(slot) } }
+
+fn Engine.store_at(mut e: Engine, slot: u64) {
     e.settle()
-    if slot >= SLOTS { return }
     for i in 0..NP { e.slot_params[slot * NP + i] = e.shared.params[i] }
     for c in 0..e.shared.ncab {
         e.slot_src[slot * 256 + c] = e.shared.src[c]
@@ -781,8 +805,11 @@ pub fn Engine.store_slot(mut e: Engine, slot: u64) {
 }
 
 /// Recall a slot. False when the slot is empty. The momentary RELAY buttons stay released.
-pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool {
-    if slot >= SLOTS || e.slot_used[slot] == 0 { return false }
+pub fn Engine.recall_slot(mut e: Engine, slot: u64) -> bool { slot < SLOTS && e.recall_at(slot) }
+
+fn Engine.recall_at(mut e: Engine, slot: u64) -> bool {
+    if e.slot_used[slot] == 0 { return false }
+    e.roll_level = 0
     let preset = e.shared.params[K_RELAY_PRESET]
     e.settle()       // a recall sets the knobs at once
     // Only modules whose header RECALL button is lit take the slot's values, and the header
@@ -897,6 +924,7 @@ pub fn Engine.set_param(mut e: Engine, i: u64, value: f64) {
             e.settle()
             for k in 0..NP { e.shared.params[k] = PARAM_DEFAULT[k] }
             e.init_patch()
+            e.roll_level = 0
         } else {
             let next = if i == B_RELAY_NEXT { (slot + 1) % SLOTS } else { (slot + SLOTS - 1) % SLOTS }
             e.shared.params[K_RELAY_PRESET] = next.to_f64() / (SLOTS - 1).to_f64()

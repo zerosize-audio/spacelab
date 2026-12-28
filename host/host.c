@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
     const clap_plugin_note_ports_t *np = p->get_extension(p, CLAP_EXT_NOTE_PORTS);
     const clap_plugin_params_t *pp = p->get_extension(p, CLAP_EXT_PARAMS);
     const clap_plugin_state_t *sp = p->get_extension(p, CLAP_EXT_STATE);
-    typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); } patch_ext;
+    typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); bool (*random)(const clap_plugin_t *, uint32_t, uint32_t); bool (*undo)(const clap_plugin_t *); uint32_t (*rolled)(const clap_plugin_t *); } patch_ext;
     const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
     typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); uint32_t (*trace)(const clap_plugin_t *, uint8_t *, const char **); } editor_ext;
     const editor_ext *ed = p->get_extension(p, "spacelab.editor/1");
@@ -324,6 +324,42 @@ int main(int argc, char **argv) {
                secs[0], secs[1], secs[2], 20 * log10(mag[1] / mag[0]), 20 * log10(mag[2] / mag[0]), 20 * log10(rms[1] / rms[0]), first[0], first[1], first[2], line[0] ? "written" : "MISSING");
         if (!same || !saved) { printf("FAIL offline render\n"); return 1; }
         remove(sp);
+    }
+    /* RANDOM, pressed in the editor: every level sounds, by itself or when a key is held, and BACK
+       brings the panel back. The buttons' places are in src/ui.blood. */
+    {
+        const double level_x[6] = {613.0, 664.0, 700.0, 736.0, 772.0, 808.0};
+        for (uint32_t level = 0; level <= 5; level++) {
+            ed->mouse(p, 0, level_x[level], 23.0, false); ed->mouse(p, 2, level_x[level], 23.0, false);
+            ed->mouse(p, 0, 502.0, 23.0, false); ed->mouse(p, 2, 502.0, 23.0, false);
+            clap_event_note_t on = note(CLAP_EVENT_NOTE_ON, 0, 57, 0.8), off = note(CLAP_EVENT_NOTE_OFF, 0, 57, 0.0);
+            double sum = 0, pk = 0; bool finite = true; uint32_t rolled = 0;
+            for (uint32_t b = 0; b < 151; b++) {
+                list.n = 0;
+                if (b == 1 && !(rolled & 256)) list.ev[list.n++] = &on.header;
+                if (b == 150 && !(rolled & 256)) list.ev[list.n++] = &off.header;
+                clap_process_t pr = {0, block, NULL, NULL, &out, 0, 1, &in, &oe};
+                if (p->process(p, &pr) == CLAP_PROCESS_ERROR) { printf("FAIL random process\n"); return 1; }
+                if (b == 0) rolled = px->rolled(p);
+                for (uint32_t i = 0; b >= 1 && i < block; i++) { if (!isfinite(bl[i])) finite = false; sum += bl[i] * bl[i]; if (fabs(bl[i]) > pk) pk = fabs(bl[i]); }
+            }
+            double rms = sqrt(sum / (150.0 * block));
+            printf("random: level %u gave a level %u patch of %u cables that %s: RMS %.3f, peak %.3f\n", level, rolled & 255, px->count(p), rolled & 256 ? "plays itself" : "plays from the keys", rms, pk);
+            if (!finite || rms < 0.002 || pk > 1.0 || (level && (rolled & 255) != level)) { printf("FAIL random\n"); return 1; }
+        }
+        ed->attach(p, "assets");
+        const uint8_t *fb = ed->frame(p);
+        if (fb) {
+            uint32_t ew, eh; ed->size(p, &ew, &eh);
+            FILE *pf = fopen("build/random_frame.ppm", "wb"); fprintf(pf, "P6\n%u %u\n255\n", ew, eh);
+            for (uint32_t i = 0; i < ew * eh; i++) fwrite(fb + 4 * i, 1, 3, pf);
+            fclose(pf);
+        }
+        uint32_t last = px->count(p);
+        px->undo(p); px->flush(p); uint32_t back = px->rolled(p) & 255;
+        ed->mouse(p, 0, 886.0, 23.0, false); ed->mouse(p, 2, 886.0, 23.0, false); px->flush(p);
+        printf("random: back to level %u, and to level %u again\n", back, px->rolled(p) & 255);
+        if (back != 4 || (px->rolled(p) & 255) != 5 || px->count(p) != last || px->random(p, 6, 1)) { printf("FAIL random undo\n"); return 1; }
     }
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
 

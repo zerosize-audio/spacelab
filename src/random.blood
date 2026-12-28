@@ -1,0 +1,681 @@
+/// The RANDOM button: a whole patch made from a number. Controls, cables and CADENCE's sequences
+/// are all drawn from one seed, so the same seed and level give the same patch.
+///
+/// Five levels. 1 is a plain synth voice: one oscillator, one gate, one envelope. 5 uses all ten
+/// modules, frequency modulation in both directions, feedback and four sequencers. Levels 1 to 4
+/// can be played from the keys; from level 2 a patch may play by itself instead, more often the
+/// higher the level, and at level 5 it always does.
+///
+/// A patch must sound, and that is made certain by how it is built, not by listening to it:
+/// - The spine comes first: an oscillator at an audible pitch, through gate A, into DOCK. Gate A
+///   is opened by the note, a running sequencer, a cycling envelope or its own LEVEL knob, and
+///   nothing drawn later is patched into that gate's CV or VEL or can stop that sequencer.
+/// - A pitch jack takes one cable, from a source whose reach is known.
+/// - Sound runs one way, oscillators to filters to SIDEBAND to gates to DOCK. Feedback goes only
+///   to modulation jacks, whose sources are bounded, so no loop can grow without limit.
+/// - A patch that plays by itself always has FLUX in use, which keeps the first voice running.
+///
+/// No allocation: it runs on the audio thread, like the recall of a preset.
+namespace spacelab.engine
+
+pub const RANDOM_LEVELS: u64 = 5
+
+/// Two slots behind the 128, for what the panel held before a roll and before an undo.
+pub const UNDO_FIRST: u64 = 128
+pub const SLOTS_KEPT: u64 = 130
+
+/// What a level is called in the editor.
+pub fn level_name(level: u64) -> str {
+    match level {
+        1 => "SIMPLE"
+        2 => "LAYERED"
+        3 => "WOVEN"
+        4 => "TANGLED"
+        5 => "EXTREME"
+        _ => ""
+    }
+}
+
+// ---- Dice ----------------------------------------------------------------------------------
+
+/// The dice, and what has been settled so far about the patch being made.
+struct Roll {
+    s: u64
+    level: u64
+    own: bool               // it plays by itself
+    seq: bool               // CADENCE may be used: its header RECALL button is lit
+    running: [bool; 4]      // sequencers in use
+    helix_slow: bool        // HELIX's modulation oscillator is a slow one, else it runs at audio rates
+    prism_slow: bool
+    prism_on: bool          // PRISM is a voice of its own, not only a modulator
+    root: u64               // semitones above A
+    scale: u64
+}
+
+/// One step of splitmix64.
+@overflow(wrap)
+fn splitmix(state: u64) -> u64 {
+    let a = (state ^ (state >> 30)) * 0xBF58476D1CE4E5B9
+    let b = (a ^ (a >> 27)) * 0x94D049BB133111EB
+    b ^ (b >> 31)
+}
+
+@overflow(wrap)
+fn Roll.next(mut r: Roll) -> u64 {
+    r.s = r.s + 0x9E3779B97F4A7C15
+    splitmix(r.s)
+}
+
+fn Roll.unit(mut r: Roll) -> f64 { (r.next() >> 11).to_f64() / 9007199254740992.0 }
+fn Roll.range(mut r: Roll, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * r.unit() }
+/// Between `lo` and `hi`, more often near `lo`: for depths, where a little is usually enough.
+fn Roll.low(mut r: Roll, lo: f64, hi: f64) -> f64 {
+    let u = r.unit()
+    lo + (hi - lo) * u * u
+}
+fn Roll.below(mut r: Roll, n: u64) -> u64 { (r.next() >> 16) % n }
+fn Roll.chance(mut r: Roll, p: f64) -> bool { r.unit() < p }
+/// The setting of a two-way amount knob for a depth of `d`, to either side.
+fn Roll.either(mut r: Roll, d: f64) -> f64 { if r.chance(0.7) { 0.5 + 0.5 * d } else { 0.5 - 0.5 * d } }
+
+fn yes(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+// ---- Notes ---------------------------------------------------------------------------------
+
+const SCALE: [[u64; 7]; 8] = [
+    [0, 3, 5, 7, 10, 0, 0], [0, 2, 4, 7, 9, 0, 0], [0, 2, 3, 5, 7, 9, 10], [0, 1, 3, 5, 7, 8, 10],
+    [0, 2, 4, 6, 7, 9, 11], [0, 2, 3, 7, 8, 0, 0], [0, 2, 4, 6, 8, 10, 0], [0, 5, 7, 0, 0, 0, 0],
+]
+const SCALE_NOTES: [u64; 8] = [5, 5, 7, 7, 7, 5, 6, 3]
+
+/// Semitones of step `step` of the patch's scale above its root.
+fn Roll.semis(r: Roll, step: u64) -> u64 {
+    let n = SCALE_NOTES[r.scale]
+    12 * (step / n) + SCALE[r.scale][step % n]
+}
+
+/// A PITCH knob's setting for `semis` semitones above 27.5 Hz.
+fn pitch_knob(semis: u64) -> f64 { semis.to_f64() / 96.0 }
+
+/// A modulation oscillator's PITCH knob, in the range that follows the main one: a ratio that
+/// rings true, or now and then one that does not.
+fn Roll.ratio(mut r: Roll) -> f64 {
+    // a quarter of the knob an octave, the unison in the middle
+    let true_ones: [f64; 9] = [0.25, 0.5, 0.5, 0.64624, 0.75, 0.89624, 1.0, 0.39624, 0.0]
+    if r.chance(0.72) { true_ones[r.below(9)] } else { r.range(0.15, 1.0) }
+}
+
+/// Write a sequence for sequencer `q`: a walk through the scale, `slow` in long stages.
+fn Engine.roll_tune(mut e: Engine, mut r: Roll, q: u64, slow: bool) {
+    let lengths: [u64; 8] = [3, 4, 5, 6, 7, 8, 12, 16]
+    let n = lengths[r.below(8)]
+    // at most two octaves: 2.4 V, which every jack fed from here can take
+    let top = 2 * SCALE_NOTES[r.scale]
+    let step = r.below(SCALE_NOTES[r.scale])
+    for st in 0..n {
+        let at = q * 16 + st
+        e.cad_table[at] = 0.1 * r.semis(step).to_f64()
+        e.cad_len[at] = if slow { 2 + r.below(5).to_u8() } else if r.chance(0.72) { 1 } else { 2 + r.below(2).to_u8() }
+        // the first stage always has a pulse, so a sequence is never all rests
+        e.cad_gate[at] = if st > 0 && r.chance(0.16) { 0 } else { 1 + r.below(4).to_u8() }
+        if r.level >= 3 && r.chance(0.12) { e.cad_mult[at] = 1 + r.below(2).to_u8() }
+        let jump = if r.chance(0.2) { r.below(top + 1) } else { step + r.below(5) }
+        step = if jump >= 2 && jump <= top + 2 { std.num.min(jump - 2, top) } else if jump < 2 { 1 } else { top }
+    }
+    e.cad_end[q] = (n - 1).to_u8()
+    if r.level >= 3 && n >= 6 && r.chance(0.35) {
+        // a phrase inside the sequence that repeats
+        let from = r.below(n / 2)
+        e.cad_lstart[q * 16 + from] = 1
+        e.cad_loop[q * 16 + from + 1 + r.below(n / 2)] = 1 + r.below(3).to_u8()
+    }
+    if r.level >= 4 && r.chance(0.25) { e.cad_sync[q * 16] = 1 }
+    r.running[q] = true
+}
+
+// ---- Oscillators ---------------------------------------------------------------------------
+
+/// The deepest modulation a level goes to.
+fn Roll.reach(r: Roll) -> f64 {
+    let most: [f64; 6] = [0.0, 0.25, 0.4, 0.55, 0.8, 1.0]
+    most[r.level]
+}
+
+fn Engine.roll_helix(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
+    let p = e.shared.params
+    p[B_HELIX_NOTES] = yes(follow)
+    p[K_HELIX_MAIN_PITCH] = pitch
+    p[K_HELIX_TIMBRE] = r.range(0.0, 0.7)
+    p[K_HELIX_SYMMETRY] = if r.chance(0.5) { r.low(0.0, 0.8) } else { 0.0 }
+    p[K_HELIX_HIGH_ORDER] = if r.chance(0.5) { r.low(0.0, 1.0) } else { 0.0 }
+    p[K_HELIX_SHAPE] = if r.chance(0.5) { 0.0 } else { r.unit() }
+    p[B_HELIX_TO_PITCH] = 0.0
+    p[B_HELIX_TO_TIMBRE] = 0.0
+    p[B_HELIX_TO_AMP] = 0.0
+    let fast: [f64; 6] = [0.0, 0.0, 0.45, 0.6, 0.8, 0.85]
+    r.helix_slow = !r.chance(fast[r.level])
+    if r.helix_slow {
+        p[S_HELIX_RANGE] = 0.0
+        p[K_HELIX_MOD_PITCH] = r.range(0.02, 0.62)        // a cycle in 4 s to 8 a second
+        p[K_HELIX_INDEX] = if r.chance(0.6) { r.low(0.03, 0.5 * r.reach()) } else { 0.0 }
+        p[B_HELIX_TO_TIMBRE] = 1.0
+    } else {
+        p[S_HELIX_RANGE] = if r.level >= 3 && r.chance(0.2) { 1.0 } else { 2.0 }
+        p[K_HELIX_MOD_PITCH] = r.ratio()
+        p[K_HELIX_MOD_FINE] = if r.chance(0.5) { 0.5 } else { r.range(0.46, 0.54) }
+        p[K_HELIX_INDEX] = r.low(0.05, 0.8 * r.reach())
+        p[B_HELIX_TO_PITCH] = yes(r.chance(0.85))
+        p[B_HELIX_TO_TIMBRE] = yes(p[B_HELIX_TO_PITCH] < 0.5 || r.chance(0.3))
+        p[B_HELIX_TO_AMP] = yes(r.level >= 3 && r.chance(0.25))
+        if r.chance(0.2) { p[S_HELIX_SYNC] = 1.0 + r.below(2).to_f64() }
+    }
+    e.shared.params = p
+}
+
+fn Engine.roll_prism(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
+    let p = e.shared.params
+    p[B_PRISM_NOTES] = yes(follow)
+    p[K_PRISM_PITCH] = pitch
+    p[K_PRISM_FINE] = if r.chance(0.4) { 0.5 } else { r.range(0.48, 0.52) }
+    // below this WARP some tables are too quiet to be a voice
+    p[K_PRISM_WARP] = r.range(0.4, 1.0)
+    p[K_PRISM_MORPH] = r.unit()
+    p[B_PRISM_TABLE_A] = r.below(5).to_f64()
+    p[B_PRISM_TABLE_B] = r.below(5).to_f64()
+    if r.level >= 3 && r.chance(0.3) {
+        // a scan bank on side B holds silences: side A stays the louder half
+        p[B_PRISM_TABLE_B] = 5.0 + r.below(3).to_f64()
+        p[K_PRISM_FM] = r.range(0.0, 0.8)
+        p[K_PRISM_MORPH] = r.range(0.0, 0.4)
+    }
+    p[S_PRISM_SHAPE] = r.below(3).to_f64()
+    p[B_PRISM_TO_PITCH] = 0.0
+    p[B_PRISM_TO_MORPH] = 0.0
+    p[B_PRISM_TO_WARP] = 0.0
+    let fast: [f64; 6] = [0.0, 0.0, 0.35, 0.45, 0.6, 0.7]
+    r.prism_slow = !r.chance(fast[r.level])
+    if r.prism_slow {
+        p[S_PRISM_RANGE] = 0.0
+        p[S_PRISM_SHAPE] = if r.chance(0.8) { 2.0 } else { r.below(3).to_f64() }
+        p[K_PRISM_MOD_PITCH] = r.range(0.0, 0.6)
+        p[K_PRISM_MOD_DEPTH] = if r.chance(0.7) { r.low(0.1, 1.2 * r.reach()) } else { 0.0 }
+        p[B_PRISM_TO_MORPH] = 1.0
+        p[B_PRISM_TO_WARP] = yes(r.chance(0.2))
+    } else {
+        p[S_PRISM_RANGE] = if r.level >= 3 && r.chance(0.2) { 1.0 } else { 2.0 }
+        p[K_PRISM_MOD_PITCH] = r.ratio()
+        p[K_PRISM_MOD_DEPTH] = r.low(0.04, 0.6 * r.reach())
+        p[B_PRISM_TO_PITCH] = yes(r.chance(0.8))
+        p[B_PRISM_TO_MORPH] = yes(p[B_PRISM_TO_PITCH] < 0.5 || r.chance(0.3))
+        p[B_PRISM_TO_WARP] = yes(r.chance(0.25))
+        if r.chance(0.2) { p[if r.chance(0.5) { B_PRISM_HARD_SYNC } else { B_PRISM_SOFT_SYNC }] = 1.0 }
+    }
+    for k in 0..NP { p[k] = std.f64.clamp(p[k], 0.0, PARAM_MAX[k]) }
+    e.shared.params = p
+}
+
+// ---- Envelopes -----------------------------------------------------------------------------
+
+const ENV_NOTE: u64 = 0         // held as long as its trigger is
+const ENV_HIT: u64 = 1          // runs through once, however short the trigger
+const ENV_CYCLE: u64 = 2        // starts again by itself
+
+fn Engine.roll_env(mut e: Engine, g: u64, kind: u64, attack: f64, decay: f64) {
+    e.shared.params[B_ARC_SUST_A + 3 * g] = yes(kind == ENV_NOTE)
+    e.shared.params[B_ARC_TRANS_A + 3 * g] = yes(kind == ENV_HIT)
+    e.shared.params[B_ARC_CYCLE_A + 3 * g] = yes(kind == ENV_CYCLE)
+    e.shared.params[K_ARC_ATTACK_A + 2 * g] = attack
+    e.shared.params[K_ARC_DECAY_A + 2 * g] = decay
+}
+
+/// Settle how gate `g` is opened, with envelope `g`.
+fn Engine.roll_gate(mut e: Engine, mut r: Roll, g: u64) {
+    let modes: [f64; 4] = [1.0, 1.0, 0.0, 2.0]
+    // a filter-only gate never quite closes, so a patch for the keys does not use it
+    e.shared.params[S_APERTURE_MODE_A + g] = modes[r.below(if r.own { 4 } else { 3 })]
+    e.shared.params[K_APERTURE_LEVEL_A + g] = 0.0
+    let drone = r.own && r.chance(if g == 0 { 0.22 } else { 0.15 })
+    if drone {
+        // held open by its own knob; the envelope is left to modulate other things
+        e.shared.params[K_APERTURE_LEVEL_A + g] = r.range(0.5, 0.85)
+        e.roll_env(g, ENV_CYCLE, r.range(0.5, 0.8), r.range(0.5, 0.8))
+        return
+    }
+    let _ = e.lay(O_ARC_OUT_A + 2 * g, I_APERTURE_CV_A + g)
+    if !r.own {
+        let kind = r.below(10)
+        if kind < 4 { e.roll_env(g, ENV_HIT, r.range(0.0, 0.15), r.range(0.6, 0.75)) }
+        else if kind < 8 { e.roll_env(g, ENV_NOTE, r.range(0.0, 0.3), r.range(0.4, 0.7)) }
+        else { e.roll_env(g, ENV_NOTE, r.range(0.42, 0.6), r.range(0.6, 0.8)) }
+        return
+    }
+    if r.seq && r.chance(0.68) {
+        // Gate A keeps to sequencer A; the others take their own, or share one.
+        let q = if g == 0 { 0 } else if r.running[g] || r.level >= 4 { g } else { 0 }
+        if !r.running[q] { e.roll_tune(mut r, q, q == 3) }
+        let _ = e.lay(O_CADENCE_PULSE_A + 2 * q, I_ARC_TRIG_A + 3 * g)
+        e.roll_env(g, ENV_HIT, r.low(0.0, 0.3), r.range(0.42, 0.72))
+    } else if g > 0 && r.level >= 3 && r.chance(0.3) {
+        // the end of the envelope before this one starts it: a chain
+        let _ = e.lay(O_ARC_END_A + 2 * (g - 1), I_ARC_TRIG_A + 3 * g)
+        e.roll_env(g, ENV_HIT, r.range(0.0, 0.5), r.range(0.45, 0.75))
+    } else {
+        e.roll_env(g, ENV_CYCLE, r.range(0.05, 0.68), r.range(0.5, 0.75))
+    }
+}
+
+/// How an oscillator that nobody plays finds its notes: from its sequencer, from a sequence
+/// sampled at odd moments (random, but in the scale), or not at all.
+fn Engine.roll_melody(mut e: Engine, mut r: Roll, voice: u64) {
+    let jack = if voice == 0 { I_HELIX_MAIN_CV } else { I_PRISM_CV_IN }
+    let amount = if voice == 0 { K_HELIX_MAIN_CV_AMT } else { K_PRISM_CV }
+    if !r.seq { return }
+    e.shared.params[amount] = 0.75        // 1.2 V an octave
+    if e.shared.patched[I_ARC_TRIG_A + 3 * voice] > 0 && r.running[voice] {
+        let _ = e.lay(O_CADENCE_CV_A + 2 * voice, jack)
+    } else if voice == 0 && r.level >= 2 && r.chance(0.75) {
+        if !r.running[2] { e.roll_tune(mut r, 2, false) }
+        let _ = e.lay(O_CADENCE_CV_C, I_FLUX_CV_IN_A)
+        let _ = e.lay(O_ARC_END_A, I_FLUX_SAMPLE_A)
+        let _ = e.lay(O_FLUX_HOLD_A, jack)
+        e.shared.params[K_FLUX_RANDOM_A] = 1.0
+        e.roll_env(0, ENV_CYCLE, r.range(0.05, 0.6), r.range(0.45, 0.7))
+        if e.shared.patched[I_ARC_TRIG_A] > 0 { e.shared.params[B_ARC_CYCLE_A] = 0.0 }
+    } else if r.running[0] && r.chance(0.5) {
+        let _ = e.lay(O_CADENCE_CV_A, jack)
+    }
+}
+
+// ---- The rest of the sound path -------------------------------------------------------------
+
+fn Engine.roll_flux(mut e: Engine, mut r: Roll) {
+    let keep = e.shared.params[K_FLUX_RANDOM_A]
+    let melody = e.shared.patched[I_FLUX_CV_IN_A] > 0
+    e.shared.params[K_FLUX_RANDOM_A] = if melody { keep } else { r.range(0.3, 1.0) }
+    e.shared.params[K_FLUX_RANDOM_B] = r.range(0.3, 1.0)
+    for q in 0..2 {
+        e.shared.params[K_FLUX_RATE_A + 2 * q] = r.range(0.15, 0.72)
+        e.shared.params[K_FLUX_FREQ_A + 2 * q] = r.range(0.35, 0.65)
+        e.shared.params[K_FLUX_WIDTH_A + 2 * q] = r.low(0.0, 0.7)
+        e.shared.params[K_FLUX_DEPTH_A + q] = r.low(0.0, r.reach())
+        e.shared.params[B_FLUX_AM_A + 3 * q] = yes(r.chance(0.35))
+        e.shared.params[B_FLUX_FM_A + 3 * q] = yes(r.chance(0.6))
+        e.shared.params[B_FLUX_BWM_A + 3 * q] = yes(r.chance(0.3))
+    }
+}
+
+/// SIDEBAND's settings, and what goes into its balanced modulator.
+fn Engine.roll_ring(mut e: Engine, mut r: Roll) {
+    let _ = e.lay(if r.chance(0.5) { O_HELIX_MAIN_WAVE } else { O_HELIX_MAIN_SINE }, I_SIDEBAND_MOD_IN)
+    if r.chance(0.5) {
+        let _ = e.lay(if r.chance(0.6) { O_PRISM_OUT_1 } else { O_HELIX_MOD_SINE }, I_SIDEBAND_CAR_IN)
+        // a slow modulation oscillator would only fade the sound in and out: that is wanted too
+        e.shared.params[S_SIDEBAND_CAR_SOURCE] = 1.0
+    }
+    // The carrier follows the note: middle C is where the pitch bus stands at 0 V.
+    let ratio: [f64; 6] = [-1.0, 0.0, 0.585, 1.0, 1.585, 2.0]
+    e.shared.params[K_SIDEBAND_CARRIER] = if r.chance(0.6) { 0.4062 + ratio[r.below(6)] / 8.0 } else { r.range(0.15, 0.75) }
+    let _ = e.lay(O_RELAY_PITCH_E, I_SIDEBAND_CAR_CV)
+    e.shared.params[K_SIDEBAND_CAR_CV_AMT] = 0.75
+    e.shared.params[K_SIDEBAND_BLEND] = r.range(0.3, 1.0)
+}
+
+fn Engine.roll_shift(mut e: Engine, mut r: Roll) {
+    // a few beats a second, or far enough to break the harmonics apart
+    let k = if r.chance(0.5) { r.range(0.05, 0.12) } else { r.range(0.2, 0.55) }
+    e.shared.params[K_SIDEBAND_SHIFT] = r.either(k)
+}
+
+/// The third and the fourth layer: something made of the oscillators, or noise. SIDEBAND may
+/// take FLUX's first filter and FLUX's second may take SIDEBAND, never the other way round.
+fn Engine.roll_layer(mut e: Engine, mut r: Roll, g: u64, shifter_free: bool) {
+    let what = r.below(10)
+    if what < 3 {
+        if e.shared.patched[I_SIDEBAND_MOD_IN] == 0 { e.roll_ring(mut r) }
+        let _ = e.lay(if r.chance(0.5) { O_SIDEBAND_RING_1 } else { O_SIDEBAND_BLEND_1 }, I_APERTURE_IN_A + g)
+    } else if what < 6 && shifter_free {
+        if e.shared.patched[I_SIDEBAND_SIG_IN] == 0 {
+            let _ = e.lay(if r.chance(0.4) { O_PRISM_OUT_2 } else { O_HELIX_MAIN_WAVE }, I_SIDEBAND_SIG_IN)
+            e.roll_shift(mut r)
+        }
+        let _ = e.lay(if r.chance(0.5) { O_SIDEBAND_UP_1 } else { O_SIDEBAND_DOWN_1 }, I_APERTURE_IN_A + g)
+    } else if what < 9 {
+        // a filter, on an oscillator or on its own noise
+        let q = if e.shared.used[O_FLUX_OUT_A] == 0 { 0 } else { 1 }
+        if r.chance(0.6) { let _ = e.lay(if r.chance(0.5) { O_HELIX_MAIN_WAVE } else { O_PRISM_OUT_1 }, I_FLUX_IN_A + 5 * q) }
+        let _ = e.lay(O_FLUX_OUT_A + q, I_APERTURE_IN_A + g)
+    } else {
+        let _ = e.lay(O_FLUX_LOW + r.below(3), I_APERTURE_IN_A + g)
+    }
+}
+
+// ---- Modulation ----------------------------------------------------------------------------
+
+const NO_KNOB: u64 = 999
+/// Where a control voltage may go: the jack, its two-way amount knob if it has one, and whether
+/// the jack takes only a small voltage (0 to 3 V), for want of such a knob.
+const CV_JACKS: u64 = 27
+const CV_JACK: [u64; 27] = [I_HELIX_TIMBRE_CV, I_HELIX_INDEX_CV, I_HELIX_SHAPE_CV, I_HELIX_MOD_CV, I_HELIX_SYM_CV, I_HELIX_ORDER_CV,
+    I_PRISM_MORPH_IN, I_PRISM_WARP_IN, I_PRISM_DEPTH_IN, I_PRISM_MOD_CV_IN,
+    I_FLUX_RATE_CV_A, I_FLUX_RATE_CV_B, I_FLUX_FRQ_CV_A, I_FLUX_FRQ_CV_B, I_FLUX_WID_CV_A, I_FLUX_WID_CV_B, I_FLUX_DEP_CV_A, I_FLUX_DEP_CV_B,
+    I_SIDEBAND_SHIFT_CV, I_SIDEBAND_BLEND_CV, I_DOCK_PAN_1, I_ARC_DEC_A, I_ARC_DEC_B, I_ARC_ATK_C, I_ARC_DEC_C, I_ARC_DEC_D, I_CADENCE_CLOCK_CV]
+const CV_KNOB: [u64; 27] = [K_HELIX_TIMBRE_AMT, K_HELIX_INDEX_AMT, K_HELIX_SHAPE_AMT, K_HELIX_MOD_CV_AMT, 999, 999,
+    K_PRISM_MORPH_CV, K_PRISM_WARP_CV, K_PRISM_DEPTH_CV, K_PRISM_MOD_CV,
+    999, 999, 999, 999, 999, 999, 999, 999,
+    K_SIDEBAND_CV_AMT, K_SIDEBAND_BLEND_AMT, 999, 999, 999, 999, 999, 999, K_CADENCE_CLOCK_CV_AMT]
+const CV_SMALL: [bool; 27] = [false, false, false, false, false, false, false, false, false, false,
+    false, false, true, true, false, false, false, false, false, false, false, true, true, true, true, true, false]
+
+/// Where an audio signal may modulate, and its amount knob. The first four and FLUX's MOD jacks
+/// take a depth from nothing up; PRISM's two are two-way.
+const FM_JACKS: u64 = 8
+const FM_JACK: [u64; 8] = [I_HELIX_MAIN_FM, I_HELIX_MOD_FM, I_SIDEBAND_FM_IN, I_SIDEBAND_CAR_FM, I_FLUX_MOD_A, I_FLUX_MOD_B, I_PRISM_FM_IN, I_PRISM_MOD_FM_IN]
+const FM_KNOB: [u64; 8] = [K_HELIX_MAIN_FM_AMT, K_HELIX_MOD_FM_AMT, K_SIDEBAND_FM_AMT, K_SIDEBAND_CAR_FM_AMT, K_FLUX_DEPTH_A, K_FLUX_DEPTH_B, K_PRISM_FM, K_PRISM_MOD_FM]
+
+/// Whether module `m` already has a part in the patch, so that modulating it is worth a cable.
+fn Engine.in_use(e: Engine, m: u64) -> bool {
+    if m == 7 || m == 8 { return true }
+    for o in 0..NOUT { if OUT_MODULE[o].to_u64() == m && e.shared.used[o] > 0 { return true } }
+    false
+}
+
+/// A source of control voltage. `small` asks for one that stays under about 3 V.
+fn Engine.roll_cv_source(mut e: Engine, mut r: Roll, small: bool) -> u64 {
+    loop (tries: u64 = 0) {
+        if tries >= 24 { break if small && r.running[0] { O_CADENCE_CV_A } else { O_FLUX_MIX_B } }
+        let k = r.below(16)
+        if k < 4 {
+            let q = r.below(4)
+            if r.running[q] { break O_CADENCE_CV_A + 2 * q }
+        } else if !small {
+            if k == 4 && r.helix_slow { break O_HELIX_MOD_CV_OUT }
+            if k == 5 && r.prism_slow && r.prism_on { break O_PRISM_MOD_CV_OUT }
+            if k == 6 { break O_FLUX_MIX_A }
+            if k == 7 || k == 8 { break O_FLUX_MIX_B }
+            if k == 9 { break O_FLUX_HOLD_B }
+            if k == 10 || k == 11 { break O_ARC_OUT_A + 2 * r.below(4) }
+            if k == 12 { break if r.chance(0.5) { O_ARC_OR_AB } else { O_ARC_OR_CD } }
+            if k == 13 && !r.own { break if r.chance(0.6) { O_RELAY_VEL_E } else { O_VECTOR_PRESSURE } }
+            if k == 14 && !r.own { break if r.chance(0.5) { O_RELAY_1A } else { O_VECTOR_SLIDE } }
+            if k == 15 && r.level >= 4 {
+                // the patch listens to itself: a gate's level, followed by DOCK's envelope
+                if e.shared.patched[I_DOCK_EXT_IN] == 0 { let _ = e.lay(O_APERTURE_OUT_A, I_DOCK_EXT_IN) }
+                break O_DOCK_ENV
+            }
+        }
+        continue(tries + 1)
+    }
+}
+
+/// A source of audio-rate modulation for a jack of module `m`. From level 4 a module may
+/// modulate itself and a gate may modulate what feeds it.
+fn Engine.roll_fm_source(mut e: Engine, mut r: Roll, m: u64) -> u64 {
+    loop (tries: u64 = 0) {
+        if tries >= 24 { break if m == 0 && r.prism_on { O_PRISM_OUT_1 } else { O_HELIX_MAIN_SINE } }
+        let k = r.below(12)
+        let o = if k < 3 { O_HELIX_MAIN_SINE } else if k < 5 { O_PRISM_OUT_1 }
+            else if k == 5 { O_HELIX_MOD_SINE } else if k == 6 { O_PRISM_MOD_OUT }
+            else if k == 7 { O_FLUX_OUT_A } else if k == 8 { O_SIDEBAND_RING_2 }
+            else if k == 9 { O_FLUX_LOW } else { O_APERTURE_OUT_A + r.below(2) }
+        let from = OUT_MODULE[o].to_u64()
+        if from == m && r.level < 4 { continue(tries + 1) }
+        if from == 1 && !r.prism_on { continue(tries + 1) }
+        if (o == O_HELIX_MOD_SINE && r.helix_slow) || (o == O_PRISM_MOD_OUT && r.prism_slow) { continue(tries + 1) }
+        if o == O_SIDEBAND_RING_2 && e.shared.patched[I_SIDEBAND_MOD_IN] == 0 { continue(tries + 1) }
+        if from == 4 && (r.level < 4 || e.shared.patched[I_APERTURE_IN_A + o - O_APERTURE_OUT_A] == 0) { continue(tries + 1) }
+        // noise as a modulator is a colour, not a habit
+        if o == O_FLUX_LOW && !r.chance(0.4) { continue(tries + 1) }
+        break o
+    }
+}
+
+/// Patch one more modulation. False when the jack drawn is taken or would do nothing.
+fn Engine.roll_modulation(mut e: Engine, mut r: Roll) -> bool {
+    let fm: [f64; 6] = [0.0, 0.0, 0.1, 0.28, 0.38, 0.42]
+    if r.chance(fm[r.level]) {
+        let at = r.below(FM_JACKS)
+        let jack = FM_JACK[at]
+        let m = IN_MODULE[jack].to_u64()
+        if e.shared.patched[jack] > 0 || !e.in_use(m) { return false }
+        if m == 1 && !r.prism_on { return false }
+        // with a scan bank on side B this jack and its knob place the bank's window
+        if jack == I_PRISM_FM_IN && e.shared.params[B_PRISM_TABLE_B] >= 5.0 { return false }
+        let depth = r.low(0.05, r.reach())
+        e.shared.params[FM_KNOB[at]] = if at >= 6 { r.either(depth) } else { depth }
+        let o = e.roll_fm_source(mut r, m)
+        return e.lay(o, jack)
+    }
+    let at = r.below(CV_JACKS)
+    let jack = CV_JACK[at]
+    let m = IN_MODULE[jack].to_u64()
+    if e.shared.patched[jack] > 0 || !e.in_use(m) { return false }
+    if m == 1 && !r.prism_on { return false }
+    if jack == I_CADENCE_CLOCK_CV && !r.seq { return false }
+    // three volts more on a decay is ten seconds: a note let go must end
+    if !r.own && jack >= I_ARC_TRIG_A && jack <= I_ARC_DEC_D { return false }
+    if CV_KNOB[at] != NO_KNOB {
+        let deep = if jack == I_CADENCE_CLOCK_CV { r.range(0.05, 0.3) } else { r.range(0.15, 0.25 + 0.75 * r.reach()) }
+        e.shared.params[CV_KNOB[at]] = r.either(deep)
+    }
+    // now and then a control jack is swung at audio rates
+    let swung = r.level >= 4 && !CV_SMALL[at] && m <= 1 && r.chance(0.25)
+    let o = if swung { e.roll_fm_source(mut r, m) } else { e.roll_cv_source(mut r, CV_SMALL[at]) }
+    e.lay(o, jack)
+}
+
+// ---- The roll ------------------------------------------------------------------------------
+
+/// Controls a roll leaves as they are: RELAY's, what suits the player's keyboard and ears, and
+/// the external input.
+fn untouched(i: u64) -> bool {
+    PARAM_MODULE[i] == 5 || i == K_VECTOR_SMOOTH || i == K_VECTOR_BEND_RANGE || i == K_VECTOR_VIEW_VOICE
+        || i == K_DOCK_MONITOR || i == K_DOCK_GAIN || i == S_DOCK_RANGE
+}
+
+/// Replace the panel with a patch of `level` (1 to 5) made from `seed`. As with a recall, a
+/// module whose header RECALL button is out keeps its controls, and CADENCE its sequences.
+/// What the panel held can be had back with `undo_roll`.
+pub fn Engine.randomize(mut e: Engine, level: u64, seed: u64) {
+    e.settle()
+    e.keep_for_undo()
+    let before = e.shared.params
+    let arp_was = e.arp_drives()
+    let r = Roll { s: splitmix(seed ^ (level << 40)), level: std.num.clamp(level, 1, RANDOM_LEVELS), own: false, seq: before[B_CADENCE_HEADER_RECALL] > 0.5,
+        running: [false; 4], helix_slow: true, prism_slow: true, prism_on: false, root: 0, scale: 0 }
+    let alone: [f64; 6] = [0.0, 0.0, 0.25, 0.5, 0.8, 1.0]
+    r.own = r.chance(alone[r.level])
+    r.root = r.below(12)
+    r.scale = r.below(8)
+    e.lift_cables()
+    for i in 0..HEADER_FIRST { if !untouched(i) { e.shared.params[i] = PARAM_DEFAULT[i] } }
+    if r.seq {
+        e.blank_sequences()
+        e.shared.params[K_CADENCE_TEMPO] = r.range(0.35, 0.65)            // 67 to 134 a minute
+        e.shared.params[K_CADENCE_CLOCK_RATE] = if r.chance(0.6) { 0.35 } else { 0.6 }     // two or four stages a beat
+    }
+    e.roll_flux(mut r)
+
+    // Which oscillators, and how many layers, a gate each.
+    let layers = if r.level == 1 { 1 } else if r.level == 2 { 1 + r.below(2) } else if r.level == 3 { 2 + r.below(2) } else if r.level == 4 { 3 + r.below(2) } else { 4 }
+    let prism_alone = r.level <= 2 && layers == 1 && r.chance(0.4)
+    r.prism_on = prism_alone || r.level >= 3 || layers >= 2
+    let keyed = !r.own || (r.level >= 3 && r.chance(0.6))
+    // From the keys the knob stands for A4 at the middle; by itself the patch has a root of its own.
+    // A patch that plays by itself may still follow the keys: they transpose it.
+    let base = if r.own { pitch_knob(r.root + 12 * (1 + r.below(2))) } else { 0.5 + (if r.chance(0.35) { -0.125 } else if r.chance(0.15) { 0.125 } else { 0.0 }) }
+    let above: [f64; 8] = [0.0, 0.0, 0.125, 0.125, 7.0 / 96.0, 12.0 / 96.0, 19.0 / 96.0, 0.0]
+    if !prism_alone { e.roll_helix(mut r, base, keyed) } else { e.shared.params[K_HELIX_INDEX] = 0.0 }
+    let interval = if prism_alone { 0.0 } else { above[r.below(8)] }
+    if r.prism_on { e.roll_prism(mut r, base + interval, keyed) }
+
+    // The spine: gate A, and DOCK's first input. Nothing below touches either's way in.
+    let _ = e.lay(if prism_alone { O_PRISM_OUT_1 } else { O_HELIX_MAIN_WAVE }, I_APERTURE_IN_A)
+    let _ = e.lay(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    e.roll_gate(mut r, 0)
+    if layers >= 2 {
+        let _ = e.lay(O_PRISM_OUT_1, I_APERTURE_IN_B)
+        e.roll_gate(mut r, 1)
+    }
+    if r.own {
+        e.roll_melody(mut r, if prism_alone { 1 } else { 0 })
+        if layers >= 2 { e.roll_melody(mut r, 1) }
+        // keeps the first voice running whatever else is patched: see `Engine.render`
+        let _ = e.lay(O_FLUX_MIX_B, if prism_alone { I_PRISM_MORPH_IN } else { I_HELIX_TIMBRE_CV })
+        e.shared.params[if prism_alone { K_PRISM_MORPH_CV } else { K_HELIX_TIMBRE_AMT }] = r.either(r.range(0.2, 0.8))
+    } else if r.seq && r.level >= 3 && r.chance(0.3) {
+        // the note held is the root of a running figure
+        e.roll_tune(mut r, 0, false)
+        let _ = e.lay(O_CADENCE_CV_A, I_HELIX_MAIN_CV)
+        e.shared.params[K_HELIX_MAIN_CV_AMT] = 0.75
+    }
+    // SIDEBAND's shifter may take the whole mix, one sideband to each side, instead of a layer.
+    let wide = r.level >= 4 && r.chance(0.45)
+    for g in 2..layers {
+        e.roll_layer(mut r, g, !wide)
+        e.roll_gate(mut r, g)
+    }
+    for g in 1..layers {
+        let _ = e.lay(O_APERTURE_OUT_A + g, I_DOCK_IN_1 + g)
+        let side = r.range(0.12, 0.42)
+        e.shared.params[K_DOCK_PAN_2 + g - 1] = if g % 2 == 1 { side } else { 1.0 - side }
+    }
+    if wide {
+        let _ = e.lay(O_APERTURE_MIX, I_SIDEBAND_SIG_IN)
+        e.roll_shift(mut r)
+        let _ = e.lay(O_SIDEBAND_DOWN_1, I_DOCK_IN_5)
+        let _ = e.lay(O_SIDEBAND_UP_1, I_DOCK_IN_6)
+        e.shared.params[K_DOCK_PAN_5] = 0.15
+        e.shared.params[K_DOCK_LEVEL_5] = 0.22
+        e.shared.params[K_DOCK_LEVEL_6] = 0.22
+    }
+    // Envelopes no gate uses are there to modulate.
+    for g in layers..4 { e.roll_env(g, if r.own || r.chance(0.4) { ENV_CYCLE } else { ENV_HIT }, r.range(0.0, 0.75), r.range(0.4, 0.8)) }
+
+    if r.level == 5 {
+        // every module has a part, and the hands can still reach into the patch
+        for q in 0..4 { if r.seq && !r.running[q] && q != 1 { e.roll_tune(mut r, q, q == 3) } }
+        if e.shared.patched[I_SIDEBAND_MOD_IN] == 0 { e.roll_ring(mut r) }
+        let _ = e.lay(O_PRISM_OUT_2, I_HELIX_MAIN_FM)
+        e.shared.params[K_HELIX_MAIN_FM_AMT] = r.low(0.04, 0.7)
+        if e.shared.params[B_PRISM_TABLE_B] < 5.0 {
+            let _ = e.lay(O_HELIX_MAIN_SINE, I_PRISM_FM_IN)
+            e.shared.params[K_PRISM_FM] = r.either(r.low(0.04, 0.8))
+        }
+        let _ = e.lay(O_SIDEBAND_RING_2, I_FLUX_MOD_A)
+        let _ = e.lay(O_APERTURE_OUT_A, I_DOCK_EXT_IN)
+        let _ = e.lay(O_DOCK_ENV, I_FLUX_RATE_CV_B)
+        let _ = e.lay(O_VECTOR_PRESSURE, I_HELIX_INDEX_CV)
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.8
+        let _ = e.lay(O_VECTOR_SLIDE, I_PRISM_WARP_IN)
+        e.shared.params[K_PRISM_WARP_CV] = 0.2
+        if r.running[3] {
+            // the slow sequencer sends another back to its start
+            let _ = e.lay(O_CADENCE_PULSE_D, I_CADENCE_START_B)
+            let _ = e.lay(O_CADENCE_CV_D, I_FLUX_FRQ_CV_A)
+        }
+    }
+    let least: [u64; 6] = [0, 0, 1, 4, 8, 12]
+    let spread: [u64; 6] = [0, 3, 3, 4, 6, 9]
+    let want = least[r.level] + r.below(spread[r.level])
+    if r.level == 1 && want > 0 {
+        // a plain voice gets at most the two things a plain voice has: the envelope on the tone,
+        // and the hand on it
+        let _ = e.lay(O_ARC_OUT_A, if prism_alone { I_PRISM_WARP_IN } else { I_HELIX_TIMBRE_CV })
+        e.shared.params[if prism_alone { K_PRISM_WARP_CV } else { K_HELIX_TIMBRE_AMT }] = 0.5 + 0.5 * r.range(0.2, 0.8)
+        if want > 1 && !prism_alone {
+            let _ = e.lay(O_RELAY_VEL_E, I_HELIX_ORDER_CV)
+        }
+    } else if r.level > 1 {
+        loop (made: u64 = 0, tries: u64 = 0) {
+            if made >= want || tries >= 200 { break }
+            let did = e.roll_modulation(mut r)
+            continue(if did { made + 1 } else { made }, tries + 1)
+        }
+    }
+
+    // VECTOR and the levels.
+    e.shared.params[B_APERTURE_NOTE_VEL] = yes(!r.own)
+    let unison = !r.own && r.level <= 2 && r.chance(0.15)
+    if !r.own && r.level <= 3 && !unison && r.chance(0.12) {
+        e.shared.params[B_VECTOR_ARP_ON] = 1.0
+        e.shared.params[K_VECTOR_RATE] = r.range(0.3, 0.7)
+        e.shared.params[K_VECTOR_OCTAVES] = r.below(3).to_f64() / 3.0
+        e.shared.params[S_VECTOR_ORDER] = r.below(3).to_f64()
+        e.shared.params[K_VECTOR_GATE] = r.range(0.3, 0.8)
+    }
+    if unison {
+        e.shared.params[S_VECTOR_ASSIGN] = 2.0
+        e.shared.params[K_VECTOR_SPREAD] = r.range(0.05, 0.4)
+    }
+    let loud = 0.8 * (0.85 + 0.15 * layers.to_f64()) / std.f64.sqrt(layers.to_f64()) * (if unison { 0.45 } else { 1.0 })
+    for g in 0..4 { e.shared.params[K_DOCK_LEVEL_1 + g] = loud * (if g == 0 { 1.0 } else { r.range(0.6, 1.0) }) }
+    if prism_alone { e.shared.params[K_DOCK_LEVEL_1] = std.f64.min(1.0, 1.2 * loud) }
+    if e.shared.params[B_HELIX_TO_AMP] > 0.5 { e.shared.params[K_DOCK_LEVEL_1] = 0.6 * e.shared.params[K_DOCK_LEVEL_1] }
+
+    // The modules, the islands and their order are worked out once, now that every cable is in.
+    e.mark_needed()
+    // A patch that plays by itself is one voice; loops and many modules cost, so a dense patch
+    // for the keys has fewer voices.
+    e.shared.params[K_VECTOR_VOICES] = if r.own { 0.0 } else if e.shared.isl.on == 1 || r.level >= 4 { 1.0 / 3.0 } else { 1.0 }
+
+    // The sequencers start together, on their first stages.
+    if r.seq {
+        let runs: [u64; 4] = [B_CADENCE_RUN_A, B_CADENCE_RUN_B, B_CADENCE_RUN_C, B_CADENCE_RUN_D]
+        for q in 0..4 {
+            e.shared.params[runs[q]] = yes(r.running[q])
+            e.cad_wait[q] = 0
+            e.rewind(q)
+            if r.running[q] { e.enter(q, 0, false) }
+        }
+        e.show_stage()
+    }
+    for i in 0..HEADER_FIRST { if before[HEADER_FIRST + PARAM_MODULE[i].to_u64()] <= 0.5 { e.shared.params[i] = before[i] } }
+    e.roll_level = r.level.to_u8()
+    e.roll_own = if r.own { 1 } else { 0 }
+    e.take_over(arp_was)
+    if r.own && e.voices[0].gate < 0.5 { e.voices[0].key = 69.0 }     // where the root is
+}
+
+/// Notes held while the patch changes under them: they start again in the new one, and where the
+/// arpeggiator now has the keys they are handed to it, so that letting go still ends them.
+fn Engine.take_over(mut e: Engine, arp_was: bool) {
+    let arp = e.arp_drives()
+    for vi in 0..VOICES {
+        if e.voices[vi].gate > 0.5 && arp && !arp_was {
+            let known = false
+            for i in 0..e.nheld { if e.held[i] == e.voices[vi].key { known = true } }
+            if !known && e.nheld < 16 {
+                e.held[e.nheld] = e.voices[vi].key
+                e.held_vel[e.nheld] = e.voices[vi].vel
+                e.nheld += 1
+            }
+            e.voices[vi].gate = 0.0
+        }
+        if e.voices[vi].gate > 0.5 {
+            e.voices[vi].held = 0
+            for g in 0..4 { e.voices[vi].arc_trig[g] = 0.0 }
+        }
+    }
+}
+
+fn Engine.keep_for_undo(mut e: Engine) {
+    let at = if e.undo_at == UNDO_FIRST { UNDO_FIRST + 1 } else { UNDO_FIRST }
+    e.store_at(at)
+    e.undo_level[at - UNDO_FIRST] = e.roll_level
+    e.undo_own[at - UNDO_FIRST] = e.roll_own
+    e.undo_at = at
+}
+
+/// Bring back what the panel held before the last roll; again, and the roll is back. False when
+/// nothing has been rolled.
+pub fn Engine.undo_roll(mut e: Engine) -> bool {
+    let back = e.undo_at
+    if back == 0 { return false }
+    let arp_was = e.arp_drives()
+    e.keep_for_undo()
+    let _ = e.recall_at(back)
+    e.roll_level = e.undo_level[back - UNDO_FIRST]
+    e.roll_own = e.undo_own[back - UNDO_FIRST]
+    e.take_over(arp_was)
+    true
+}

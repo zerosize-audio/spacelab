@@ -20,6 +20,7 @@ F(spl_audio_ports_count); F(spl_audio_ports_get); F(spl_note_ports_count); F(spl
 F(spl_params_count); F(spl_params_info); F(spl_params_value); F(spl_params_to_text);
 F(spl_params_from_text); F(spl_params_flush); F(spl_state_save); F(spl_state_load);
 F(spl_patch_connect); F(spl_patch_disconnect); F(spl_patch_clear); F(spl_patch_count); F(spl_patch_flush);
+F(spl_patch_random); F(spl_patch_undo); F(spl_patch_rolled);
 F(spl_gui_is_api_supported); F(spl_gui_get_preferred_api); F(spl_gui_create); F(spl_gui_destroy);
 F(spl_gui_set_scale); F(spl_gui_get_size); F(spl_gui_can_resize); F(spl_gui_get_resize_hints);
 F(spl_gui_adjust_size); F(spl_gui_set_size); F(spl_gui_set_parent); F(spl_gui_set_transient);
@@ -55,8 +56,10 @@ static fn *const spl_params[] = {spl_params_count, spl_params_info, spl_params_v
                                  spl_params_from_text, spl_params_flush};
 static fn *const spl_state[] = {spl_state_save, spl_state_load};
 /* SpaceLab's own extension for editing cables, "spacelab.patch/1":
- * connect(plugin, output, input), disconnect, clear, count, flush (only while audio is stopped). */
-static fn *const spl_patch[] = {spl_patch_connect, spl_patch_disconnect, spl_patch_clear, spl_patch_count, spl_patch_flush};
+ * connect(plugin, output, input), disconnect, clear, count, flush (only while audio is stopped),
+ * random(plugin, level 0..5, seed), undo, rolled. */
+static fn *const spl_patch[] = {spl_patch_connect, spl_patch_disconnect, spl_patch_clear, spl_patch_count, spl_patch_flush,
+                                spl_patch_random, spl_patch_undo, spl_patch_rolled};
 /* clap.gui, in clap_plugin_gui_t's order. */
 static fn *const spl_gui[] = {spl_gui_is_api_supported, spl_gui_get_preferred_api, spl_gui_create, spl_gui_destroy,
                               spl_gui_set_scale, spl_gui_get_size, spl_gui_can_resize, spl_gui_get_resize_hints,

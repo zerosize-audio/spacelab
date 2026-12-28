@@ -55,6 +55,7 @@ pub struct State {
     bounce: u64         // the setting: oversampling of an offline render, 2, 4, 8 or 16
     host_rate: f64      // the rate the host runs at
     down: spacelab.bounce.Decimator     // brings the engine's output down when it runs above that rate
+    dice: u64           // where RANDOM's seeds come from; main thread only
 }
 
 @repr(C)
@@ -278,7 +279,11 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     st.bounce = 16
     st.host_rate = 48000.0
     st.down = spacelab.bounce.decimator(1)
-    provide { std.Unsafe } { provide { Files } { load_settings(mut st) } }
+    provide { std.Unsafe } { provide { Files } {
+        load_settings(mut st)
+        // another start each time, and for each instance
+        st.dice = fold(fold(1469598103934665603, Files.time(0).to_u64()), self_addr >> 4)
+    } }
     st.editor.bounce = st.bounce
     provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
@@ -460,6 +465,8 @@ const EDIT_CLEAR: u64 = 3
 const EDIT_PARAM: u64 = 4           // a = control, b = the value as f32 bits
 const EDIT_BEGIN: u64 = 5           // a = control: the user took hold of it
 const EDIT_END: u64 = 6
+const EDIT_RANDOM: u64 = 7          // a = level, 1 to 5, b = the seed
+const EDIT_UNDO: u64 = 8            // back to what the panel held before RANDOM
 
 /// Audio thread: apply the edits the main thread queued, tell the host about control changes
 /// through `out_events` (0 for none), then publish the cable count.
@@ -477,6 +484,8 @@ fn drain_edits(mut st: State, out_events: u64) needs { std.Unsafe, HostCall } {
         if kind == EDIT_CONNECT { let _ = st.engine.connect(a, b) }
         else if kind == EDIT_DISCONNECT { let _ = st.engine.disconnect(a, b) }
         else if kind == EDIT_CLEAR { st.engine.clear_cables() }
+        else if kind == EDIT_RANDOM { st.engine.randomize(a, b) }
+        else if kind == EDIT_UNDO { let _ = st.engine.undo_roll() }
         else if kind == EDIT_PARAM {
             st.engine.set_param(a, std.f32.from_bits(b.to_u32()).to_f64())
             if push_fn != 0 {
@@ -922,6 +931,33 @@ pub fn patch_clear(p: std.ffi.MutPtr<State>) -> bool {
     provide { std.Unsafe } { queue_edit(p, EDIT_CLEAR, 0, 0) }
 }
 
+/// Replace the panel with a random patch of `level`, 1 to 5, or 0 for any of them. The same
+/// level (not 0) and seed make the same patch; seed 0 draws one.
+@export("spl_patch_random")
+pub fn patch_random(mut st: State, level: u32, seed: u32) -> bool {
+    provide { std.Unsafe } { queue_random(mut st, level.to_u64(), seed.to_u64()) }
+}
+
+fn queue_random(mut st: State, level: u64, seed: u64) -> bool needs { std.Unsafe } {
+    if level > spacelab.engine.RANDOM_LEVELS { return false }
+    st.dice = fold(st.dice, 1)
+    let drawn = spacelab.engine.splitmix(st.dice)
+    queue_word(st.queue, EDIT_RANDOM, if level == 0 { 1 + (drawn >> 40) % spacelab.engine.RANDOM_LEVELS } else { level }, if seed == 0 { drawn & 0xFFFFFFFF } else { seed })
+}
+
+/// Bring back what the panel held before the last random patch; again, and the patch is back.
+@export("spl_patch_undo")
+pub fn patch_undo(p: std.ffi.MutPtr<State>) -> bool {
+    provide { std.Unsafe } { queue_edit(p, EDIT_UNDO, 0, 0) }
+}
+
+/// What RANDOM last made, while it is still on the panel: the level, plus 256 when the patch
+/// plays by itself. 0 when the panel holds something else. Queued edits are not counted yet.
+@export("spl_patch_rolled")
+pub fn patch_rolled(st: State) -> u32 {
+    st.engine.roll_level.to_u32() + (if st.engine.roll_level != 0 && st.engine.roll_own == 1 { 256 } else { 0 })
+}
+
 /// Cables in the patch as the audio thread last published it; queued edits are not counted yet.
 @export("spl_patch_count")
 pub fn patch_count(p: std.ffi.MutPtr<State>) -> u32 {
@@ -951,6 +987,7 @@ pub extern service Files {
     fn fwrite(@ptr data: [u8], size: std.ffi.CSize, n: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fwrite"
     fn fread_into(@ptr mut data: [u8], size: std.ffi.CSize, n: std.ffi.CSize, file: u64) -> std.ffi.CSize = "fread"
     fn getenv(name: std.ffi.CStr) -> u64 = "getenv"
+    fn time(out: u64) -> i64 = "time"
     fn mkdir(@ptr path: [u8], mode: u32) -> i32 = "mkdir"
 }
 
@@ -1215,6 +1252,10 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
                 let _ = queue_word(st.queue, EDIT_BEGIN, a, 0)
             } else if k == spacelab.ui.ACT_END {
                 let _ = queue_word(st.queue, EDIT_END, a, 0)
+            } else if k == spacelab.ui.ACT_RANDOM {
+                let _ = queue_random(mut st, a, 0)
+            } else if k == spacelab.ui.ACT_UNDO {
+                let _ = queue_word(st.queue, EDIT_UNDO, 0, 0)
             } else if k == spacelab.ui.ACT_SETTING {
                 // a = which setting (0: offline bounce oversampling), v = its new value
                 if a == 0 {
@@ -1240,6 +1281,12 @@ pub fn editor_frame(mut st: State) -> u64 {
         let amount = if spacelab.ui.MOD_AMOUNT[q] == 999 { 1.0 } else { 2.0 * st.engine.param(spacelab.ui.MOD_AMOUNT[q]) - 1.0 }
         eff[q] = std.f64.clamp(st.engine.param(spacelab.ui.MOD_KNOB[q]) + v.inp[spacelab.ui.MOD_INPUT[q]] / 10.0 * amount, 0.0, 1.0)
     }
+    let used: [u8; 128] = [0; 128]
+    let factory: [u8; 128] = [0; 128]
+    for q in 0..spacelab.engine.SLOTS {
+        used[q] = st.engine.slot_used[q]
+        factory[q] = st.engine.slot_factory[q]
+    }
     let live = spacelab.ui.Live {
         meter: st.engine.meter,
         arc: v.arc_env,
@@ -1253,9 +1300,12 @@ pub fn editor_frame(mut st: State) -> u64 {
         slot: slot,
         slot_used: st.engine.slot_used[slot] == 1,
         slot_factory: st.engine.slot_factory[slot] == 1,
-        used: st.engine.slot_used,
-        factory: st.engine.slot_factory,
+        used: used,
+        factory: factory,
         voices: 1 + (std.f64.clamp(st.engine.param(spacelab.engine.K_VECTOR_VOICES), 0.0, 1.0) * 3.0 + 0.5).to_u64(),
+        rolled: st.engine.roll_level.to_u64(),
+        rolled_own: st.engine.roll_own == 1,
+        undo: st.engine.undo_at != 0,
     }
     // Everything the frame shows, folded into one number. When it is what the last frame
     // showed, the panel has not changed: nothing is composed, and nothing is sent to the GPU.
@@ -1277,6 +1327,7 @@ pub fn editor_frame(mut st: State) -> u64 {
     for q in 0..12 { sig = fold(sig, (live.eff[q] * 256.0).to_u64()) }
     sig = fold(sig, (std.f64.clamp(live.stage_volts, 0.0, 10.0) * 100.0).to_u64())
     sig = fold(sig, live.slot * 8 + live.voices)
+    sig = fold(sig, live.rolled * 64 + st.editor.level.to_u64() * 4 + (if live.rolled_own { 2 } else { 0 }) + (if live.undo { 1 } else { 0 }))
     for q in 0..spacelab.engine.SLOTS { sig = fold(sig, live.used[q].to_u64() * 2 + live.factory[q].to_u64()) }
     sig = fold(sig, st.editor.hover * 1000 + st.editor.hover_id)
     sig = fold(sig, st.editor.drag * 1000 + st.editor.drag_id)

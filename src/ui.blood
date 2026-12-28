@@ -26,6 +26,8 @@ pub const ACT_DISCONNECT: u64 = 3
 pub const ACT_BEGIN: u64 = 4        // a = control: a drag starts
 pub const ACT_END: u64 = 5
 pub const ACT_SETTING: u64 = 6      // a = which setting, v = its new value
+pub const ACT_RANDOM: u64 = 7       // a = level, 1 to 5, or 0 for any
+pub const ACT_UNDO: u64 = 8         // back to what the panel held before RANDOM
 
 @repr(C)
 pub struct Editor {
@@ -69,6 +71,7 @@ pub struct Editor {
     bounce: u64         // the offline bounce oversampling setting, as the page shows it
     seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
+    level: u8           // the level RANDOM makes a patch of, 1 to 5, or 0 for any
 }
 
 /// Whether the window shades the panel itself, every frame. Off: the window shows the panel and
@@ -106,6 +109,9 @@ pub struct Live {
     used: [u8; 128]         // which slots hold a preset
     factory: [u8; 128]      // which still hold their factory preset
     voices: u64
+    rolled: u64             // the level of the random patch on the panel, 0 when it is not one
+    rolled_own: bool        // that patch plays by itself
+    undo: bool              // there is something for BACK to bring back
 }
 
 /// What a point on the panel is over. kind: 0 nothing, 1 control, 2 input socket, 3 output socket.
@@ -120,6 +126,7 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.settings = 0
     ed.unsaved = 0
     ed.bounce = 16
+    ed.level = 0
     ed.mx = 0.0
     ed.my = 0.0
 }
@@ -160,6 +167,28 @@ pub const CHOICE_X0: f64 = 1870.0
 pub const CHOICE_W: f64 = 78.0
 pub const CHOICE_Y0: f64 = 90.0
 pub const CHOICE_Y1: f64 = 120.0
+
+/// RANDOM on the case strip: the button, the choice of a level (ANY, then 1 to 5), BACK, and
+/// what the last roll made.
+pub const RND_X0: f64 = 440.0
+pub const RND_X1: f64 = 564.0
+pub const LEVEL_X0: f64 = 580.0
+pub const LEVEL_ANY: f64 = 66.0
+pub const LEVEL_W: f64 = 36.0
+pub const LEVEL_X1: f64 = 580.0 + 66.0 + 5.0 * 36.0
+pub const BACK_X0: f64 = 842.0
+pub const BACK_X1: f64 = 930.0
+pub const ROLLED_X0: f64 = 946.0
+pub const ROLLED_X1: f64 = 1232.0
+pub const NO_LEVEL: u64 = 255
+
+fn in_strip(x: f64, y: f64, x0: f64, x1: f64) -> bool { x >= x0 && x <= x1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
+
+/// The level at (x, y) on the case strip: 0 for ANY, 1 to 5, or NO_LEVEL.
+pub fn level_choice(x: f64, y: f64) -> u64 {
+    if !in_strip(x, y, LEVEL_X0, LEVEL_X1 - 0.5) { return NO_LEVEL }
+    if x < LEVEL_X0 + LEVEL_ANY { 0 } else { 1 + ((x - LEVEL_X0 - LEVEL_ANY) / LEVEL_W).to_u64() }
+}
 
 fn in_settings_button(x: f64, y: f64) -> bool { x >= SET_X0 && x <= SET_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
 
@@ -240,6 +269,19 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
     }
     if in_display(x, y) && x >= BROWSER_X0 + BROWSER_ARROW && x <= BROWSER_X1 - BROWSER_ARROW {
         ed.browser = 1
+        return
+    }
+    if in_strip(x, y, RND_X0, RND_X1) {
+        ed.push(ACT_RANDOM, ed.level.to_u64(), 0, 0.0)
+        return
+    }
+    if in_strip(x, y, BACK_X0, BACK_X1) {
+        ed.push(ACT_UNDO, 0, 0, 0.0)
+        return
+    }
+    let level = level_choice(x, y)
+    if level != NO_LEVEL {
+        ed.level = level.to_u8()
         return
     }
     let h = hit_test(x, y)
@@ -476,6 +518,19 @@ fn stroke_plain(fb: std.ffi.MutPtr<u8>, ax: f64, ay: f64, bx: f64, by: f64, rad:
             if d < rad + 0.5 { blend(fb, x, y, r, g, b, std.f64.clamp(rad + 0.5 - d, 0.0, 1.0)) }
         }
     }
+}
+
+/// The dark field of a button on the case strip.
+fn strip_box(fb: std.ffi.MutPtr<u8>, x0: f64, x1: f64) needs { std.Unsafe } {
+    for py in (BROWSER_Y0 + 2.0).to_u64()..(BROWSER_Y1 - 2.0).to_u64() {
+        for px in x0.to_u64()..x1.to_u64() { blend(fb, px, py, 22.0, 24.0, 28.0, 1.0) }
+    }
+}
+
+/// A word on the case strip with its middle at x. tone: 0 dim, 1 teal, 2 white.
+fn strip_label(fb: std.ffi.MutPtr<u8>, font: u64, x: f64, text: [u8], tone: u64) needs { std.Unsafe } {
+    draw_text(fb, font, x - 0.5 * text_width(text).to_f64(), 23.0, text, false,
+        if tone == 2 { 255.0 } else if tone == 1 { 69.0 } else { 104.0 }, if tone == 2 { 255.0 } else if tone == 1 { 224.0 } else { 112.0 }, if tone == 2 { 255.0 } else if tone == 1 { 216.0 } else { 118.0 })
 }
 
 /// Width of `text` in pixels.
@@ -1032,11 +1087,30 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     let sn = put_slot(mut strip, sn_at, live.slot + 1)
     // The SETTINGS button, drawn as a small display of its own.
     let over_set = in_settings_button(ed.mx, ed.my) || ed.settings == 1
-    for py in (BROWSER_Y0 + 2.0).to_u64()..(BROWSER_Y1 - 2.0).to_u64() {
-        for px in SET_X0.to_u64()..SET_X1.to_u64() { blend(fb, px, py, 22.0, 24.0, 28.0, 1.0) }
+    strip_box(fb, SET_X0, SET_X1)
+    strip_label(fb, ed.font, 0.5 * (SET_X0 + SET_X1), "SETTINGS", if over_set { 2 } else { 1 })
+    // RANDOM, its levels and BACK, drawn the same way.
+    strip_box(fb, RND_X0, RND_X1)
+    strip_label(fb, ed.font, 0.5 * (RND_X0 + RND_X1), "RANDOM", if in_strip(ed.mx, ed.my, RND_X0, RND_X1) { 2 } else { 1 })
+    strip_box(fb, LEVEL_X0, LEVEL_X1)
+    let over_level = level_choice(ed.mx, ed.my)
+    let figures: [u8; 5] = ['1', '2', '3', '4', '5']
+    for q in 0..6 {
+        let tone: u64 = if q == ed.level.to_u64() { 1 } else if q == over_level { 2 } else { 0 }
+        if q == 0 { strip_label(fb, ed.font, LEVEL_X0 + 0.5 * LEVEL_ANY, "ANY", tone) }
+        else { strip_label(fb, ed.font, LEVEL_X0 + LEVEL_ANY + (q.to_f64() - 0.5) * LEVEL_W, figures[(q - 1)..q], tone) }
     }
-    let set_w = text_width("SETTINGS").to_f64()
-    draw_text(fb, ed.font, 0.5 * (SET_X0 + SET_X1 - set_w), 23.0, "SETTINGS", false, if over_set { 255.0 } else { 69.0 }, if over_set { 255.0 } else { 224.0 }, if over_set { 255.0 } else { 216.0 })
+    strip_box(fb, BACK_X0, BACK_X1)
+    strip_label(fb, ed.font, 0.5 * (BACK_X0 + BACK_X1), "BACK", if !live.undo { 0 } else if in_strip(ed.mx, ed.my, BACK_X0, BACK_X1) { 2 } else { 1 })
+    if live.rolled != 0 {
+        let line: [u8; 32] = [0; 32]
+        line[0] = '0' + live.rolled.to_u8()
+        let n_at = put(mut line, 1, "  ")
+        let n = put(mut line, n_at, spacelab.engine.level_name(live.rolled))
+        strip_box(fb, ROLLED_X0, ROLLED_X1)
+        draw_text(fb, ed.font, ROLLED_X0 + 14.0, 23.0, line[0..n], false, 69.0, 224.0, 216.0)
+        draw_text(fb, ed.font, ROLLED_X1 - 14.0, 23.0, if live.rolled_own { "PLAYS ITSELF" } else { "PLAY A NOTE" }, true, 243.0, 237.0, 220.0)
+    }
     // The preset browser: an arrow at each end, the slot's number and the preset's name between.
     let over = in_display(ed.mx, ed.my)
     let over_prev = over && ed.mx < BROWSER_X0 + BROWSER_ARROW

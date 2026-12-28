@@ -148,6 +148,32 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   and slots 26 to 50 play by themselves (sequences, two-sequencer patterns, random walks, drones,
   cycling envelopes). A preset holds the controls, the cables and CADENCE's sequences. Tests
   listen to every one.
+- RANDOM, on the case strip: a new patch at a press, controls, cables and CADENCE's sequences
+  (`src/random.blood`). The figures beside it choose how far it goes, and ANY leaves that to
+  chance too:
+
+  | Level | What it makes | Cables | Plays by itself |
+  |---|---|---|---|
+  | 1 simple | one oscillator, one gate, one envelope | 3 to 5 | never |
+  | 2 layered | a second oscillator, FM, an LFO or a sequence | 4 to 14 | 1 in 4 |
+  | 3 woven | two or three layers, filters, ring modulation or frequency shifting | 10 to 23 | 1 in 2 |
+  | 4 tangled | three or four layers, modules that modulate themselves and what feeds them | 20 to 35 | 4 in 5 |
+  | 5 extreme | all ten modules, FM both ways between the oscillators, feedback, up to four sequencers | 39 to 54 | always |
+
+  - The display beside BACK names the level and says PLAY A NOTE or PLAYS ITSELF. BACK brings
+    back what the panel held before, and a second press the random patch. One step is kept,
+    and it is not saved with the project; STORE a patch to keep it.
+  - A patch sounds because of how it is built: an oscillator through gate A into DOCK comes
+    first, and nothing added later may close that way. Measured over 200 patches, 40 of each level:
+    all sounded, the median level of each is within 2 dB of the others', and none that plays by
+    itself was silent for more than 1.25 s in its first 12. Tests check the way through on 1500 patches and listen
+    to some of each level.
+  - A module whose header RECALL button is out keeps its controls, as with a preset. RELAY's
+    controls, VECTOR's bend range and smoothing, and DOCK's monitor and input gain always stay.
+  - Level 5 costs the most: one voice with its loops solved ran at 0.8 to 3.0 times real time on
+    a build machine where the four-voice figure under "Not done" is 1.7 times, so expect about
+    twice that on an M4. That is an estimate; it has not been measured there.
+  - As with a preset, the host is not told of each control a roll moves.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
   while audio runs.
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
@@ -576,6 +602,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
 | `src/presets.blood` | The hundred factory presets |
+| `src/random.blood` | RANDOM: a patch made from a level and a seed, and the way back |
 | `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core: the phase stencil, the moment projection and the saw |
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
 | `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |

@@ -135,6 +135,11 @@ pub fn slot_name(i: u64) -> str {
 fn Engine.blank_slate(mut e: Engine) {
     for k in 0..NP { e.shared.params[k] = PARAM_DEFAULT[k] }
     e.init_patch()
+    e.blank_sequences()
+}
+
+/// CADENCE's sequences as a new instance has them, stopped.
+fn Engine.blank_sequences(mut e: Engine) {
     let scale: [f64; 8] = [0.0, 0.2, 0.3, 0.5, 0.7, 0.8, 1.0, 1.2]
     for i in 0..64 {
         e.cad_table[i] = scale[i % 8] + 1.2 * ((i % 16) / 8).to_f64()
