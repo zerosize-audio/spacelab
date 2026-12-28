@@ -1375,9 +1375,25 @@ fn helix_drive(mut v: Voice, s: Shared) -> HelixDrive {
 }
 
 
+/// What PRISM's modulation oscillator and pitch controls come to for one tick.
+@repr(C)
+@derive(Copy)
+struct PrismDrive {
+    f: f64          // the oscillator's pitch before FM, hertz
+    f_mod: f64      // the modulation oscillator's, hertz
+    m: f64          // its wave, -1 to 1
+    depth: f64      // MOD DEPTH with its CV
+}
+
 /// PRISM: wavetable oscillator with MORPH between two banks and WARP through each bank.
 @inline
 fn prism(mut v: Voice, s: Shared) {
+    let d = prism_drive(mut v, s)
+    prism_osc(mut v, s, d)
+}
+
+/// PRISM up to its oscillator: the pitches and the modulation oscillator's tick.
+fn prism_drive(mut v: Voice, s: Shared) -> PrismDrive {
     let notes = s.params[B_PRISM_NOTES] > 0.5
     let key_oct = if notes { v.note_semis() / 12.0 } else { 0.0 }
     let cv_main = v.inp[I_PRISM_CV_IN] / 1.2 * bip(s.params[K_PRISM_CV]) * 2.0
@@ -1436,6 +1452,17 @@ fn prism(mut v: Voice, s: Shared) {
     v.pr_w = w_mod
     v.pr_pm = v.pr_mod.phi_end
     let depth = clamp01(s.params[K_PRISM_MOD_DEPTH] + v.inp[I_PRISM_DEPTH_IN] / 10.0 * bip(s.params[K_PRISM_DEPTH_CV]))
+    v.out[O_PRISM_MOD_OUT] = 5.0 * m
+    v.out[O_PRISM_MOD_CV_OUT] = 5.0 + 5.0 * m
+    PrismDrive { f: f, f_mod: f_mod, m: m, depth: depth }
+}
+
+/// PRISM's oscillator for one tick, by itself: twelve quadrature points, projected onto the band.
+fn prism_osc(mut v: Voice, s: Shared, d: PrismDrive) {
+    let f = d.f
+    let f_mod = d.f_mod
+    let m = d.m
+    let depth = d.depth
     let ta = s.params[B_PRISM_TABLE_A].to_u64()
     let tb = s.params[B_PRISM_TABLE_B].to_u64()
     // With a scan bank chosen on side B, the FM knob and input place its window instead of
@@ -1471,8 +1498,6 @@ fn prism(mut v: Voice, s: Shared) {
     let y = raw - v.pr_dc[0] + k * v.pr_dc[1]
     v.pr_dc[0] = raw
     v.pr_dc[1] = y
-    v.out[O_PRISM_MOD_OUT] = 5.0 * m
-    v.out[O_PRISM_MOD_CV_OUT] = 5.0 + 5.0 * m
     v.out[O_PRISM_OUT_1] = 5.0 * y
     v.out[O_PRISM_OUT_2] = 5.0 * y
 }
@@ -1480,6 +1505,12 @@ fn prism(mut v: Voice, s: Shared) {
 /// FLUX: three noise colours, two random voltages and two band-pass filters.
 @inline
 fn flux(mut v: Voice, s: Shared) {
+    flux_noise(mut v, s)
+    flux_filters(mut v, s, false, false)
+}
+
+/// FLUX's noise and its two random voltages.
+fn flux_noise(mut v: Voice, s: Shared) {
     let w = next_noise(mut v)
     v.pink[0] = 0.99765 * v.pink[0] + w * 0.0990460
     v.pink[1] = 0.96300 * v.pink[1] + w * 0.2965164
@@ -1504,6 +1535,10 @@ fn flux(mut v: Voice, s: Shared) {
         v.out[O_FLUX_HOLD_A + 2 * r] = v.fx_hold[r]
         v.out[O_FLUX_MIX_A + 2 * r] = v.fx_slew[r]
     }
+}
+
+/// FLUX's two band-pass filters. `skip_a` and `skip_b` leave a filter alone that an island steps.
+fn flux_filters(mut v: Voice, s: Shared, skip_a: bool, skip_b: bool) {
     // The two filters are the two lanes. Their pitch and width are worked out one at a time
     // (an exponential and a tangent each); the filter's own arithmetic is done for both at once.
     let xs: [f64; 2] = [0.0; 2]
@@ -1542,6 +1577,7 @@ fn flux(mut v: Voice, s: Shared) {
     let held = std.simd.f64x2.clamp(raw, -8.0, 8.0)
     let outs = std.simd.f64x2.add(held, std.simd.f64x2.mul(std.simd.f64x2.splat(2.0), spacelab.exco.tanh2(std.simd.f64x2.mul(std.simd.f64x2.sub(raw, held), std.simd.f64x2.splat(0.5)))))
     for q in 0..2 {
+        if (q == 0 && skip_a) || (q == 1 && skip_b) { continue }
         v.svf[2 * q] = std.simd.f64x2.lane(n1, q)
         v.svf[2 * q + 1] = std.simd.f64x2.lane(n2, q)
         v.out[O_FLUX_OUT_A + q] = std.simd.f64x2.lane(outs, q)
@@ -1551,6 +1587,12 @@ fn flux(mut v: Voice, s: Shared) {
 /// SIDEBAND: frequency shifter (two all-pass chains 90 degrees apart) and balanced modulator.
 @inline
 fn sideband(mut v: Voice, s: Shared) {
+    sideband_shift(mut v, s)
+    sideband_ring(mut v, s)
+}
+
+/// SIDEBAND's frequency shifter.
+fn sideband_shift(mut v: Voice, s: Shared) {
     let x = v.inp[I_SIDEBAND_SIG_IN] / 5.0
     // The two chains are the two lanes: stage by stage, chain A's section beside chain B's.
     let through = std.simd.f64x2.splat(x)
@@ -1595,6 +1637,10 @@ fn sideband(mut v: Voice, s: Shared) {
     v.out[O_SIDEBAND_UP_2] = up
     v.out[O_SIDEBAND_DOWN_1] = down
     v.out[O_SIDEBAND_DOWN_2] = down
+}
+
+/// SIDEBAND's balanced modulator.
+fn sideband_ring(mut v: Voice, s: Shared) {
     let f_car = audio_hz(s.params[K_SIDEBAND_CARRIER]) * spacelab.dsp.exp2(v.inp[I_SIDEBAND_CAR_CV] / 1.2 * bip(s.params[K_SIDEBAND_CAR_CV_AMT]) * 2.0)
         + v.inp[I_SIDEBAND_CAR_FM] / 5.0 * s.params[K_SIDEBAND_CAR_FM_AMT] * 500.0
     v.sb_car = wrap(v.sb_car + f_car / s.sr2)

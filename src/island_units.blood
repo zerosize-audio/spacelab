@@ -1,0 +1,237 @@
+namespace spacelab.engine
+
+// The units an island can hold, each as `outputs(state)` and `slopes(state, jacks)`: the same
+// circuits the modules step a tick at a time, written as their differential equations, so
+// that several can be stepped together with the cables between them as wires.
+//
+// HELIX's principal oscillator has had this form since it was written (`spacelab.b259.outputs`
+// and `slopes`, b259_voice.blood). Here are the other four:
+//
+//   PRISM's oscillator       phi' = w + FM;  dc' = kdc (raw - dc);  out = 5 (raw - dc)
+//                            raw = table A and table B at sin(phi), faded by MORPH
+//   a gate of APERTURE       g' = (target - g) / 1 ms or 30 ms;  the ladder's two poles,
+//                            v0' = w h tanh((u - v0) / h),  v1' = w h tanh((v0 - v1) / h),
+//                            u = the saturating input stage, w from g;  out = 20 sat(v1) [g]
+//   a filter of FLUX         band' = w (x - k band - low);  low' = w band;  out = knee(k am band)
+//   SIDEBAND's modulator     car' = the carrier's frequency;  ring = MOD times the carrier
+//
+// Time is in ticks. A state lives in `Isle.x` at the places named below.
+//
+// Some outputs follow an input with nothing between: PRISM's from MORPH and WARP (and from the
+// FM jack while it places a scan window), a gate's in plain-gain mode from its input, a
+// filter's from what moves its width or its level, RING and BLEND from both their inputs, and
+// HELIX's FINAL through its balanced modulator with TO AMPLITUDE on. A ring of wires through
+// such an output has no state on it, and so no single solution. While a cable of an island
+// arrives at such an input, the output gets a stage of its own, one pole at 40 kHz, and the
+// stage's state is the output. Outside an island nothing has the stage.
+
+/// The corner of the stage a stateless output gets inside an island, hertz.
+pub const STAGE_HZ: f64 = 40000.0
+
+/// States an island keeps beside HELIX's own.
+pub const NX: u64 = 29
+pub const X_AM: u64 = 0         // HELIX: the stage of FINAL's AM path
+pub const X_PRISM: u64 = 1      // phase, the DC blocker, the stage
+pub const X_GATE: u64 = 4       // per gate: two poles, the level, the stage
+pub const X_FLUX: u64 = 20      // per filter: band, low, the stage
+pub const X_RING: u64 = 26      // the carrier's phase, RING's stage, BLEND's stage
+
+/// PRISM's oscillator for one tick.
+@repr(C)
+@derive(Copy)
+pub struct PrismPar {
+    w: f64              // pitch, cycles a tick
+    fm_gain: f64        // cycles a tick for a volt at the FM jack
+    mod_w: f64          // and for the modulation wave at 1, with TO PITCH on
+    morph: f64          // the knob,
+    morph_cv: f64       // what a volt at the jack adds,
+    morph_m: f64        // and the modulation wave at 1
+    warp: f64
+    warp_cv: f64
+    warp_m: f64
+    pos_a: f64          // where table A's scan window stands
+    pos_b: f64          // table B's, before the FM jack moves it
+    m0: f64             // the modulation wave at the tick's start and end, -1 to 1
+    m1: f64
+    ta: u64
+    tb: u64
+    kdc: f64            // the DC blocker, radians a tick
+    staged: bool        // the output has its 40 kHz stage
+}
+
+/// PRISM's settings from the panel and from the tick of its modulation oscillator. `m0` is the
+/// wave at the end of the last tick.
+pub fn prism_par(v: Voice, s: Shared, d: PrismDrive, m0: f64) -> PrismPar {
+    let tb = s.params[B_PRISM_TABLE_B].to_u64()
+    PrismPar { w: d.f / s.sr2,
+        fm_gain: if tb < 5 { bip(s.params[K_PRISM_FM]) * d.f / 5.0 / s.sr2 } else { 0.0 },
+        mod_w: if s.params[B_PRISM_TO_PITCH] > 0.5 { d.depth * 4.0 * d.f_mod / s.sr2 } else { 0.0 },
+        morph: s.params[K_PRISM_MORPH], morph_cv: bip(s.params[K_PRISM_MORPH_CV]) / 10.0,
+        morph_m: if s.params[B_PRISM_TO_MORPH] > 0.5 { 0.5 * d.depth } else { 0.0 },
+        warp: s.params[K_PRISM_WARP], warp_cv: bip(s.params[K_PRISM_WARP_CV]) / 10.0,
+        warp_m: if s.params[B_PRISM_TO_WARP] > 0.5 { 0.5 * d.depth } else { 0.0 },
+        pos_a: s.params[K_PRISM_MOD_FM] + v.inp[I_PRISM_MOD_FM_IN] / 10.0, pos_b: s.params[K_PRISM_FM],
+        m0: m0, m1: d.m, ta: s.params[B_PRISM_TABLE_A].to_u64(), tb: tb, kdc: 31.4 / s.sr2, staged: false }
+}
+
+/// The two tables at phase `phi`, faded: PRISM's wave before its DC blocker, -1 to 1 or so.
+/// `fm`, `morph` and `warp` are the volts at those jacks, `m` the modulation wave.
+pub fn prism_raw(s: Shared, p: PrismPar, phi: f64, fm: f64, morph: f64, warp: f64, m: f64) -> f64 {
+    let fade = clamp01(p.morph + morph * p.morph_cv + p.morph_m * m)
+    let bend = clamp01(p.warp + warp * p.warp_cv + p.warp_m * m)
+    let sine = spacelab.cbspmp.fast_sin_cycles(phi)
+    let driven = (0.15 + 0.85 * bend) * sine
+    let a = if p.ta >= 5 { scan(s, p.ta - 5, p.pos_a, bend, sine) } else { shaping(0, p.ta, driven) }
+    let b = if p.tb >= 5 { scan(s, p.tb - 5, p.pos_b + fm / 10.0, bend, sine) } else { shaping(1, p.tb, driven) }
+    a + (b - a) * fade
+}
+
+/// PRISM's output, volts, from the state at `x[X_PRISM..]` and the jacks.
+pub fn prism_output(s: Shared, p: PrismPar, x: [f64; 32], fm: f64, morph: f64, warp: f64, m: f64) -> f64 {
+    if p.staged { x[X_PRISM + 2] } else { 5.0 * (prism_raw(s, p, x[X_PRISM], fm, morph, warp, m) - x[X_PRISM + 1]) }
+}
+
+/// The slopes of PRISM's three states, into `r`.
+pub fn prism_slopes(s: Shared, p: PrismPar, k40: f64, x: [f64; 32], fm: f64, morph: f64, warp: f64, m: f64, mut r: [f64; 32]) {
+    let raw = prism_raw(s, p, x[X_PRISM], fm, morph, warp, m)
+    r[X_PRISM] = p.w + p.mod_w * m + p.fm_gain * fm
+    r[X_PRISM + 1] = p.kdc * (raw - x[X_PRISM + 1])
+    r[X_PRISM + 2] = k40 * (5.0 * (raw - x[X_PRISM + 1]) - x[X_PRISM + 2])
+}
+
+/// A gate for one tick.
+@repr(C)
+@derive(Copy)
+pub struct GatePar {
+    mode: u64           // 0 plain gain, 1 filter and gain, 2 filter
+    level: f64          // the knob
+    vel: f64            // what the note's velocity makes of it, with no cable at VEL
+    vel_jack: bool      // a cable at VEL: the jack says
+    up: f64             // how fast the level rises and falls, a tick
+    down: f64
+    sr2: f64
+}
+
+pub fn gate_par(v: Voice, s: Shared, c: u64) -> GatePar {
+    GatePar { mode: s.params[S_APERTURE_MODE_A + c].to_u64(), level: s.params[K_APERTURE_LEVEL_A + c],
+        vel: if s.params[B_APERTURE_NOTE_VEL] > 0.5 { 0.25 + 0.75 * v.vel } else { 1.0 },
+        vel_jack: s.patched[I_APERTURE_VEL_A + c] > 0, up: 1.0 / (0.001 * s.sr2), down: 1.0 / (0.030 * s.sr2), sr2: s.sr2 }
+}
+
+/// Where a gate's level is headed, for the volts at CV and VEL.
+@inline pub fn gate_target(p: GatePar, cv: f64, vel: f64) -> f64 {
+    clamp01(p.level + cv / 10.0) * (if p.vel_jack { clamp01(vel / 10.0) } else { p.vel })
+}
+
+/// The filter's angle a tick at level `g`: eleven octaves from 20 Hz along the three-quarter
+/// power of the level, as `gate_open` has it.
+@inline pub fn gate_angle(g: f64, sr2: f64) -> f64 {
+    let root = std.f64.sqrt(std.f64.max(g, 0.0))
+    TAU * std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * sr2) / sr2
+}
+
+/// A gate's output, volts, from its state at `x[at..]`.
+pub fn gate_output(c: spacelab.exco.Circuit, p: GatePar, x: [f64; 32], at: u64) -> f64 {
+    if p.mode == 0 { return x[at + 3] }
+    let lp = 20.0 * c.output_ceiling * spacelab.exco.tanh(x[at + 1] / c.output_ceiling)
+    if p.mode == 1 { lp * x[at + 2] } else { lp }
+}
+
+/// The slopes of a gate's four states, for `xin` volts at its input.
+pub fn gate_slopes(c: spacelab.exco.Circuit, p: GatePar, k40: f64, x: [f64; 32], at: u64, xin: f64, cv: f64, vel: f64, mut r: [f64; 32]) {
+    let g = x[at + 2]
+    let target = gate_target(p, cv, vel)
+    r[at + 2] = (target - g) * (if target > g { p.up } else { p.down })
+    if p.mode == 0 {
+        r[at] = 0.0
+        r[at + 1] = 0.0
+        r[at + 3] = k40 * (xin * g - x[at + 3])
+        return
+    }
+    let w = gate_angle(g, p.sr2)
+    let u = c.input_ceiling * spacelab.exco.tanh(xin / 20.0 / c.input_ceiling)
+    r[at] = w * c.headroom * spacelab.exco.tanh((u - x[at]) / c.headroom)
+    r[at + 1] = w * c.headroom * spacelab.exco.tanh((x[at] - x[at + 1]) / c.headroom)
+    r[at + 3] = k40 * (gate_output(c, p, x, at) - x[at + 3])
+}
+
+/// A filter of FLUX for one tick.
+@repr(C)
+@derive(Copy)
+pub struct FluxPar {
+    freq: f64           // the knobs
+    width: f64
+    depth: f64
+    fm: bool            // what the MOD jack moves
+    bw: bool
+    am: bool
+    top: f64            // the highest pitch, hertz
+    sr2: f64
+    staged: bool
+}
+
+pub fn flux_par(s: Shared, q: u64) -> FluxPar {
+    FluxPar { freq: s.params[K_FLUX_FREQ_A + 2 * q], width: s.params[K_FLUX_WIDTH_A + 2 * q], depth: s.params[K_FLUX_DEPTH_A + q],
+        fm: s.params[B_FLUX_FM_A + 3 * q] > 0.5, bw: s.params[B_FLUX_BWM_A + 3 * q] > 0.5, am: s.params[B_FLUX_AM_A + 3 * q] > 0.5,
+        top: 0.24 * s.sr2, sr2: s.sr2, staged: false }
+}
+
+/// A filter's angle a tick, its damping and its level, for the volts at MOD, FRQ CV, WID CV
+/// and DEP CV.
+pub fn flux_coef(p: FluxPar, md_v: f64, frq: f64, wid: f64, dep: f64) -> [f64; 3] {
+    let md = md_v / 5.0 * clamp01(p.depth + dep / 10.0)
+    let hz = std.f64.min(p.top, 20.0 * spacelab.dsp.exp2(10.0 * p.freq + frq / 1.2 + (if p.fm { 2.0 * md } else { 0.0 })))
+    let res = 0.5 * spacelab.dsp.exp2(6.0 * clamp01(p.width + wid / 10.0) + (if p.bw { 2.0 * md } else { 0.0 }))
+    [TAU * hz / p.sr2, 1.0 / std.f64.max(res, 0.3), if p.am { 1.0 + md } else { 1.0 }]
+}
+
+/// Linear to 8 V, then a smooth knee that never passes 10 V.
+@inline pub fn flux_knee(raw: f64) -> f64 {
+    let held = std.f64.clamp(raw, -8.0, 8.0)
+    held + 2.0 * spacelab.exco.tanh((raw - held) * 0.5)
+}
+
+/// A filter's output, volts, from its state at `x[at..]` and its coefficients.
+@inline pub fn flux_output(p: FluxPar, x: [f64; 32], at: u64, co: [f64; 3]) -> f64 {
+    if p.staged { x[at + 2] } else { flux_knee(x[at] * co[1] * co[2]) }
+}
+
+/// The slopes of a filter's three states, for `xin` volts at its input.
+@inline pub fn flux_slopes(k40: f64, x: [f64; 32], at: u64, xin: f64, co: [f64; 3], mut r: [f64; 32]) {
+    r[at] = co[0] * (xin - co[1] * x[at] - x[at + 1])
+    r[at + 1] = co[0] * x[at]
+    r[at + 2] = k40 * (flux_knee(x[at] * co[1] * co[2]) - x[at + 2])
+}
+
+/// SIDEBAND's balanced modulator for one tick.
+@repr(C)
+@derive(Copy)
+pub struct RingPar {
+    ext: bool           // the carrier comes from CAR IN
+    f0: f64             // the carrier oscillator's pitch, cycles a tick
+    cv_gain: f64        // octaves for a volt at CAR CV
+    fm_gain: f64        // cycles a tick for a volt at CAR FM
+    blend: f64
+    blend_cv: f64
+}
+
+pub fn ring_par(s: Shared) -> RingPar {
+    RingPar { ext: s.params[S_SIDEBAND_CAR_SOURCE] > 0.5, f0: audio_hz(s.params[K_SIDEBAND_CARRIER]) / s.sr2,
+        cv_gain: bip(s.params[K_SIDEBAND_CAR_CV_AMT]) * 2.0 / 1.2, fm_gain: s.params[K_SIDEBAND_CAR_FM_AMT] * 100.0 / s.sr2,
+        blend: s.params[K_SIDEBAND_BLEND], blend_cv: bip(s.params[K_SIDEBAND_BLEND_AMT]) / 10.0 }
+}
+
+/// RING and BLEND before their stages, for the volts at MOD, CAR and BLEND CV.
+@inline pub fn ring_raw(p: RingPar, phase: f64, md: f64, car_v: f64, blend_v: f64) -> [f64; 2] {
+    let car = if p.ext { car_v / 5.0 } else { spacelab.cbspmp.fast_sin_cycles(phase) }
+    let ring = md * car
+    [ring, md + (ring - md) * clamp01(p.blend + blend_v * p.blend_cv)]
+}
+
+/// The slopes of the modulator's three states: the carrier's phase and the two stages.
+pub fn ring_slopes(p: RingPar, k40: f64, x: [f64; 32], md: f64, car_v: f64, blend_v: f64, car_cv: f64, car_fm: f64, mut r: [f64; 32]) {
+    r[X_RING] = if p.ext { 0.0 } else { p.f0 * (if car_cv != 0.0 { spacelab.dsp.exp2(car_cv * p.cv_gain) } else { 1.0 }) + car_fm * p.fm_gain }
+    let raw = ring_raw(p, x[X_RING], md, car_v, blend_v)
+    r[X_RING + 1] = k40 * (raw[0] - x[X_RING + 1])
+    r[X_RING + 2] = k40 * (raw[1] - x[X_RING + 2])
+}

@@ -1,0 +1,233 @@
+namespace spacelab.engine
+
+// Each unit's equations against the module's own tick, outside any loop: the same input, the
+// same settings, and the output must agree within the tolerance each test states.
+
+/// One Runge-Kutta step of order four over `h` of a tick for the states `at..at + n`, from the
+/// slopes `k1` at its start; `mid` and `far` are filled by the caller's slopes at the stages.
+fn stage(x: [f64; 32], k: [f64; 32], h: f64) -> [f64; 32] {
+    let y = x
+    for i in 0..NX { y[i] = x[i] + h * k[i] }
+    y
+}
+
+fn joined(x: [f64; 32], k1: [f64; 32], k2: [f64; 32], k3: [f64; 32], k4: [f64; 32], h: f64) -> [f64; 32] {
+    let y = x
+    for i in 0..NX { y[i] = x[i] + h / 6.0 * (k1[i] + 2.0 * (k2[i] + k3[i]) + k4[i]) }
+    y
+}
+
+/// A gate's equations over one tick in four steps, its input running straight from `a` to `b`.
+fn gate_tick(c: spacelab.exco.Circuit, p: GatePar, x: [f64; 32], a: f64, b: f64, cv: f64) -> [f64; 32] {
+    let y = x
+    for n in 0..4u64 {
+        let t = n.to_f64() * 0.25
+        let k1: [f64; 32] = [0.0; 32]
+        let k2: [f64; 32] = [0.0; 32]
+        let k3: [f64; 32] = [0.0; 32]
+        let k4: [f64; 32] = [0.0; 32]
+        gate_slopes(c, p, 0.0, y, X_GATE, a + (b - a) * t, cv, 0.0, mut k1)
+        gate_slopes(c, p, 0.0, stage(y, k1, 0.125), X_GATE, a + (b - a) * (t + 0.125), cv, 0.0, mut k2)
+        gate_slopes(c, p, 0.0, stage(y, k2, 0.125), X_GATE, a + (b - a) * (t + 0.125), cv, 0.0, mut k3)
+        gate_slopes(c, p, 0.0, stage(y, k3, 0.25), X_GATE, a + (b - a) * (t + 0.25), cv, 0.0, mut k4)
+        y = joined(y, k1, k2, k3, k4, 0.25)
+    }
+    y
+}
+
+/// The largest difference, in volts, between gate A as the module steps it and as its
+/// equations give it, over a fifth of a second of a 5 V sine at 440 Hz with the level opening
+/// from nothing, and the largest output.
+fn gate_against(mode: f64, level: f64) -> (f64, f64) {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.patched[I_APERTURE_IN_A] = 1
+    e.shared.used[O_APERTURE_OUT_A] = 1
+    e.shared.params[S_APERTURE_MODE_A] = mode
+    e.shared.params[K_APERTURE_LEVEL_A] = level
+    e.voices[0].vel = 1.0
+    let p = gate_par(e.voices[0], e.shared, 0)
+    let x: [f64; 32] = [0.0; 32]
+    let worst: f64 = 0.0
+    let top: f64 = 0.0
+    let last: f64 = 0.0
+    for n in 0..19200u64 {
+        let now = 5.0 * std.f64.sin(TAU * 440.0 * (n + 1).to_f64() / 96000.0)
+        e.voices[0].inp[I_APERTURE_IN_A] = now
+        aperture(mut e.voices[0], e.shared)
+        x = gate_tick(e.shared.circuit, p, x, last, now, 0.0)
+        last = now
+        let ours = if p.mode == 0 { now * x[X_GATE + 2] } else { gate_output(e.shared.circuit, p, x, X_GATE) }
+        worst = std.f64.max(worst, std.f64.abs(ours - e.voices[0].out[O_APERTURE_OUT_A]))
+        top = std.f64.max(top, std.f64.abs(ours))
+    }
+    (worst, top)
+}
+
+test "units: a gate's equations give what the module's tick gives, within 0.01% of the output" {
+    // filter and gain, half open and fully open; filter alone; plain gain
+    let (a, ta) = gate_against(1.0, 0.5)
+    let (b, tb) = gate_against(1.0, 1.0)
+    let (c, tc) = gate_against(2.0, 0.7)
+    let (d, td) = gate_against(0.0, 0.8)
+    assert ta > 0.5 && tb > 4.0 && tc > 3.0 && td > 3.9
+    assert a < 1.0e-4 * ta
+    assert b < 1.0e-4 * tb
+    assert c < 1.0e-4 * tc
+    assert d < 1.0e-9
+}
+
+/// Filter A of FLUX as the module steps it and as its equations give it, for a 2 V sine of
+/// `hz` into a filter tuned to `tuned` hertz: the two outputs' levels, and the largest
+/// difference between them after a tenth of a second.
+fn flux_against(hz: f64, tuned: f64, width: f64) -> (f64, f64, f64) {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.patched[I_FLUX_IN_A] = 1
+    e.shared.params[K_FLUX_FREQ_A] = std.f64.ln(tuned / 20.0) / (10.0 * std.f64.ln(2.0))
+    e.shared.params[K_FLUX_WIDTH_A] = width
+    let p = flux_par(e.shared, 0)
+    let co = flux_coef(p, 0.0, 0.0, 0.0, 0.0)
+    let x: [f64; 32] = [0.0; 32]
+    let last: f64 = 0.0
+    let theirs: f64 = 0.0
+    let ours: f64 = 0.0
+    let worst: f64 = 0.0
+    for n in 0..19200u64 {
+        let now = 2.0 * std.f64.sin(TAU * hz * (n + 1).to_f64() / 96000.0)
+        e.voices[0].inp[I_FLUX_IN_A] = now
+        flux_filters(mut e.voices[0], e.shared, false, false)
+        for q in 0..4u64 {
+            let t = q.to_f64() * 0.25
+            let k1: [f64; 32] = [0.0; 32]
+            let k2: [f64; 32] = [0.0; 32]
+            let k3: [f64; 32] = [0.0; 32]
+            let k4: [f64; 32] = [0.0; 32]
+            flux_slopes(0.0, x, X_FLUX, last + (now - last) * t, co, mut k1)
+            flux_slopes(0.0, stage(x, k1, 0.125), X_FLUX, last + (now - last) * (t + 0.125), co, mut k2)
+            flux_slopes(0.0, stage(x, k2, 0.125), X_FLUX, last + (now - last) * (t + 0.125), co, mut k3)
+            flux_slopes(0.0, stage(x, k3, 0.25), X_FLUX, last + (now - last) * (t + 0.25), co, mut k4)
+            x = joined(x, k1, k2, k3, k4, 0.25)
+        }
+        last = now
+        if n >= 9600 {
+            let y = flux_output(p, x, X_FLUX, co)
+            theirs += e.voices[0].out[O_FLUX_OUT_A] * e.voices[0].out[O_FLUX_OUT_A]
+            ours += y * y
+            worst = std.f64.max(worst, std.f64.abs(y - e.voices[0].out[O_FLUX_OUT_A]))
+        }
+    }
+    (std.f64.sqrt(theirs / 9600.0), std.f64.sqrt(ours / 9600.0), worst)
+}
+
+test "units: a filter's equations give the module's level within 0.05 dB up to 2 kHz" {
+    // on the filter's pitch, below it and above it; a narrow filter and a wide one
+    let cases: [f64; 15] = [1000.0, 1000.0, 0.5, 500.0, 1000.0, 0.5, 2000.0, 1000.0, 0.5, 200.0, 200.0, 0.8, 2000.0, 2000.0, 0.2]
+    for c in 0..5u64 {
+        let (theirs, ours, worst) = flux_against(cases[3 * c], cases[3 * c + 1], cases[3 * c + 2])
+        let db = 20.0 * std.f64.log10(ours / theirs)
+        assert theirs > 0.05
+        assert std.f64.abs(db) < 0.05
+        // and sample for sample within 2% of the level: the module's filter is the trapezoidal
+        // rule, which runs a little slow against the equations
+        assert worst < 0.02 * 1.4142 * theirs
+    }
+}
+
+test "units: PRISM's equations give the module's harmonics within 0.05 dB" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.params[B_PRISM_NOTES] = 0.0
+    e.shared.params[K_PRISM_PITCH] = 0.375          // 220 Hz
+    e.shared.params[K_PRISM_FINE] = 0.5
+    e.shared.params[B_PRISM_TABLE_A] = 2.0
+    e.shared.params[B_PRISM_TABLE_B] = 3.0
+    e.shared.params[K_PRISM_MORPH] = 0.4
+    e.shared.params[K_PRISM_WARP] = 0.7
+    e.shared.params[K_PRISM_MOD_DEPTH] = 0.0
+    let theirs = harmonics(220.0, 48000)
+    let ours = harmonics(220.0, 48000)
+    let x: [f64; 32] = [0.0; 32]
+    for n in 0..96000u64 {
+        let d = prism_drive(mut e.voices[0], e.shared)
+        prism_osc(mut e.voices[0], e.shared, d)
+        let p = prism_par(e.voices[0], e.shared, d, d.m)
+        for q in 0..4u64 {
+            let k1: [f64; 32] = [0.0; 32]
+            let k2: [f64; 32] = [0.0; 32]
+            let k3: [f64; 32] = [0.0; 32]
+            let k4: [f64; 32] = [0.0; 32]
+            prism_slopes(e.shared, p, 0.0, x, 0.0, 0.0, 0.0, 0.0, mut k1)
+            prism_slopes(e.shared, p, 0.0, stage(x, k1, 0.125), 0.0, 0.0, 0.0, 0.0, mut k2)
+            prism_slopes(e.shared, p, 0.0, stage(x, k2, 0.125), 0.0, 0.0, 0.0, 0.0, mut k3)
+            prism_slopes(e.shared, p, 0.0, stage(x, k3, 0.25), 0.0, 0.0, 0.0, 0.0, mut k4)
+            x = joined(x, k1, k2, k3, k4, 0.25)
+        }
+        if n >= 48000 {
+            theirs.take(e.voices[0].out[O_PRISM_OUT_1])
+            ours.take(prism_output(e.shared, p, x, 0.0, 0.0, 0.0, 0.0))
+        }
+    }
+    let strongest: f64 = 0.0
+    for k in 0..20u64 { strongest = std.f64.max(strongest, std.f64.hypot(theirs.re[k], theirs.im[k])) }
+    let seen: u64 = 0
+    for k in 0..20u64 {
+        let a = std.f64.hypot(theirs.re[k], theirs.im[k])
+        let b = std.f64.hypot(ours.re[k], ours.im[k])
+        // every harmonic within 60 dB of the strongest
+        if a > 0.001 * strongest {
+            seen += 1
+            assert std.f64.abs(20.0 * std.f64.log10(b / a)) < 0.05
+        }
+    }
+    assert seen >= 4
+}
+
+test "units: the balanced modulator's equations give the module's RING and BLEND, and the stage is 40 kHz" {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e.shared.params[K_SIDEBAND_CARRIER] = 0.5       // 440 Hz
+    e.shared.params[K_SIDEBAND_BLEND] = 0.3
+    let p = ring_par(e.shared)
+    let k40 = TAU * STAGE_HZ / 96000.0
+    let x: [f64; 32] = [0.0; 32]
+    let last: f64 = 0.0
+    let worst: f64 = 0.0
+    let raw_sq: f64 = 0.0
+    let staged_sq: f64 = 0.0
+    for n in 0..9600u64 {
+        let now = 3.0 * std.f64.sin(TAU * 1000.0 * (n + 1).to_f64() / 96000.0)
+        e.voices[0].inp[I_SIDEBAND_MOD_IN] = now
+        sideband_ring(mut e.voices[0], e.shared)
+        for q in 0..4u64 {
+            let t = q.to_f64() * 0.25
+            let k1: [f64; 32] = [0.0; 32]
+            let k2: [f64; 32] = [0.0; 32]
+            let k3: [f64; 32] = [0.0; 32]
+            let k4: [f64; 32] = [0.0; 32]
+            ring_slopes(p, k40, x, last + (now - last) * t, 0.0, 0.0, 0.0, 0.0, mut k1)
+            ring_slopes(p, k40, stage(x, k1, 0.125), last + (now - last) * (t + 0.125), 0.0, 0.0, 0.0, 0.0, mut k2)
+            ring_slopes(p, k40, stage(x, k2, 0.125), last + (now - last) * (t + 0.125), 0.0, 0.0, 0.0, 0.0, mut k3)
+            ring_slopes(p, k40, stage(x, k3, 0.25), last + (now - last) * (t + 0.25), 0.0, 0.0, 0.0, 0.0, mut k4)
+            x = joined(x, k1, k2, k3, k4, 0.25)
+            x[X_RING] = x[X_RING] - std.f64.floor(x[X_RING])
+        }
+        last = now
+        let raw = ring_raw(p, x[X_RING], now, 0.0, 0.0)
+        worst = std.f64.max(worst, std.f64.abs(raw[0] - e.voices[0].out[O_SIDEBAND_RING_1]))
+        worst = std.f64.max(worst, std.f64.abs(raw[1] - e.voices[0].out[O_SIDEBAND_BLEND_1]))
+        if n >= 960 {
+            raw_sq += raw[0] * raw[0]
+            staged_sq += x[X_RING + 1] * x[X_RING + 1]
+        }
+    }
+    // before the stage: the module's values, to rounding
+    assert worst < 1.0e-9
+    // behind it: sidebands at 560 and 1440 Hz, which a pole at 40 kHz leaves within 0.01 dB
+    let db = 10.0 * std.f64.log10(staged_sq / raw_sq)
+    assert db < 0.0 && db > -0.01
+}
