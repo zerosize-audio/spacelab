@@ -27,10 +27,10 @@ test "a steady sine comes out at full level, eight ticks late" {
     o.seed(0.0, w)
     let worst: f64 = 0.0
     for n in 0..2000 {
-        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0, 0.0, true)
+        let p = o.tick(t, w)
         // Tick n ends at phase (n+1)*w; the sample that completes is the one eight ticks before that.
         let want = std.f64.sin(6.283185307179586 * w * (n.to_f64() - 7.0))
-        if n > 40 { worst = std.f64.max(worst, std.f64.abs(p.sine - want)) }
+        if n > 40 { worst = std.f64.max(worst, std.f64.abs(p - want)) }
     }
     assert worst < 1.0e-4
 }
@@ -42,9 +42,9 @@ test "frequency can pass through zero and reverse" {
     let peak: f64 = 0.0
     for n in 0..4000 {
         let w = 0.01 * std.f64.sin(6.283185307179586 * n.to_f64() / 500.0)
-        let p = o.tick(t, w, 1.0, 0.0, 1.0, 0.0, 0.0, true)
-        peak = std.f64.max(peak, std.f64.abs(p.sine))
-        assert p.sine == p.sine
+        let p = o.tick(t, w)
+        peak = std.f64.max(peak, std.f64.abs(p))
+        assert p == p
     }
     assert peak < 1.05
 }
@@ -56,14 +56,14 @@ test "a tone above the band is removed, not folded back" {
     o.seed(0.0, 0.8)
     let peak: f64 = 0.0
     for n in 0..2000 {
-        let p = o.tick(t, 0.8, 1.0, 0.0, 1.0, 0.0, 0.0, true)
-        if n > 40 { peak = std.f64.max(peak, std.f64.abs(p.sine)) }
+        let p = o.tick(t, 0.8)
+        if n > 40 { peak = std.f64.max(peak, std.f64.abs(p)) }
     }
     assert peak < 1.0e-5
 }
 
 @budget(max_heap_allocs: 0)
-fn one_tick(mut o: Osc, t: Tables) -> f64 { o.tick(t, 0.3, 9.5, 0.4, 0.5, 0.5, 0.0, true).wave }
+fn one_tick(mut o: Osc, t: Tables) -> f64 { o.tick(t, 0.3) }
 
 test "a tick does not allocate" {
     let t = built()
@@ -143,92 +143,14 @@ test "a saw tick does not allocate" {
     assert p == p
 }
 
-test "the folded wave's corners are found: nothing audible lands between its harmonics" {
-    // Full fold at 37 cycles in 1024 ticks (3.5 kHz at 96 kHz): harmonics far past the band.
-    // Every harmonic sits on a multiple of bin 37; what folds back lands elsewhere.
-    let t = blank_tables()
-    t.build()
-    let o = blank_osc()
-    let w = 37.0 / 1024.0
-    o.seed(0.0, w)
-    let y: [f64; 1024] = [0.0; 1024]
-    for n in 0..1088u64 {
-        let p = o.tick(t, w, spacelab.dsp.HELIX_DRIVE, spacelab.dsp.HELIX_OFFSET, 1.0, 0.0, 0.0, true)
-        if n >= 64 { y[n - 64] = p.wave }
-    }
-    let harmonic: f64 = 0.0
-    let between: f64 = 0.0
-    for bin in 1..214u64 {
-        let re: f64 = 0.0
-        let im: f64 = 0.0
-        for n in 0..1024 {
-            let a = 2.0 * std.f64.PI * (bin * n % 1024).to_f64() / 1024.0
-            re += y[n] * std.f64.cos(a)
-            im += y[n] * std.f64.sin(a)
-        }
-        let size = std.f64.hypot(re, im) / 512.0
-        if bin % 37 == 0 { harmonic = std.f64.max(harmonic, size) } else { between = std.f64.max(between, size) }
-    }
-    assert harmonic > 0.05
-    // 5e-8 with the corners found; 2e-3 with the quadrature laid across them
-    assert between / harmonic < 1.0e-6
-}
-
-test "the two-lane sine, folder and shaper give what the one-at-a-time ones give" {
+test "the two-lane sine gives what the one-at-a-time one gives" {
     for i in 0..400 {
         let a = -3.7 + 0.0193 * i.to_f64()
         let b = 5.1 - 0.0271 * i.to_f64()
         let s = fast_sin_cycles2(a, b)
         assert std.f64.abs(std.simd.f64x2.lane(s, 0) - fast_sin_cycles(a)) < 1.0e-14
         assert std.f64.abs(std.simd.f64x2.lane(s, 1) - fast_sin_cycles(b)) < 1.0e-14
-        let x = std.simd.f64x2.from_array([4.0 * a, 2.0 * b])
-        let f = spacelab.dsp.helix_fold2(x)
-        assert std.f64.abs(std.simd.f64x2.lane(f, 0) - spacelab.dsp.helix_fold(4.0 * a)) < 1.0e-13
-        assert std.f64.abs(std.simd.f64x2.lane(f, 1) - spacelab.dsp.helix_fold(2.0 * b)) < 1.0e-13
-        let drive = 0.02 * i.to_f64()
-        let w = shape2(s, drive, 0.3, 0.8, 0.4, 0.1)
-        assert std.f64.abs(std.simd.f64x2.lane(w, 0) - shape(fast_sin_cycles(a), drive, 0.3, 0.8, 0.4, 0.1)) < 1.0e-13
-        assert std.f64.abs(std.simd.f64x2.lane(w, 1) - shape(fast_sin_cycles(b), drive, 0.3, 0.8, 0.4, 0.1)) < 1.0e-13
     }
-}
-
-/// Full fold under through-zero FM: carrier and modulator both at 37 cycles in 1024 ticks, the
-/// frequency swinging to three times the carrier either way, so it reverses twice a cycle.
-/// Returns what lands between the harmonics against the strongest harmonic.
-fn thru_zero_stray(t: Tables) -> f64 {
-    let o = blank_osc()
-    let wc = 37.0 / 1024.0
-    o.seed(0.0, wc * 4.0)
-    let y: [f64; 1024] = [0.0; 1024]
-    for n in 0..3072u64 {
-        let w = wc * (1.0 + 3.0 * std.f64.cos(2.0 * std.f64.PI * (37 * n % 1024).to_f64() / 1024.0))
-        let p = o.tick(t, w, spacelab.dsp.HELIX_DRIVE, spacelab.dsp.HELIX_OFFSET, 1.0, 0.0, 0.0, true)
-        if n >= 2048 { y[n - 2048] = p.wave }
-    }
-    let harmonic: f64 = 0.0
-    let between: f64 = 0.0
-    for bin in 1..214u64 {
-        let re: f64 = 0.0
-        let im: f64 = 0.0
-        for n in 0..1024 {
-            let a = 2.0 * std.f64.PI * (bin * n % 1024).to_f64() / 1024.0
-            re += y[n] * std.f64.cos(a)
-            im += y[n] * std.f64.sin(a)
-        }
-        let size = std.f64.hypot(re, im) / 512.0
-        if bin % 37 == 0 { harmonic = std.f64.max(harmonic, size) } else { between = std.f64.max(between, size) }
-    }
-    assert harmonic > 0.02
-    between / harmonic
-}
-
-test "full fold under through-zero FM: the corners are found in ticks where the phase turns round" {
-    let t = blank_tables()
-    t.build()
-    let stray = thru_zero_stray(t)
-    // 6.0e-6 (104 dB down) with the corners found on each one-way arc; 3.6e-5 (89 dB down)
-    // when ticks in which the phase turns round were integrated straight across
-    assert stray < 1.5e-5
 }
 
 test "an oscillator's course over its last tick is the phase it ran, under a moving frequency" {

@@ -1,0 +1,173 @@
+namespace spacelab.engine
+
+// Measurements for tools/b259_accept.py: what the factory presets weigh, what TO AMPLITUDE
+// does to HELIX's level, and what HELIX costs. They run only while that script's marker file
+// is there: a plain `blood test` passes them by.
+
+fn asked() -> bool needs { std.sys.Fs } {
+    let mark = try { std.sys.Fs.read("build/b259/on")? } catch { std.sys.IoError { .. } => [] }
+    mark.len() > 0
+}
+
+fn put(mut out: std.bytes.Bytes, x: f64) {
+    let bits = std.f64.to_bits(x)
+    for i in 0..8u64 { out.push_byte(((bits >> (8 * i)) & 255).to_u8()) }
+}
+
+fn store(path: str, move out: std.bytes.Bytes) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Mean square of both channels and the peak over `blocks` blocks of 256 samples.
+fn weigh(mut e: Engine, blocks: u64) -> (f64, f64) {
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let sum: f64 = 0.0
+    let peak: f64 = 0.0
+    for b in 0..blocks {
+        e.render(mut l, mut r, [])
+        for i in 0..256 {
+            let x = l[i].to_f64()
+            let y = r[i].to_f64()
+            sum += x * x + y * y
+            peak = std.f64.max(peak, std.f64.max(std.f64.abs(x), std.f64.abs(y)))
+        }
+    }
+    (sum / (2 * blocks * 256).to_f64(), peak)
+}
+
+/// A factory preset's level: a played one holds A3 for three seconds, one that plays by itself
+/// runs for four. `am` 0 leaves the preset alone, 1 switches TO AMPLITUDE off, 2 on.
+fn preset_level(slot: u64, am: u64) -> (f64, f64) {
+    let e = blank()
+    e.init(48000.0)
+    let _ = e.recall_slot(slot)
+    if am == 1 { e.shared.params[B_HELIX_TO_AMP] = 0.0 }
+    if am == 2 { e.shared.params[B_HELIX_TO_AMP] = 1.0 }
+    for v in 0..4 { e.voices[v].reset(v) }
+    if slot < SELF_FIRST {
+        let _ = weigh(mut e, 2)
+        e.note_on(57.0, 0.9)
+        weigh(mut e, 563)
+    } else {
+        weigh(mut e, 750)
+    }
+}
+
+fn levels(first: u64, path: str) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.with_capacity(20 * 5 * 8)
+    for slot in first..(first + 20) {
+        let (ms, peak) = preset_level(slot, 0)
+        put(mut out, ms)
+        put(mut out, peak)
+        let e = blank()
+        e.init(48000.0)
+        let _ = e.recall_slot(slot)
+        let uses = e.shared.params[B_HELIX_TO_AMP] > 0.5
+        put(mut out, if uses { 1.0 } else { 0.0 })
+        if uses {
+            let (off, p1) = preset_level(slot, 1)
+            put(mut out, off)
+            let _ = p1
+        } else {
+            put(mut out, 0.0)
+        }
+        put(mut out, 0.0)
+    }
+    store(path, move out)
+}
+
+test "render: levels of presets 1 to 20" { provide { std.sys.Host } { if asked() { levels(0, "build/b259/levels_0.f64") } } }
+test "render: levels of presets 21 to 40" { provide { std.sys.Host } { if asked() { levels(20, "build/b259/levels_1.f64") } } }
+test "render: levels of presets 41 to 60" { provide { std.sys.Host } { if asked() { levels(40, "build/b259/levels_2.f64") } } }
+test "render: levels of presets 61 to 80" { provide { std.sys.Host } { if asked() { levels(60, "build/b259/levels_3.f64") } } }
+test "render: levels of presets 81 to 100" { provide { std.sys.Host } { if asked() { levels(80, "build/b259/levels_4.f64") } } }
+
+/// HELIX's MAIN WAVE alone, volts rms over a second from a held A3, the first quarter left out:
+/// the starting patch's HELIX with the modulation oscillator in HIGH at its default pitch.
+fn helix_rms(timbre: f64, index: f64, to_amp: bool) -> f64 {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[K_HELIX_TIMBRE] = timbre
+    e.shared.params[K_HELIX_INDEX] = index
+    e.shared.params[B_HELIX_TO_PITCH] = 0.0
+    e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
+    e.shared.params[B_HELIX_TO_AMP] = if to_amp { 1.0 } else { 0.0 }
+    e.shared.params[S_HELIX_RANGE] = 1.0
+    e.note_on(57.0, 0.9)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let sum: f64 = 0.0
+    let n: u64 = 0
+    for b in 0..188u64 {
+        for i in 0..256u64 {
+            e.render(mut l[i..(i + 1)], mut r[i..(i + 1)], [])
+            if b >= 47 {
+                let x = e.voices[0].out[O_HELIX_MAIN_WAVE]
+                sum += x * x
+                n = n + 1
+            }
+        }
+    }
+    std.f64.sqrt(sum / n.to_f64())
+}
+
+test "render: HELIX's level with TO AMPLITUDE off and on" {
+    provide { std.sys.Host } {
+        if asked() {
+            let out = std.bytes.Bytes.with_capacity(64 * 8)
+            for t in 0..3u64 {
+                let timbre = 0.5 * t.to_f64()
+                put(mut out, helix_rms(timbre, 0.5, false))
+                for i in 0..3u64 { put(mut out, helix_rms(timbre, 0.5 * i.to_f64(), true)) }
+            }
+            store("build/b259/am.f64", move out)
+        }
+    }
+}
+
+// What HELIX costs inside the engine: timed by the script from `--slowest`.
+
+test "cost: engine, nothing, for the time it takes to start" {
+    provide { std.sys.Host } {
+        if asked() {
+            let e = blank()
+            e.init(48000.0)
+            assert e.sr == 48000.0
+        }
+    }
+}
+
+test "cost: engine, the starting patch, four voices held, ten seconds at 48 kHz" {
+    provide { std.sys.Host } {
+        if asked() {
+            let e = blank()
+            e.init(48000.0)
+            e.shared.params[K_HELIX_TIMBRE] = 0.6
+            e.note_on(45.0, 0.9)
+            e.note_on(52.0, 0.9)
+            e.note_on(57.0, 0.9)
+            e.note_on(61.0, 0.9)
+            let (ms, peak) = weigh(mut e, 1875)
+            assert ms > 0.0 && peak > 0.0
+        }
+    }
+}
+
+test "cost: engine, helix() alone, a million ticks" {
+    provide { std.sys.Host } {
+        if asked() {
+            let e = blank()
+            e.init(48000.0)
+            e.shared.params[K_HELIX_TIMBRE] = 0.6
+            e.note_on(57.0, 0.9)
+            let _ = weigh(mut e, 2)
+            let sum: f64 = 0.0
+            for n in 0..1000000u64 {
+                helix(mut e.voices[0], e.shared)
+                sum = sum + e.voices[0].out[O_HELIX_MAIN_WAVE]
+            }
+            assert sum == sum
+        }
+    }
+}

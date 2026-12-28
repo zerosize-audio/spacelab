@@ -6,14 +6,14 @@ Each module was researched separately from publicly published documentation and 
 
 Dual oscillator with internal FM and wavefolding
 
-Reference for function: 261e. Panel width: one unit.
+Reference for function: 261e. Reference for the principal oscillator's sound: the 259, as a circuit model (see "The principal oscillator" below). Panel width: one unit.
 
 ### Controls, inputs and outputs
 
 | Label | Function | Range |
 | --- | --- | --- |
 | MOD PITCH | Coarse frequency of the modulation oscillator. In TRACK it sets the interval away from the main oscillator instead of an absolute pitch. | LOW about 0.25-64 Hz; HIGH about 27-7040 Hz; in TRACK the offset is zero at the 440 Hz setting (knob centre) |
-| SHAPE | Base waveform of the modulation oscillator's shaped output, moving continuously from sine through square to narrow pulse. | 0 = sine, middle = square, 1 = narrow pulse; intermediate mapping undocumented |
+| SHAPE | Base waveform of the modulation oscillator's shaped output, moving continuously from triangle through square to saw. | 0 = triangle, middle = square, 1 = saw; a straight fade between neighbours |
 | INDEX | Depth of the internal modulation from the modulation oscillator. One amount is shared by every selected destination. | 0 to full; units not published |
 | MOD FINE | Small tuning adjustment for the modulation oscillator. | Suggested +/-2 semitones, taken from a licensed emulation of the sibling 259e, not from 261e data |
 | MOD FM AMT | Level of the external signal at MOD FM. One-directional attenuator. | 0 to full |
@@ -31,13 +31,13 @@ Reference for function: 261e. Panel width: one unit.
 | MOD SINE | Unshaped sine output of the modulation oscillator. | Audio |
 | MOD WAVE | Modulation oscillator output after the waveshaper. | Audio |
 | MOD CV OUT | Modulation oscillator signal intended for use as a control source, for example as an LFO in LOW. | DC coupled; polarity and level not published for the 261e |
-| TO PITCH | Sends the modulation oscillator to the main oscillator's frequency as linear FM. Uses the sine whatever SHAPE is set to. | On/off, combines freely with the other two |
-| TO AMP | Sends the modulation oscillator to the main oscillator's amplitude. One depth setting reaches a null that acts as ring modulation. | On/off, combinable |
-| TO TIMBRE | Sends the modulation oscillator to the TIMBRE amount. | On/off, combinable |
+| TO PITCH | Sends the modulation oscillator's wave, as SHAPE sets it, to the main oscillator's frequency as linear FM. The frequency stops at zero and does not reverse. | On/off, combines freely with the other two |
+| TO AMP | Sends the modulation oscillator's wave to a balanced modulator beside the main oscillator's straight path. The modulator's gain passes through zero near 4 V of the wave. | On/off, combinable |
+| TO TIMBRE | Sends the modulation oscillator's wave to the timbre node. INDEX fades control of the fold from the TIMBRE knob to the wave; it does not add the two. | On/off, combinable |
 | MAIN PITCH | Coarse frequency of the main sine oscillator. | About 27-7040 Hz (8 octaves), continuous |
-| TIMBRE | Base fold amount; raising it adds harmonics to the main sine. | 0 = unfolded |
-| SYMMETRY | Base bias of the shaper, making the two halves of the cycle fold differently. | 0 = symmetrical |
-| HIGH ORDER | Shifts weight from low to high harmonics, thinning the wave toward a spike. | 0 = sine/fold unaffected, 1 = spike |
+| TIMBRE | Drive into the folder, and how far the harmonics path has faded from the sine to its own wave. | 0 = a sine; the folder starts near 0.1 |
+| SYMMETRY | The offset into the folder, largest at 0 and nearly gone at 1, and the shape of the harmonics path's wave. | 0 = saw an octave up and the full offset ("even"), 1 = M wave ("odd") |
+| HIGH ORDER | Mixes from the folder's path to the harmonics path. | 0 = the folder, 1 = the harmonics path (saw or M wave at full TIMBRE) |
 | MAIN FINE | Small tuning adjustment for the main oscillator. | Suggested +/-1.5 semitones, from a licensed emulation of the sibling 259e |
 | MAIN FM AMT | Level of the external signal at MAIN FM. One-directional attenuator. | 0 to full |
 | MAIN CV AMT | Amount and direction of pitch control from MAIN CV. | Bipolar, centre = none; end stops = +/- one octave per octave |
@@ -49,30 +49,98 @@ Reference for function: 261e. Panel width: one unit.
 | TIMBRE CV | Control input added to TIMBRE. | Scaled by TIMBRE AMT |
 | SYM CV | Control input added to SYMMETRY. | Fixed scale; no amount control is documented |
 | ORDER CV | Control input added to HIGH ORDER. | Fixed scale; no amount control is documented |
-| MAIN SINE | Main oscillator sine taken before the timbre stage. | Audio |
-| MAIN WAVE | Main oscillator output after timbre, symmetry and high-order processing; the usual listening output. | Audio |
+| MAIN SINE | Main oscillator sine taken before the timbre stage. It carries about 5% of second harmonic, as the measured unit's did. | Audio, 5 V peak |
+| MAIN WAVE | Main oscillator output after timbre, symmetry and high-order processing; the usual listening output. | Audio, 2.5 V rms at TIMBRE 0; the level moves with TIMBRE |
 | BUS | Chooses which note bus (A to D) NOTES follows. Steps through the buses on each press. | A / B / C / D; default A |
+
+### The principal oscillator (settled 2026-12-28)
+
+HELIX's principal oscillator is a circuit model of the Buchla 259's principal oscillator. The notes under "Behaviour notes for DSP" that describe a CB-SPMP folder, a level held within 1.5 dB across TIMBRE, and a fold fitted to recordings of a 261e are superseded by this section; they are kept, marked, for the record.
+
+The 259 and the 261e are different modules. The 259's folder misses the spectrum measured from the 261e recordings (full fold at 54-57 Hz, below) by about 6 dB. The test that held HELIX's fold to those targets, "the fitted fold meets the spec's targets at full timbre", is retired with the fold it tested.
+
+Sources:
+
+| What | Where |
+| --- | --- |
+| Buchla drawings B2590-1 to -4 (1977-78): modulation oscillator, principal oscillator, symmetry and timbre, order and modulator | https://synthfool.com/docs/Buchla/Buchla_200/259A/ (linked; not in this repository) |
+| Folder equations and output filter, checked against SPICE (Esqueda, Pöntynen, Parker, Bilbao, DAFx-17) | https://www.dafx17.eca.ed.ac.uk/papers/DAFx17_paper_82.pdf |
+| Recordings of a real 259 (REwire, 2007, 320 kbps MP3; no licence stated, so no audio is kept, shipped or trained on) | https://www.matrixsynth.com/2007/11/259-vs-261e-audio-comparisons.html |
+| Harmonics measured from them, with the knob settings that match | `tools/real259_harmonics.json` |
+| The model in Python, the oracle for the tests | `tools/b259_reference.py` |
+
+With only its three knobs free the model matches 23 spots of those recordings to 1.2 dB a harmonic (median; worst 3.0), as its author measured; that figure has not been measured again here. The Blood voice is tested against the Python model, not against the recordings.
+
+Signal path, volts: the triangle core -> sine shaper (2.5 V) -> 68k/3.3k divider (0.1157 V) -> amplifier whose gain a JFET sets from the effective timbre, clipping at its rails -> five-cell folder -> 1.326 kHz filter, with part of the treble passing round the folder -> 10 uF coupling (1.45 Hz) -> limiter at 5.1 V -> HIGH ORDER mix with the harmonics path -> output stage (10.26 kHz) with the balanced modulator beside it -> FINAL, scaled by 1.92 to 2.5 V rms at TIMBRE 0. The harmonics path: triangle (2.27 V) -> dead zone of two diodes -> gains of +1.47 rising and -1.424 falling (a saw an octave up) -> in the triangle's negative half, times the mirror gain SYMMETRY sets (+1 saw, -0.875 M wave) -> faded in from the sine by TIMBRE.
+
+Status of the constants. [D] read or derived from the drawings, [P] published, [M] measured on the real unit, [C] still a guess:
+
+| Constant | Value | Status |
+| --- | --- | --- |
+| Folder corners | 0.6, 1.8, 2.994, 4.08, 5.46 V | [D][P] |
+| Folder weights past each corner | -10, +10.13514, -10.46602, +9.72132, -6.06183 (from the paper's resistors, at full precision); straight path 5 | [D][P] |
+| Sine at the folder's amplifier | 0.115708 V; gain 3.2 with the JFET shut (0.370 V, under the first corner) | [D] |
+| Offset from SYMMETRY | 6.964 - 5.786 S volts through the JFET and 269.6k | [D] |
+| Timbre node | 12 V through 39k, 33k to ground, the index vactrol from the modulator; 5.5 V shuts the JFET | [D] |
+| Poles | 10.26 kHz (amplifier, output), 1.326 kHz (folder), 1.45 Hz (coupling) | [D], the folder's also [P] |
+| Limiter | 5.1 V | [D] |
+| FM jack | 2.46 times the pitch for 5 V at full amount; linear, stops at zero | [D] |
+| ORDER vactrols | 6 mA at their end of the knob | [D] |
+| Lean of the core | 0.13 exp(-f / 230 Hz) of the cycle | [M] |
+| Second harmonic of the sine | 5% | [M] |
+| Drive asked for at full TIMBRE | 7.8 V | [M] |
+| Amplifier's rail | 5.9 V | [M] |
+| Half-open JFET | adds 2.6% second and 6% third harmonic, over 1.9 V below full drive | [M] |
+| Treble passing round the folder | 0.53 (1 as the drawing reads) | [M] |
+| Sine left in the harmonics path at full TIMBRE | a fifth | [M] |
+| Sign of the harmonics path | opposite to the folder's | [M] |
+| Where TIMBRE starts to open the JFET | 0.10 | [C] |
+| Dead zone's diodes | n Vt 0.0453 V, Is 2.52 nA | [C] |
+| Vactrol law | 700 ohms at 1 mA, slope 0.9; LED 3 ms up and 35 ms down | [C] |
+| Index vactrols | 8 mA at full INDEX | [C] |
+| FM depth at full INDEX | 5 times the pitch; coupled near 20 Hz in HIGH and TRACK, DC passes in LOW | [C] |
+| FM jack's coupling | 20 Hz (the drawings were not consulted for it) | [C] |
+
+Three resistor readings from the hand-written scans are taken from the model's author and have not been checked against the drawings: R201A (200k), R120 (20k; it looks like 30k, but the 0.714 V noted beside it needs 20k), R125 and R126 (2.49k and 10.1k).
+
+How it is solved: four Runge-Kutta steps of order four in each tick of twice the host rate; a step ends at every corner or jump of the right-hand side and the next starts on its other side; each step's output is kept as a cubic and integrated exactly against the Legendre polynomials for the projector. Nothing is oversampled and no filter hides a mismatch.
+
+Measured (`python3 tools/b259_accept.py`): the reference's 24 settings to 0.045 dB (harmonics within 40 dB of the strongest) and 0.097 dB (40 to 50 dB under it); between the harmonics below 20 kHz, 148 to 158 dB down at 1.3 kHz and 135 to 145 dB at 3.5 kHz for full fold, saw and M wave; TIMBRE swung by 0.35 at 82, 440 and 1760 Hz within 56 to 57 dB of the reference.
+
+In the engine: TIMBRE = knob + CV x amount reaches the circuit unclamped and within the tick (the circuit clamps at the JFET); SYMMETRY within the tick; HIGH ORDER and INDEX through vactrols. MAIN FM = amount x volts, as a straight line across the tick, DC removed inside the circuit. There is no level compensation: MAIN WAVE's level moves with TIMBRE, SYMMETRY and TO AMP. With INDEX up, TO AMP makes MAIN WAVE 5 to 8 dB louder than with it off; this is how the reference has it and it has not been checked against the drawings.
+
+Still open (the recordings cover one unit, in MP3, through another maker's gate and a recorder that saturates):
+
+- FM depth, INDEX and the vactrols' speed: the one FM recording is played too freely to measure.
+- Knob laws: nobody noted knob positions, so where each sound sits on a knob is a guess.
+- High notes: at 600 Hz the model misses by 3 to 6 dB a harmonic.
+- The level between the folder and harmonics paths: within about 2 dB.
+- At TIMBRE 0 the recorded sine leans less than the model's.
+- One of the 23 spots (21.7 s of the "Tweaking" file) matches no knob setting well.
+- The lean, the second harmonic and the 7.8 V belong to that unit; another 259 will differ. `MEASURED = False` in the reference gives a perfectly trimmed one; the Blood voice has no such switch.
+- If a 259 turns up: record sine and FINAL as two channels, straight into a DC-coupled interface at 24-bit, with marked positions of every knob at three pitches, steps into ORDER and INDEX, and a slow FM sweep; with the owner's written permission.
+- Feedback patches are still one tick late through a cable and sixteen through HELIX's outputs; solving them inside the tick is the next piece of work.
 
 ### Behaviour notes for DSP
 
 - Signal flow: modulation oscillator -> INDEX (shared depth) -> any of main pitch, main amplitude, main fold amount. Main sine -> timbre stage -> MAIN WAVE. MAIN SINE bypasses the timbre stage.
-- Defaults are deliberately plain: with TIMBRE, SYMMETRY and HIGH ORDER at zero, MAIN WAVE is a sine.
+- Defaults are deliberately plain: with TIMBRE at zero, MAIN WAVE is a sine whatever SYMMETRY is, and so it is at any HIGH ORDER (the harmonics path is the sine until TIMBRE fades its wave in).
 - Effective value of each voltage-controlled parameter = knob offset + CV x amount, then clamp. Amounts are bipolar for TIMBRE, SHAPE, INDEX and both pitch CVs; both FM inputs are plain attenuators. SYM CV and ORDER CV have no amount control. INDEX CV being invertible comes from an owner's forum post.
-- TO PITCH is linear FM and always uses the modulation sine, independent of SHAPE. An owner describes the reference as linear and not thru-zero. CB-SPMP can go thru-zero: use it as the native SpaceLab behaviour, and treat a non-thru-zero mode as an optional authenticity setting.
+- SUPERSEDED 2026-12-28 (the wave SHAPE chooses drives all three destinations, and the frequency stops at zero; `HELIX_STOPS_AT_ZERO` in the source is the one constant that would let it run through) - TO PITCH is linear FM and always uses the modulation sine, independent of SHAPE. An owner describes the reference as linear and not thru-zero. CB-SPMP can go thru-zero: use it as the native SpaceLab behaviour, and treat a non-thru-zero mode as an optional authenticity setting.
 - Whether SHAPE affects the TO AMP and TO TIMBRE paths is only implied (the docs single out pitch as sine-only). Proposed: those two use the shaped wave.
-- TO AMP: design proposal, crossfade from unmodulated through AM to balanced (ring) modulation as INDEX rises. Sources report a null point but not where it falls on the knob.
+- SUPERSEDED 2026-12-28 (a balanced modulator beside the straight path, as on the 259) - TO AMP: design proposal, crossfade from unmodulated through AM to balanced (ring) modulation as INDEX rises. Sources report a null point but not where it falls on the knob.
 - RANGE TRACK: mod frequency = main frequency x ratio, ratio = knob frequency / 440 Hz, so knob centre is unison. MOD CV then shifts the interval; with no MOD CV the ratio is constant. The reference shows zero offset by a two-colour light going dark; give MOD PITCH a ring or pointer light that does the same.
 - SYNC HARD restarts the modulation waveform; SOFT is a phase-locked loop that settles to a simple division of the main frequency. SYNC TO NOTE uses note-on events as the reference: restart phase on each note-on. SOFT with NOTE is undefined in the docs; proposed: treat it as HARD.
 - NOTES: a note overrides the MAIN PITCH knob. On the reference, enabling MIDI fine tuning additionally disables that oscillator's pitch knob, FM input and CV input; SpaceLab should not copy that restriction unless wanted.
-- CB-SPMP mapping: sine for both cores; the sine-to-square-to-pulse sweep of SHAPE is a crossfade from sine into the pulse shape followed by width reduction; hard sync and FM are native. New work needed: the SOFT phase-locked loop and HIGH ORDER.
-- Timbre stage: reuse the CB-SPMP folder. TIMBRE = drive into the folder, SYMMETRY = DC bias before the folder (block DC after it). HIGH ORDER = crossfade from the folded wave toward a band-limited spike locked to the main phase, normalised for loudness. It is not a high-pass filter, though it can sound like one. This is our own algorithm, not a circuit copy.
+- SUPERSEDED 2026-12-28 (SHAPE is triangle, square, saw on the exact core; the principal oscillator is the 259's circuit) - CB-SPMP mapping: sine for both cores; the sine-to-square-to-pulse sweep of SHAPE is a crossfade from sine into the pulse shape followed by width reduction; hard sync and FM are native. New work needed: the SOFT phase-locked loop and HIGH ORDER.
+- SUPERSEDED 2026-12-28 - Timbre stage: reuse the CB-SPMP folder. TIMBRE = drive into the folder, SYMMETRY = DC bias before the folder (block DC after it). HIGH ORDER = crossfade from the folded wave toward a band-limited spike locked to the main phase, normalised for loudness. It is not a high-pass filter, though it can sound like one. This is our own algorithm, not a circuit copy.
 - Modulated fold drive and bias at audio rate create wide spectra, so the folder needs the same alias suppression under modulation as the oscillator. The reference does its timbre processing in analog, hence without wavetable aliasing.
 - MOD CV OUT is DC coupled and should carry the shaped waveform, so LOW range works as an LFO; keep the audio outputs DC-free.
 - Pitch CV standard should follow the SpaceLab-wide volts-per-octave choice; TRIM multiplies that scale (suggest about +/-5 percent).
-- MEASURED FROM A PUBLIC RECORDING - timbre sweep: output level stays within 2.2 dB (-7.2 to -5.0 dBFS RMS) from no fold to full fold. Version 1 target: HELIX level within +/-1.5 dB across TIMBRE.
-- MEASURED FROM A PUBLIC RECORDING - full fold at 54-57 Hz, the same spectrum on four passes: fundamental -15 to -16 dB; harmonics 2-8 at -7 to -12 dB; harmonics 9-20 at -16 to -25 dB. Version 1 target for the CB-SPMP folder at TIMBRE = 1: fundamental at least 13 dB below the total, harmonics 2-8 within 6 dB of each other, energy still within 25 dB at harmonic 20.
-- MEASURED FROM A PUBLIC RECORDING - modulation oscillator shape: one end is near sine (harmonic 3 at -25 dB); the middle is an odd-harmonic square with even harmonics below -45 dB and odd harmonics falling as about 1/n^1.17 (h3 -11, h5 -16, h7 -20, h9 -23, h11 -25 dB; an ideal square gives -9.5, -14, -17, -19, -21); past that, even harmonics rise to -6 dB, which is a narrowing rectangle. Confirms SHAPE = sine -> square -> narrow pulse. Version 1 default: the square's edges are softened to match the 1/n^1.17 slope (constant HELIX_SHAPE_EDGE).
-- MEASURED FROM A PUBLIC RECORDING, PROVENANCE UNCERTAIN - the plain sine carries a third harmonic at -19 to -26 dB and a second at -34 to -50 dB at every pitch from 48 to 886 Hz. The recording chain included a vactrol gate, which may be the cause. Version 1: HELIX's sine stays pure; a constant HELIX_SINE_H3 (default 0) is reserved.
+- SUPERSEDED 2026-12-28 AS A TARGET (measured from the 261e; the 259's level moves with TIMBRE and nothing compensates it) - MEASURED FROM A PUBLIC RECORDING - timbre sweep: output level stays within 2.2 dB (-7.2 to -5.0 dBFS RMS) from no fold to full fold. Version 1 target: HELIX level within +/-1.5 dB across TIMBRE.
+- SUPERSEDED 2026-12-28 AS A TARGET (measured from the 261e; the 259's folder misses it by about 6 dB, and the test that held HELIX to it is retired) - MEASURED FROM A PUBLIC RECORDING - full fold at 54-57 Hz, the same spectrum on four passes: fundamental -15 to -16 dB; harmonics 2-8 at -7 to -12 dB; harmonics 9-20 at -16 to -25 dB. Version 1 target for the CB-SPMP folder at TIMBRE = 1: fundamental at least 13 dB below the total, harmonics 2-8 within 6 dB of each other, energy still within 25 dB at harmonic 20.
+- SUPERSEDED 2026-12-28 AS A TARGET (measured from the 261e; SHAPE is now triangle, square, saw) - MEASURED FROM A PUBLIC RECORDING - modulation oscillator shape: one end is near sine (harmonic 3 at -25 dB); the middle is an odd-harmonic square with even harmonics below -45 dB and odd harmonics falling as about 1/n^1.17 (h3 -11, h5 -16, h7 -20, h9 -23, h11 -25 dB; an ideal square gives -9.5, -14, -17, -19, -21); past that, even harmonics rise to -6 dB, which is a narrowing rectangle. Confirms SHAPE = sine -> square -> narrow pulse. Version 1 default: the square's edges are softened to match the 1/n^1.17 slope (constant HELIX_SHAPE_EDGE).
+- MEASURED FROM A PUBLIC RECORDING, PROVENANCE UNCERTAIN - the plain sine carries a third harmonic at -19 to -26 dB and a second at -34 to -50 dB at every pitch from 48 to 886 Hz. The recording chain included a vactrol gate, which may be the cause. Version 1: HELIX's sine stays pure; a constant HELIX_SINE_H3 (default 0) is reserved. (2026-12-28: the sine now carries the 259 unit's measured 5% of second harmonic, `SINE_H2` in `src/b259.blood`, and no third.)
 - OBSERVED - the timbre-sweep clip never returns to a pure sine: at its lowest point the second harmonic sits at -9 dB, so symmetry or order was probably not at zero. The fold-versus-knob law therefore cannot be fitted from this clip.
 - SETTLED 2026-12-23 - HELIX follows any of note buses A to D through its BUS button, A by default, as PRISM does. A lamp beside MOD PITCH goes dark at zero offset in TRACK.
 

@@ -1,0 +1,171 @@
+namespace spacelab.engine
+
+// HELIX in the engine: its modulation oscillator's SHAPE and the three ways it bends the
+// principal oscillator. The principal oscillator itself is tested in b259_voice_tests.blood.
+
+/// Harmonics 1 to 3 of HELIX's WAVE jack at `shape`, with the modulation oscillator at 187.5 Hz
+/// (512 ticks a cycle) in the audio range: sixteen cycles under a Hann window.
+fn wave_harmonics(shape: f64) -> [f64; 3] {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[S_HELIX_RANGE] = 1.0
+    e.shared.params[K_HELIX_MOD_PITCH] = 0.34616004128977047     // 27.5 Hz * 2^(8 p) = 187.5 Hz
+    e.shared.params[K_HELIX_SHAPE] = shape
+    e.shared.used[O_HELIX_MOD_WAVE] = 1
+    for n in 0..2048u64 { helix(mut e.voices[0], e.shared) }
+    let out: [f64; 3] = [0.0; 3]
+    let re: [f64; 3] = [0.0; 3]
+    let im: [f64; 3] = [0.0; 3]
+    for n in 0..8192u64 {
+        helix(mut e.voices[0], e.shared)
+        let y = e.voices[0].out[O_HELIX_MOD_WAVE]
+        // the CV output is the same wave on 0 to 10 V
+        assert std.f64.abs(e.voices[0].out[O_HELIX_MOD_CV_OUT] - (5.0 + y)) < 1.0e-12
+        let w = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * n.to_f64() / 8192.0)
+        for h in 0..3u64 {
+            let at = 2.0 * std.f64.PI * (h + 1).to_f64() * n.to_f64() / 512.0
+            re[h] += w * y * std.f64.cos(at)
+            im[h] += w * y * std.f64.sin(at)
+        }
+    }
+    for h in 0..3u64 { out[h] = std.f64.hypot(re[h], im[h]) / 2048.0 }
+    out
+}
+
+fn db(a: f64, b: f64) -> f64 { 20.0 * std.f64.log10(a / b) }
+
+test "HELIX's SHAPE is a triangle at 0, a square at a half and a saw at 1, and fades between" {
+    let triangle = wave_harmonics(0.0)
+    let square = wave_harmonics(0.5)
+    let saw = wave_harmonics(1.0)
+    dbg(triangle[0])
+    dbg(db(triangle[1], triangle[0]))
+    dbg(db(triangle[2], triangle[0]))
+    dbg(square[0])
+    dbg(db(square[1], square[0]))
+    dbg(db(square[2], square[0]))
+    dbg(saw[0])
+    dbg(db(saw[1], saw[0]))
+    dbg(db(saw[2], saw[0]))
+    // a triangle of 5 V: fundamental 5 * 8 / pi^2, the third harmonic a ninth of it, no second
+    assert std.f64.abs(triangle[0] - 4.053) < 0.05
+    assert std.f64.abs(db(triangle[2], triangle[0]) + 19.08) < 1.0
+    assert db(triangle[1], triangle[0]) < -30.0
+    // a square: 5 * 4 / pi, the third a third, no second
+    assert std.f64.abs(square[0] - 6.366) < 0.07
+    assert std.f64.abs(db(square[2], square[0]) + 9.54) < 0.5
+    assert db(square[1], square[0]) < -30.0
+    // a saw: 5 * 2 / pi, the second a half and the third a third
+    assert std.f64.abs(saw[0] - 3.183) < 0.04
+    assert std.f64.abs(db(saw[1], saw[0]) + 6.02) < 0.5
+    assert std.f64.abs(db(saw[2], saw[0]) + 9.54) < 0.5
+    // half-way to the square the third harmonic lies between the triangle's and the square's,
+    // and half-way to the saw the second is half the saw's
+    let rounder = wave_harmonics(0.25)
+    let third = db(rounder[2], rounder[0])
+    assert third > -18.0 && third < -10.5
+    let leaning = wave_harmonics(0.75)
+    assert std.f64.abs(leaning[1] - 0.5 * saw[1]) < 0.03
+}
+
+test "the wave that bends the principal oscillator has its corners and jumps where the core has them" {
+    // the core at 0.4 of its cycle running to 0.6 over the tick: half-way is in the middle
+    let tri = spacelab.b259.steady(0.0)
+    helix_stretch(mut tri, 0.0, 0.0, 1.0, 0.4, 0.6, true)
+    assert std.f64.abs(tri.start - 4.0) < 1.0e-12 && std.f64.abs(tri.end - 4.0) < 1.0e-12
+    assert tri.n == 1 && std.f64.abs(tri.at[0] - 0.5) < 1.0e-12
+    assert std.f64.abs(tri.before[0] - 5.0) < 1.0e-12 && std.f64.abs(tri.after[0] - 5.0) < 1.0e-12
+    let sq = spacelab.b259.steady(0.0)
+    helix_stretch(mut sq, 0.5, 0.0, 1.0, 0.4, 0.6, true)
+    assert sq.start == 5.0 && sq.end == 0.0 && sq.n == 1
+    assert sq.before[0] == 5.0 && sq.after[0] == 0.0
+    // a saw through its wrap, a quarter of the way into the tick: two stretches
+    let saw = spacelab.b259.steady(0.0)
+    helix_stretch(mut saw, 1.0, 0.0, 0.25, 0.9, 1.0, true)
+    helix_stretch(mut saw, 1.0, 0.25, 1.0, 0.0, 0.3, false)
+    assert std.f64.abs(saw.start - 4.5) < 1.0e-12 && std.f64.abs(saw.end - 1.5) < 1.0e-12
+    assert saw.n == 1 && saw.at[0] == 0.25 && std.f64.abs(saw.before[0] - 5.0) < 1.0e-12 && saw.after[0] == 0.0
+    // always 0 to 5 V
+    for i in 0..101u64 {
+        for j in 0..101u64 {
+            let v = 2.5 + 2.5 * helix_wave(i.to_f64() / 100.0, j.to_f64() / 100.0, j >= 50)
+            assert v >= -1.0e-12 && v <= 5.0 + 1.0e-12
+        }
+    }
+}
+
+/// HELIX's MAIN WAVE over 6000 ticks with the modulation oscillator a slow square at INDEX 0.6:
+/// its mean square, and how far the principal oscillator's phase went.
+fn bent(to_pitch: bool, to_timbre: bool, to_amp: bool) -> (f64, f64) {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[B_HELIX_NOTES] = 0.0
+    e.shared.params[S_HELIX_RANGE] = 0.0
+    e.shared.params[K_HELIX_MOD_PITCH] = 0.9
+    e.shared.params[K_HELIX_SHAPE] = 0.5
+    e.shared.params[K_HELIX_INDEX] = 0.6
+    e.shared.params[K_HELIX_TIMBRE] = 0.3
+    e.shared.params[B_HELIX_TO_PITCH] = if to_pitch { 1.0 } else { 0.0 }
+    e.shared.params[B_HELIX_TO_TIMBRE] = if to_timbre { 1.0 } else { 0.0 }
+    e.shared.params[B_HELIX_TO_AMP] = if to_amp { 1.0 } else { 0.0 }
+    let sum: f64 = 0.0
+    let turns: f64 = 0.0
+    let last: f64 = 0.0
+    for n in 0..6000u64 {
+        helix(mut e.voices[0], e.shared)
+        let y = e.voices[0].out[O_HELIX_MAIN_WAVE]
+        assert y == y
+        sum += y * y
+        let step = e.voices[0].hx.st.phi - last
+        turns = turns + (if step < -0.5 { step + 1.0 } else { step })
+        last = e.voices[0].hx.st.phi
+    }
+    (sum / 6000.0, turns)
+}
+
+test "the modulation oscillator's wave reaches the pitch, the timbre and the amplitude" {
+    let (plain, turns) = bent(false, false, false)
+    let (fm, fm_turns) = bent(true, false, false)
+    let (folded, folded_turns) = bent(false, true, false)
+    let (am, am_turns) = bent(false, false, true)
+    dbg(plain)
+    dbg(fm)
+    dbg(folded)
+    dbg(am)
+    dbg(turns)
+    dbg(fm_turns)
+    // in LOW the square's DC reaches the pitch: it stops while the wave is low and runs fast
+    // while it is high
+    assert std.f64.abs(fm_turns - turns) > 0.05 * turns
+    assert std.f64.abs(folded_turns - turns) < 1.0e-9 && std.f64.abs(am_turns - turns) < 1.0e-9
+    assert std.f64.abs(folded - plain) > 0.05 * plain
+    assert std.f64.abs(am - plain) > 0.05 * plain
+}
+
+@budget(max_heap_allocs: 0)
+fn helix_ticks(mut v: Voice, s: Shared) -> f64 {
+    let sum: f64 = 0.0
+    for n in 0..300u64 {
+        helix(mut v, s)
+        sum = sum + v.out[O_HELIX_MAIN_WAVE] + v.out[O_HELIX_MOD_WAVE]
+    }
+    sum
+}
+
+test "HELIX does not allocate, with its modulation oscillator in every range and into all three" {
+    let e = blank()
+    e.init(48000.0)
+    e.shared.params[K_HELIX_INDEX] = 0.7
+    e.shared.params[K_HELIX_TIMBRE] = 0.8
+    e.shared.params[K_HELIX_SHAPE] = 0.3
+    e.shared.params[B_HELIX_TO_TIMBRE] = 1.0
+    e.shared.params[B_HELIX_TO_AMP] = 1.0
+    e.shared.params[S_HELIX_SYNC] = 2.0
+    e.shared.used[O_HELIX_MOD_WAVE] = 1
+    e.shared.used[O_HELIX_MAIN_SINE] = 1
+    for range in 0..3u64 {
+        e.shared.params[S_HELIX_RANGE] = range.to_f64()
+        let sum = helix_ticks(mut e.voices[0], e.shared)
+        assert sum == sum
+    }
+}

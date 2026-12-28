@@ -8,6 +8,22 @@ pub const FACTORY_SLOTS: u64 = 100
 /// The first slot that plays by itself.
 pub const SELF_FIRST: u64 = 25
 
+/// What DOCK's six levels are turned by in each factory slot, dB, to keep the preset as loud as
+/// it was before HELIX became the 259's circuit: measured by `python3 tools/b259_accept.py
+/// --presets` against tools/helix_levels_before.json.
+const HELIX_TRIM_DB: [f64; 100] = [
+    0.0, 0.0, 0.0, 1.5, 0.0, 4.1, -2.3, 0.0, -12.8, 0.0,
+    -15.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.2, -3.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.1, -1.8, 3.4, 0.0,
+    0.0, -1.5, 0.0, -1.3, 0.0, 0.0, 0.0, -1.6, 0.0, 0.0,
+    -1.3, -1.2, -2.2, 0.0, 0.0, -1.4, 0.0, -1.3, -1.6, -1.3,
+    -1.7, -1.3, 0.0, 0.0, 0.0, 0.0, 1.7, 2.8, 0.0, 0.0,
+    0.0, 0.0, 0.0, 1.2, -1.0, 0.0, 0.0, 0.0, 0.0, 1.4,
+    -1.5, -1.5, 1.3, 0.0, -1.1, 0.0, 0.0, -1.1, 0.0, 0.0,
+    -3.8, 0.0, 0.0, 2.3, -2.0, -1.1, 0.0, 0.0, 0.0, 0.0,
+]
+
 /// Name of factory slot `i`.
 pub fn slot_name(i: u64) -> str {
     match i {
@@ -1090,6 +1106,19 @@ pub fn Engine.factory(mut e: Engine) {
     e.keep(49)
 
     e.factory_dense()
+
+    // HELIX became a circuit model after these presets were made, and its level now moves with
+    // TIMBRE, SYMMETRY and TO AMPLITUDE as the circuit's does. Each preset whose loudness moved
+    // by more than a decibel has DOCK's levels turned to bring it back (they stop at full).
+    for slot in 0..FACTORY_SLOTS {
+        if HELIX_TRIM_DB[slot] != 0.0 {
+            let gain = spacelab.dsp.exp2(HELIX_TRIM_DB[slot] / 6.020599913279624)
+            for c in 0..6 {
+                let at = slot * NP + K_DOCK_LEVEL_1 + c
+                e.slot_params[at] = std.f64.min(1.0, e.slot_params[at] * gain)
+            }
+        }
+    }
 
     // Back to the first preset, with the selector on it.
     e.blank_slate()

@@ -1,10 +1,11 @@
-/// CB-SPMP's sine and shaped-sine oscillator, ported to Blood from
+/// CB-SPMP's sine oscillator, ported to Blood from
 /// github.com/zerosize-audio/cb-spmp (src/lib.rs, v2.2; MIT OR Apache-2.0, Zerosize Audio).
 ///
 /// What is ported: the C2 phase stencil (`C2PhaseState::step`), the Kaiser-windowed-sinc
 /// projection tables (L = 16, D = 7, fc = 0.415, beta = 12.2), the twelve-point Gauss-Legendre
-/// moment projection with its subdivided path for fast phase, the sixteen-slot output ring,
-/// `fast_sin_cycles` and the five-cell folder.
+/// moment projection, the sixteen-slot output ring and `fast_sin_cycles`. Its five-cell folder,
+/// the subdivided path for fast phase and HELIX's own fold curve were here until HELIX became a
+/// circuit model of its own (src/b259_voice.blood).
 /// Also ported: the saw path with its exact wrap times (the Bonnet antiderivative tables,
 /// `solve_citardauq`, `integrate_saw_interval`). `Saw` makes a pulse as the difference of two
 /// such saws, which is exact for a duty that holds still across a tick.
@@ -47,14 +48,12 @@ pub struct Tables {
     a_t: [f64; 128]
     gl_v: [f64; 12]
     gl_proj: [f64; 96]
-    few_v: [f64; 6]     // the same for a six-point rule, for ticks in which the wave hardly turns
-    few_proj: [f64; 48]
     bon0: [f64; 72]     // antiderivatives of P_d times 1, u, u^2 as polynomials in x = 2u - 1:
     bon1: [f64; 80]     // bonR[m * 8 + d] is the coefficient of x^m for moment d
     bon2: [f64; 88]
 }
 
-/// One oscillator: the phase stencil and two output rings (the plain sine and the shaped wave).
+/// One oscillator: the phase stencil and its output ring.
 @repr(C)
 @derive(Copy)
 pub struct Osc {
@@ -62,7 +61,6 @@ pub struct Osc {
     w_m2: f64
     w_m1: f64
     w_0: f64
-    ring_sine: [f64; 16]
     ring_wave: [f64; 16]
     last: [f64; 8]      // the phase over the tick just made, in powers of the place from its middle (-1/2..1/2)
     fm: [f64; 8]        // phase a band-limited FM input adds over the next tick, in the same powers; taken once
@@ -96,11 +94,6 @@ pub fn Osc.course(o: Osc) -> [f64; 8] {
 /// The phase polynomial `pc` at `v`, the place in the tick from its middle.
 @inline fn ph8(pc: [f64; 8], v: f64) -> f64 {
     pc[0] + v * (pc[1] + v * (pc[2] + v * (pc[3] + v * (pc[4] + v * (pc[5] + v * (pc[6] + v * pc[7]))))))
-}
-
-/// Its rate there, in cycles a tick.
-@inline fn rt8(pc: [f64; 8], v: f64) -> f64 {
-    pc[1] + v * (2.0 * pc[2] + v * (3.0 * pc[3] + v * (4.0 * pc[4] + v * (5.0 * pc[5] + v * (6.0 * pc[6] + v * 7.0 * pc[7])))))
 }
 
 /// Hand the oscillator the phase a band-limited FM input adds over its next tick (see
@@ -149,15 +142,8 @@ pub fn Osc.step(mut o: Osc, w: f64) {
     let _ = o.advance(w)
 }
 
-/// The two 2x-rate samples one tick produces.
-@derive(Copy)
-pub struct Pair {
-    sine: f64
-    wave: f64
-}
-
-pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], few_v: [0.0; 6], few_proj: [0.0; 48], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
-pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, last: [0.0; 8], fm: [0.0; 8], fm_on: 0, ring_sine: [0.0; 16], ring_wave: [0.0; 16] } }
+pub fn blank_tables() -> Tables { Tables { a_t: [0.0; 128], gl_v: [0.0; 12], gl_proj: [0.0; 96], bon0: [0.0; 72], bon1: [0.0; 80], bon2: [0.0; 88] } }
+pub fn blank_osc() -> Osc { Osc { phi_end: 0.0, w_m2: 0.0, w_m1: 0.0, w_0: 0.0, last: [0.0; 8], fm: [0.0; 8], fm_on: 0, ring_wave: [0.0; 16] } }
 
 pub fn legendre_p8(x: f64) -> [f64; 8] {
     let p0 = 1.0
@@ -223,27 +209,6 @@ pub fn bessel_i0(x: f64) -> f64 {
     std.simd.f64x2.mul(x, poly)
 }
 
-@inline fn cell_clip(u: f64) -> f64 {
-    let uc = std.f64.clamp(u, -3.0, 3.0)
-    let u2 = uc * uc
-    uc * (27.0 + u2) / (27.0 + 9.0 * u2)
-}
-
-@inline fn cell(x: f64, threshold: f64, slope: f64, weight: f64) -> f64 {
-    weight * (cell_clip(std.f64.max(x - threshold, 0.0) * slope) + cell_clip(std.f64.min(x + threshold, 0.0) * slope))
-}
-
-/// The five-cell folder, same cell table as the original.
-@inline pub fn fold(x: f64) -> f64 {
-    let acc = 0.45 * x
-        + cell(x, 1.0, 2.6, -1.85)
-        + cell(x, 2.15, 2.4, 1.75)
-        + cell(x, 3.45, 2.3, -1.70)
-        + cell(x, 4.85, 2.2, 1.65)
-        + cell(x, 6.35, 2.1, -1.60)
-    cell_clip(0.55 * acc)
-}
-
 /// Build the tables. Called once, off the audio thread.
 pub fn Tables.build(mut t: Tables) {
     let fc = 0.415
@@ -283,13 +248,6 @@ pub fn Tables.build(mut t: Tables) {
         for d in 0..8 {
             t.gl_proj[q * 8 + d] = 0.5 * GL12_WT[q] * p[d]
         }
-    }
-    let few_x: [f64; 6] = [-0.9324695142031519, -0.6612093864662645, -0.2386191860831969, 0.2386191860831969, 0.6612093864662645, 0.9324695142031519]
-    let few_w: [f64; 6] = [0.17132449237917027, 0.3607615730481387, 0.46791393457269104, 0.46791393457269104, 0.3607615730481387, 0.17132449237917027]
-    for q in 0..6 {
-        t.few_v[q] = 0.5 * few_x[q]
-        let p = legendre_p8(few_x[q])
-        for d in 0..8 { t.few_proj[q * 8 + d] = 0.5 * few_w[q] * p[d] }
     }
     // Legendre polynomials as monomials in x, then the antiderivative of P_d(x) u^r with
     // u = (x + 1) / 2, fixed to vanish at u = 0.
@@ -469,65 +427,6 @@ fn saw_moments(t: Tables, phi_start: f64, phi_mid: f64, phi_end: f64, w_mid: f64
     mu
 }
 
-/// `shape` on two sine values at once, one in each lane.
-@inline fn shape2(sv: simd<f64, 2>, drive: f64, bias: f64, comp: f64, order: f64, dc: f64) -> simd<f64, 2> {
-    let folded = std.simd.f64x2.mul(std.simd.f64x2.sub(spacelab.dsp.helix_fold2(std.simd.f64x2.add(std.simd.f64x2.mul(std.simd.f64x2.splat(drive), sv), std.simd.f64x2.splat(bias))), std.simd.f64x2.splat(dc)), std.simd.f64x2.splat(comp))
-    let thin = std.simd.f64x2.clamp(std.simd.f64x2.mul(std.simd.f64x2.mul(std.simd.f64x2.mul(folded, folded), folded), std.simd.f64x2.splat(4.0)), -1.0, 1.0)
-    std.simd.f64x2.add(folded, std.simd.f64x2.mul(std.simd.f64x2.sub(thin, folded), std.simd.f64x2.splat(order)))
-}
-
-/// The instants at which the folder's input passes a corner while the phase runs one way, from
-/// `va` to `vb` (the tick is -0.5..0.5): added to `cuts`, which holds `nc` already. The phase is
-/// the tick's cubic stencil; on a one-way arc each corner is passed at most once a cycle, and
-/// its instant is found by halving, which cannot leave the arc.
-fn arc_cuts(pc: [f64; 8], va: f64, vb: f64, drive: f64, bias: f64, mut cuts: [f64; 34], nc: u64) -> u64 {
-    let count: u64 = nc
-    let pa = ph8(pc, va)
-    let pb = ph8(pc, vb)
-    let p_lo = std.f64.min(pa, pb)
-    let p_hi = std.f64.max(pa, pb)
-    if !(p_hi - p_lo > 1.0e-12) { return count }
-    let rising = pb > pa
-    let sa = fast_sin_cycles(pa)
-    let sb = fast_sin_cycles(pb)
-    let s_hi: f64 = std.f64.max(sa, sb)
-    let s_lo: f64 = std.f64.min(sa, sb)
-    if std.f64.floor(p_hi - 0.25) != std.f64.floor(p_lo - 0.25) { s_hi = 1.0 }
-    if std.f64.floor(p_hi - 0.75) != std.f64.floor(p_lo - 0.75) { s_lo = -1.0 }
-    let x_lo = drive * s_lo + bias
-    let x_hi = drive * s_hi + bias
-    for q in 0..20 {
-        let level = if q < 10 { spacelab.dsp.HELIX_KINKS[q] } else { -spacelab.dsp.HELIX_KINKS[q - 10] }
-        if !(level > x_lo && level < x_hi) { continue }
-        let sn = (level - bias) / drive
-        if !(sn > -1.0 && sn < 1.0) { continue }
-        let alpha = std.f64.asin(sn) / (2.0 * std.f64.PI)
-        for side in 0..2 {
-            let base = if side == 0 { alpha } else { 0.5 - alpha }
-            let target: f64 = base + std.f64.ceil(p_lo - base)
-            loop {
-                if !(target < p_hi) || count >= 32 { break }
-                if target > p_lo {
-                    let lo: f64 = va
-                    let hi: f64 = vb
-                    for it in 0..40 {
-                        let v = 0.5 * (lo + hi)
-                        let ph = ph8(pc, v)
-                        if (ph < target) == rising { lo = v } else { hi = v }
-                    }
-                    let v = 0.5 * (lo + hi)
-                    if v > -0.5 + 1.0e-9 && v < 0.5 - 1.0e-9 {
-                        cuts[count] = v + 0.5
-                        count = count + 1
-                    }
-                }
-                target = target + 1.0
-            }
-        }
-    }
-    count
-}
-
 /// One 2x tick at signed frequency `w`. The pulse is +1 for the first `duty` of each cycle.
 /// Both outputs are band-limited and eight ticks late.
 pub fn Saw.tick(mut o: Saw, t: Tables, w: f64, duty: f64) -> Edges {
@@ -609,257 +508,11 @@ pub fn Osc.put(mut o: Osc, t: Tables, vals: [f64; 12]) -> f64 {
     push(mut o.ring_wave, t, mu)
 }
 
-/// The shaping HELIX applies to its sine: its own fold curve with drive and bias, the mean removed,
-/// level compensation,
-/// then a blend toward the thinner high-order curve.
-@inline fn shape(s: f64, drive: f64, bias: f64, comp: f64, order: f64, dc: f64) -> f64 {
-    let folded = (spacelab.dsp.helix_fold(drive * s + bias) - dc) * comp
-    let thin = std.f64.clamp(folded * folded * folded * 4.0, -1.0, 1.0)
-    folded + (thin - folded) * order
-}
-
-/// One 2x tick at signed frequency `w` (cycles per tick; it may pass through zero).
-/// Returns the band-limited sine and shaped wave, both eight ticks late. With `want_wave` false
-/// the shaping is skipped and the wave is silent.
-pub fn Osc.tick(mut o: Osc, t: Tables, w: f64, drive: f64, bias: f64, comp: f64, order: f64, dc: f64, want_wave: bool) -> Pair {
-    // The phase over this tick: a cubic in frequency through the last three values and the new
-    // one (a C2 stencil), plus whatever a band-limited FM input adds.
-    let fm = o.fm_on == 1
-    let reach: f64 = 0.0
-    if fm { for k in 1..8 { reach = reach + std.f64.abs(o.fm[k]) * k.to_f64() / (1u64 << (k - 1)).to_f64() } }
-    let phi_start = o.phi_end
-    let pc = o.advance(w)
-    let phi_end = ph8(pc, 0.5)
-    let w_mid = pc[1]
-
-    let rate = std.f64.abs(w_mid) + std.f64.abs(pc[2]) + reach
-    let eff = if want_wave { std.f64.max(drive, 1.0) * rate } else { rate }
-    let mu_s: [f64; 8] = [0.0; 8]
-    let mu_w: [f64; 8] = [0.0; 8]
-    // Where the fold curve has a corner the wave has one too, and a quadrature rule laid across
-    // it is wrong by the corner's size. Find the instants in this tick at which the folder's
-    // input passes a corner, on the phase polynomial itself, and integrate between them.
-    let cuts: [f64; 34] = [0.0; 34]
-    let nc: u64 = 0
-    let r_lo = rt8(pc, -0.5)
-    let r_hi = rt8(pc, 0.5)
-    if want_wave && drive > 1.0e-9 && !fm && r_lo * r_hi > 0.0 && std.f64.abs(w_mid) > 1.0e-9 && eff <= 4.0 {
-        let p_lo = std.f64.min(phi_start, phi_end)
-        let p_hi = std.f64.max(phi_start, phi_end)
-        // the sine's range over the tick: its ends, and a crest or trough if the phase passes one
-        let sa = fast_sin_cycles(phi_start)
-        let sb = fast_sin_cycles(phi_end)
-        let s_hi: f64 = std.f64.max(sa, sb)
-        let s_lo: f64 = std.f64.min(sa, sb)
-        if std.f64.floor(p_hi - 0.25) != std.f64.floor(p_lo - 0.25) { s_hi = 1.0 }
-        if std.f64.floor(p_hi - 0.75) != std.f64.floor(p_lo - 0.75) { s_lo = -1.0 }
-        let x_lo = drive * s_lo + bias
-        let x_hi = drive * s_hi + bias
-        for q in 0..20 {
-            let level = if q < 10 { spacelab.dsp.HELIX_KINKS[q] } else { -spacelab.dsp.HELIX_KINKS[q - 10] }
-            if !(level > x_lo && level < x_hi) { continue }
-            let sn = (level - bias) / drive
-            if !(sn > -1.0 && sn < 1.0) { continue }
-            let alpha = std.f64.asin(sn) / (2.0 * std.f64.PI)
-            for side in 0..2 {
-                let base = if side == 0 { alpha } else { 0.5 - alpha }
-                let target: f64 = base + std.f64.ceil(p_lo - base)
-                loop {
-                    if !(target < p_hi) || nc >= 32 { break }
-                    if target > p_lo {
-                        // Newton on the cubic phase, from the straight-line guess
-                        let v: f64 = (target - pc[0]) / w_mid
-                        for it in 0..4 {
-                            let ph = ph8(pc, v)
-                            let dr = rt8(pc, v)
-                            v = std.f64.clamp(v - (ph - target) / dr, -0.5, 0.5)
-                        }
-                        if v > -0.5 + 1.0e-9 && v < 0.5 - 1.0e-9 {
-                            cuts[nc] = v + 0.5
-                            nc = nc + 1
-                        }
-                    }
-                    target = target + 1.0
-                }
-            }
-        }
-    }
-    if want_wave && drive > 1.0e-9 && (fm || !(r_lo * r_hi > 0.0)) && eff <= 4.0 && rate > 1.0e-9 {
-        // The phase turns round inside this tick (through-zero FM). Between its turning points
-        // it runs one way: find them on the stencil's rate, a cubic, by sign over sixteen equal
-        // parts and halving, then the corners on each one-way arc. A turning point is an edge
-        // of the integration too.
-        let from: f64 = -0.5
-        let r_from: f64 = r_lo
-        for i in 1..17 {
-            let to = -0.5 + i.to_f64() / 16.0
-            let r_to = rt8(pc, to)
-            if r_from * r_to < 0.0 {
-                let lo: f64 = to - 1.0 / 16.0
-                let hi: f64 = to
-                for it in 0..40 {
-                    let v = 0.5 * (lo + hi)
-                    let r = rt8(pc, v)
-                    if (r < 0.0) == (r_from < 0.0) { lo = v } else { hi = v }
-                }
-                let turn = 0.5 * (lo + hi)
-                nc = arc_cuts(pc, from, turn, drive, bias, mut cuts, nc)
-                if nc < 32 && turn > -0.5 + 1.0e-9 && turn < 0.5 - 1.0e-9 {
-                    cuts[nc] = turn + 0.5
-                    nc = nc + 1
-                }
-                from = turn
-            }
-            r_from = if r_to == 0.0 { r_from } else { r_to }
-        }
-        nc = arc_cuts(pc, from, 0.5, drive, bias, mut cuts, nc)
-    }
-    if nc > 0 {
-        // the tick's own equal parts, and the corners, in order
-        let n_sub = if eff <= 1.15 { 1 } else { std.num.clamp(std.f64.ceil(eff * 0.85).to_u64(), 2, 32) }
-        let edges: [f64; 68] = [0.0; 68]
-        let ne: u64 = 0
-        for i in 0..(n_sub + 1) {
-            edges[ne] = i.to_f64() / n_sub.to_f64()
-            ne = ne + 1
-        }
-        for i in 0..nc {
-            edges[ne] = cuts[i]
-            ne = ne + 1
-        }
-        for i in 1..ne {
-            let val = edges[i]
-            let j: u64 = i
-            loop {
-                if j == 0 || !(edges[j - 1] > val) { break }
-                edges[j] = edges[j - 1]
-                j = j - 1
-            }
-            edges[j] = val
-        }
-        for part in 0..(ne - 1) {
-            let ua = edges[part]
-            let len = edges[part + 1] - ua
-            if len <= 1.0e-12 { continue }
-            for q in 0..12 {
-                let u = ua + (t.gl_v[q] + 0.5) * len
-                let v = u - 0.5
-                let phi = ph8(pc, v)
-                let s = fast_sin_cycles(phi)
-                let f = shape(s, drive, bias, comp, order, dc)
-                let wq = t.gl_proj[q * 8] * len
-                let leg = legendre_p8(2.0 * u - 1.0)
-                for d in 0..8 {
-                    mu_s[d] += wq * leg[d] * s
-                    mu_w[d] += wq * leg[d] * f
-                }
-            }
-        }
-    } else if eff <= 0.06 {
-        // The wave turns through less than a sixteenth of a cycle in this tick: six points
-        // carry everything the eight moments can hold.
-        // the eight moments of each wave are gathered two lanes at a time
-        let s0 = std.simd.f64x2.load_slice(mu_s, 0)
-        let s1 = std.simd.f64x2.load_slice(mu_s, 2)
-        let s2 = std.simd.f64x2.load_slice(mu_s, 4)
-        let s3 = std.simd.f64x2.load_slice(mu_s, 6)
-        let f0 = std.simd.f64x2.load_slice(mu_w, 0)
-        let f1 = std.simd.f64x2.load_slice(mu_w, 2)
-        let f2 = std.simd.f64x2.load_slice(mu_w, 4)
-        let f3 = std.simd.f64x2.load_slice(mu_w, 6)
-        // the sine and the folder are worked at two quadrature points at a time
-        for pair in 0..3 {
-            let va = t.few_v[2 * pair]
-            let vb = t.few_v[2 * pair + 1]
-            let sines = fast_sin_cycles2(ph8(pc, va), ph8(pc, vb))
-            let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
-            for lane in 0..2 {
-                let q = 2 * pair + lane
-                let sv = std.simd.f64x2.splat(std.simd.f64x2.lane(sines, lane))
-                let fv = std.simd.f64x2.splat(std.simd.f64x2.lane(waves, lane))
-                let p0 = std.simd.f64x2.load_slice(t.few_proj, q * 8)
-                let p1 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 2)
-                let p2 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 4)
-                let p3 = std.simd.f64x2.load_slice(t.few_proj, q * 8 + 6)
-                s0 = spacelab.cbspmp.madd(p0, sv, s0)
-                s1 = spacelab.cbspmp.madd(p1, sv, s1)
-                s2 = spacelab.cbspmp.madd(p2, sv, s2)
-                s3 = spacelab.cbspmp.madd(p3, sv, s3)
-                f0 = spacelab.cbspmp.madd(p0, fv, f0)
-                f1 = spacelab.cbspmp.madd(p1, fv, f1)
-                f2 = spacelab.cbspmp.madd(p2, fv, f2)
-                f3 = spacelab.cbspmp.madd(p3, fv, f3)
-            }
-        }
-        std.simd.f64x2.store_slice(s0, mut mu_s, 0)
-        std.simd.f64x2.store_slice(s1, mut mu_s, 2)
-        std.simd.f64x2.store_slice(s2, mut mu_s, 4)
-        std.simd.f64x2.store_slice(s3, mut mu_s, 6)
-        std.simd.f64x2.store_slice(f0, mut mu_w, 0)
-        std.simd.f64x2.store_slice(f1, mut mu_w, 2)
-        std.simd.f64x2.store_slice(f2, mut mu_w, 4)
-        std.simd.f64x2.store_slice(f3, mut mu_w, 6)
-    } else if eff <= 1.15 {
-        // the eight moments of each wave are gathered two lanes at a time
-        let s0 = std.simd.f64x2.load_slice(mu_s, 0)
-        let s1 = std.simd.f64x2.load_slice(mu_s, 2)
-        let s2 = std.simd.f64x2.load_slice(mu_s, 4)
-        let s3 = std.simd.f64x2.load_slice(mu_s, 6)
-        let f0 = std.simd.f64x2.load_slice(mu_w, 0)
-        let f1 = std.simd.f64x2.load_slice(mu_w, 2)
-        let f2 = std.simd.f64x2.load_slice(mu_w, 4)
-        let f3 = std.simd.f64x2.load_slice(mu_w, 6)
-        // the sine and the folder are worked at two quadrature points at a time
-        for pair in 0..6 {
-            let va = t.gl_v[2 * pair]
-            let vb = t.gl_v[2 * pair + 1]
-            let sines = fast_sin_cycles2(ph8(pc, va), ph8(pc, vb))
-            let waves = if want_wave { shape2(sines, drive, bias, comp, order, dc) } else { std.simd.f64x2.splat(0.0) }
-            for lane in 0..2 {
-                let q = 2 * pair + lane
-                let sv = std.simd.f64x2.splat(std.simd.f64x2.lane(sines, lane))
-                let fv = std.simd.f64x2.splat(std.simd.f64x2.lane(waves, lane))
-                let p0 = std.simd.f64x2.load_slice(t.gl_proj, q * 8)
-                let p1 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 2)
-                let p2 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 4)
-                let p3 = std.simd.f64x2.load_slice(t.gl_proj, q * 8 + 6)
-                s0 = spacelab.cbspmp.madd(p0, sv, s0)
-                s1 = spacelab.cbspmp.madd(p1, sv, s1)
-                s2 = spacelab.cbspmp.madd(p2, sv, s2)
-                s3 = spacelab.cbspmp.madd(p3, sv, s3)
-                f0 = spacelab.cbspmp.madd(p0, fv, f0)
-                f1 = spacelab.cbspmp.madd(p1, fv, f1)
-                f2 = spacelab.cbspmp.madd(p2, fv, f2)
-                f3 = spacelab.cbspmp.madd(p3, fv, f3)
-            }
-        }
-        std.simd.f64x2.store_slice(s0, mut mu_s, 0)
-        std.simd.f64x2.store_slice(s1, mut mu_s, 2)
-        std.simd.f64x2.store_slice(s2, mut mu_s, 4)
-        std.simd.f64x2.store_slice(s3, mut mu_s, 6)
-        std.simd.f64x2.store_slice(f0, mut mu_w, 0)
-        std.simd.f64x2.store_slice(f1, mut mu_w, 2)
-        std.simd.f64x2.store_slice(f2, mut mu_w, 4)
-        std.simd.f64x2.store_slice(f3, mut mu_w, 6)
-    } else {
-        let n_sub = std.num.clamp(std.f64.ceil(eff * 0.85).to_u64(), 2, 32)
-        let inv_n = 1.0 / n_sub.to_f64()
-        for sub in 0..n_sub {
-            let u_base = sub.to_f64() * inv_n
-            for q in 0..12 {
-                let u = u_base + (t.gl_v[q] + 0.5) * inv_n
-                let v = u - 0.5
-                let phi = ph8(pc, v)
-                let s = fast_sin_cycles(phi)
-                let f = if want_wave { shape(s, drive, bias, comp, order, dc) } else { 0.0 }
-                let wq = t.gl_proj[q * 8] * inv_n
-                let leg = legendre_p8(2.0 * u - 1.0)
-                for d in 0..8 {
-                    mu_s[d] += wq * leg[d] * s
-                    mu_w[d] += wq * leg[d] * f
-                }
-            }
-        }
-    }
-    Pair { sine: push(mut o.ring_sine, t, mu_s), wave: push(mut o.ring_wave, t, mu_w) }
+/// One 2x tick of a plain sine at signed frequency `w` (cycles per tick; it may pass through
+/// zero): band-limited, eight ticks late.
+pub fn Osc.tick(mut o: Osc, t: Tables, w: f64) -> f64 {
+    let at = o.phases(t, w)
+    let vals: [f64; 12] = [0.0; 12]
+    for q in 0..12 { vals[q] = fast_sin_cycles(at[q]) }
+    o.put(t, vals)
 }

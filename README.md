@@ -25,7 +25,7 @@ own. Buchla and Skylab are trademarks of their owner.
 
 | Module | What it is |
 |---|---|
-| HELIX | Complex oscillator: principal and modulation oscillators, wave folder, FM, AM, sync |
+| HELIX | Complex oscillator: a circuit model of the Buchla 259's principal oscillator (folder, harmonics path, linear FM, AM) and a modulation oscillator with sync |
 | PRISM | Waveshaping oscillator: a sine through two shaping tables, with morph, warp and a modulation oscillator |
 | FLUX | Random voltages, noise, sample and hold, slew |
 | SIDEBAND | Frequency shifter and balanced modulator |
@@ -88,13 +88,15 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   it off, or set a gate's MODE to its plain-gain position, for no filtering.
 - From a code review of 24 December 2026, the points that held up:
   - A synced modulation oscillator (HELIX, PRISM) is led by the main oscillator's phase as it
-    truly ran over its tick, the stencil's own polynomial, not by a straight line between
-    where it stood. The lead is still one tick old: the main oscillator's frequency can depend
-    on the modulator within the same tick. Its effect on the sound has not been measured.
-  - The folded wave's corners are found in ticks where the phase turns round (through-zero
-    FM), on each one-way arc. A test at full fold with the frequency swinging to three times
-    the carrier either way puts what lands between the harmonics 104 dB down; it was 89 dB
-    down.
+    truly ran over its tick, not by a straight line between where it stood: PRISM's by the
+    stencil's own polynomial, HELIX's (since 28 December 2026) by the cubic through the
+    phase and its speed at the tick's two ends. The lead is still one tick old: the main
+    oscillator's frequency can depend on the modulator within the same tick. Its effect on
+    the sound has not been measured.
+  - The folded wave's corners were found in ticks where the phase turns round (through-zero
+    FM), on each one-way arc: 104 dB down between the harmonics, from 89 dB. That oscillator
+    and its test went on 28 December 2026 with HELIX's rewrite; the new one ends a step at
+    every corner whatever the phase does.
   - The output limiter works before the decimator, and FLUX's filters end in a soft knee in
     place of a hard stop at 10 V. Not measured.
   Not taken up: delaying HELIX's main wave to line up with its modulator (a fixed 83 µs
@@ -108,14 +110,14 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     so a preset that used either output sounds different.
   - HELIX's and PRISM's modulation oscillators run their phase on the same cubic stencil as
     the main oscillators, in place of a straight line of frequency from tick to tick. A test
-    with a folded wave under through-zero FM shows what that is worth: on the straight line
+    with a folded wave under through-zero FM showed what that is worth: on the straight line
     the modulation itself is rebuilt 66 dB clean, on the stencil 104 dB.
-  - The same test settled the main oscillators' move to the exact-event path: HELIX's folded
-    wave was written as a shape on that path (`cbexact.folded`) and compared with the moment
-    path on the same phase. Both reach 104 dB; the stencil sets the limit, not the
-    projection. The move would cost time and buy nothing that test can show, so the main
-    oscillators stay where they are, and the coupled solver, which needs them on that path,
-    stays unused. Ticks with an effective rate above four were not compared.
+  - The same test settled, at the time, the main oscillators' move to the exact-event path:
+    HELIX's folded wave was written as a shape on that path (`cbexact.folded`) and compared
+    with the moment path on the same phase. Both reached 104 dB; the stencil set the limit,
+    not the projection. That shape and its test were removed on 28 December 2026 with the
+    fold curve they were built on; PRISM's main oscillator stays where it is, and the coupled
+    solver stays unused.
   - Band-limiting what feeds SIDEBAND's multiplier turned out not to be needed, by
     arithmetic: the product is made at the doubled rate (96 kHz at a 48 kHz host), and the
     decimator removes everything from 28 kHz up. A product folds below 28 kHz only when the
@@ -148,15 +150,101 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   while audio runs.
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
   spec closely; the others are simpler than the spec in places (below).
-- HELIX's principal oscillator is a Blood port of the sine and shaped-sine path of
-  [CB-SPMP](https://github.com/zerosize-audio/cb-spmp): the folded wave is projected onto the
-  band, and the instants at which the folder's input passes a corner of the fold curve are
-  found on the phase polynomial and integrated between. At 3.5 kHz and full fold, what folds
-  back between the harmonics is 146 dB below the strongest harmonic (55 dB with the corners
-  ignored). Through a whole voice at 110 Hz the render check finds nothing between the
-  harmonics above 106 dB down. The fold curve itself is fitted to the spectrum targets in
-  `docs/module-specs.md`, within 1.7 dB RMS; the recordings behind them were not clean. In
-  their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
+- HELIX's principal oscillator is a circuit model of the Buchla 259's (since 28 December
+  2026; before that it was CB-SPMP's sine through a fold curve fitted to recordings of a
+  261e, which is a different module). `src/b259.blood` is the circuit with no time in it and
+  `src/b259_voice.blood` steps its poles inside the tick.
+  - **Where it comes from.** Buchla's drawings B2590-1 to -4 of 1977-78
+    (<https://synthfool.com/docs/Buchla/Buchla_200/259A/>; linked, not copied here); the
+    folder's equations and output filter from Esqueda, Pöntynen, Parker and Bilbao, "Virtual
+    analog Buchla 259 wavefolder", DAFx-17
+    (<https://www.dafx17.eca.ed.ac.uk/papers/DAFx17_paper_82.pdf>); and harmonics measured
+    from recordings of one real 259 (REwire, 2007,
+    <https://www.matrixsynth.com/2007/11/259-vs-261e-audio-comparisons.html>). The recordings
+    state no licence: no audio is in this repository, only the measured numbers
+    (`tools/real259_harmonics.json`). `tools/b259_reference.py` is the same model in Python,
+    slow and offline, and the oracle for the tests.
+  - **What is in it.** The five-cell folder, piecewise linear, its weights from the paper's
+    resistors; the amplifier before it with a JFET whose conductance TIMBRE sets, clipping at
+    its ±5.9 V rails; an offset through the same JFET from SYMMETRY; the folder's 1.33 kHz
+    filter with the treble that passes round it; the 10 µF coupling and the ±5.1 V limiter;
+    the harmonics path (the triangle through a dead zone into a saw an octave up, mirrored
+    into an M wave by SYMMETRY, faded in from the sine by TIMBRE through a vactrol); HIGH
+    ORDER as two vactrols mixing the folder and the harmonics path; a balanced modulator for
+    AM; the output stage's 10.26 kHz pole. The core leans (its triangle rises faster than it
+    falls at low pitches) and the sine carries about 5% of second harmonic, as that unit's
+    did. FM is linear and stops at zero, as a 259's does: `HELIX_STOPS_AT_ZERO` in
+    `src/b259_voice.blood` is the one constant that would let it run through zero.
+  - **How it is solved.** Four Runge-Kutta steps of order four a tick. A step ends early
+    wherever the right-hand side has a corner or a jump (the core turns round, the folder's
+    input passes a corner or a rail, the limiter, the frequency reaches zero, the modulation
+    wave jumps), found on the cubic through the step's ends, and the next begins on the other
+    side. Each step's output is kept as that cubic and integrated exactly against the Legendre
+    polynomials for the projector, which is the only place the signal is sampled. There is no
+    level compensation and no table of means: the level moves with TIMBRE as the circuit's
+    does, and the offset that shifts with it is heard under audio-rate modulation.
+  - **Where each number comes from.** In the source every constant carries a tag: [D] read or
+    derived from the drawings, [P] published, [M] measured on the real unit, [C] still a
+    guess. The [M] and [C] ones are named constants in two blocks at the top of
+    `src/b259.blood` and nowhere else. Measured: the lean, the sine's second harmonic, the
+    7.8 V the amplifier is asked for at full TIMBRE, its 5.9 V rail, the distortion of a
+    half-open JFET, the 0.53 of the treble that passes round the folder, the fifth of the sine
+    left at full TIMBRE, and the harmonics path's sign. Guessed: where TIMBRE starts to open
+    the JFET (0.10), the dead zone's diodes, the vactrols' law and their 3 ms up and 35 ms
+    down, the index vactrols' 8 mA, the FM depth at full INDEX (5 times the pitch) and the
+    20 Hz of the FM's coupling.
+  - **Measured against the reference** (`python3 tools/b259_accept.py`): over its 24
+    settings at 110 Hz every harmonic within 40 dB of the strongest is within 0.045 dB and
+    within 50 dB within 0.097 dB (the reference keeps the folder's slopes to six digits; with
+    its slopes the two agree to 0.006 dB). Between the harmonics below 20 kHz, full fold, saw
+    and M wave are 158, 148 and 148 dB down at 1.3 kHz and 145, 136 and 135 dB at 3.5 kHz.
+    With TIMBRE swung by 0.35 at 82, 440 and 1760 Hz the voice stays 57, 56 and 56 dB within
+    the reference. Through a whole voice at 440 Hz the render check finds nothing between the
+    harmonics above 115 dB down (106 dB before).
+  - **What is still open.** The recordings cover one unit, in 320 kbps MP3, through another
+    maker's gate and a recorder that saturates; that chain was measured on a plain sine from
+    the same session and taken out. Settled by them: the folder, its drive, rail, offset and
+    filter, the saw and M waves, the fades and the polarity. Not settled: FM depth, INDEX and
+    the vactrols' speed (the one FM recording is played too freely to measure); the knob laws
+    (nobody noted knob positions); high notes (at 600 Hz the model misses by 3 to 6 dB a
+    harmonic); the level between the folder and harmonics paths (within about 2 dB). At
+    TIMBRE 0 the recorded sine leans less than the model's. The lean, the second harmonic and
+    the 7.8 V belong to that unit. Three resistor readings from the hand-written scans have
+    not been checked against the drawings here (R201A as 200k, R120 as 20k, R125 and R126 as
+    2.49k and 10.1k).
+  - **TO AMP is loud.** As the reference has it, the balanced modulator comes in beside the
+    straight path with a gain of 5.25: with INDEX up, MAIN WAVE is 5 to 8 dB louder than with
+    TO AMP off (4.4 against 2.5 V rms at TIMBRE 0, 6.4 against 3.7 at full, modulator a
+    triangle in its audio range), and a preset that held it rose by 13 to 15 dB against the
+    old HELIX, where TO AMP made it quieter. It is wired as the reference gives it and has
+    not been checked against the drawings.
+  - **In the engine.** MAIN WAVE is the circuit's FINAL in volts: 2.5 V rms at TIMBRE 0.
+    MAIN SINE is its 2.5 V sine doubled to SpaceLab's 5 V. Both are sixteen ticks late (they
+    were eight). MAIN FM reaches the oscillator as a straight line across each tick and no
+    longer through the band-limited sampled input, so it is no longer eight ticks late.
+    TIMBRE and SYMMETRY reach the circuit within the tick; HIGH ORDER and INDEX go through
+    vactrols. The modulation oscillator's SHAPE is a triangle at 0, a square at a half and a
+    saw at 1, fading between (it was sine, square, narrow pulse), and the wave it chooses,
+    0 to 5 V, is what bends the pitch, the timbre and the amplitude: with its corners and
+    jumps at their true instants inside the tick, not as one value a tick. At the WAVE jack
+    the triangle measures 4.04 V with its third harmonic 19.6 dB down and its second 43 dB,
+    the square 6.37 V with the third 9.5 dB down, the saw 3.19 V with the second 6.0 and the
+    third 9.5 dB down.
+  - **Presets.** Every preset with HELIX in it sounds different: the fold has other
+    harmonics, FM is now a share of the pitch and stops at zero where it was proportional to
+    the modulator's frequency and ran through zero, and SHAPE gives other waves. Thirty-seven
+    presets whose loudness moved by more than a decibel have DOCK's levels turned to bring
+    them back (`HELIX_TRIM_DB` in `src/presets.blood`; `python3 tools/b259_accept.py
+    --presets` measures all hundred against `tools/helix_levels_before.json`). All are within
+    1.5 dB of what they were except GROWL (slot 6), 2.2 dB quieter with its level at
+    full. Their voicing has not been gone over by ear.
+  - **What it costs.** On the build machine (an Intel Xeon at 2.3 GHz), HELIX's part of a
+    tick went from 0.32 to 1.22 microseconds a voice, and four voices of the starting patch
+    from 23% to 58% of real time. It has not been timed on Apple Silicon since the rewrite,
+    so the speed figures under "Not done" below are those of the old oscillator. A step waits
+    on the one before it, so two voices in the two lanes of a vector would cost little more
+    than one; that is not done.
+  In their audio ranges the modulation oscillators of HELIX and PRISM run on CB-SPMP's exact
   projection core.
 - PRISM follows the spec: an exact-phase sine, scaled by WARP, goes through two shaping tables
   side by side and MORPH fades between them. The tables are SpaceLab's own, made from Chebyshev
@@ -266,16 +354,15 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   Likewise CB-SPMP's exact projection core (`src/cbexact.blood`): phase polynomials, events
   located on them, saw, triangle, pulse with a width and gain that move inside the tick, sine,
   and hard sync inside the tick, all as moments for the same projector. HELIX's and PRISM's
-  modulation oscillators run on it in their audio ranges: exact triangle, saw, square and a
-  pulse whose width moves inside the tick, synced to the main oscillator at the instant it
-  wraps. The main oscillators and APERTURE still use the earlier paths. With HELIX's SHAPE off
-  zero and SYNC on, the exact path costs noticeably more than the default patch the speed
-  figure below is measured on.
+  modulation oscillators run on it in their audio ranges: exact triangle, saw and square,
+  synced to the main oscillator at the instant it wraps. PRISM's main oscillator and APERTURE
+  still use the earlier paths. HELIX's wave is projected for its WAVE and CV jacks only while
+  a cable is in one of them, and with INDEX at zero and no such cable only its phase is kept
+  running.
   The softened square edge the spec measured is not modelled.
 - The four voices as lanes of one, and the patch routing in lanes. SIMD (`std.simd.f64x2`:
   NEON on Apple Silicon, SSE2 on x86-64) is used inside a voice and in the output stage, two
-  lanes at a time: the sine and the folder at pairs of HELIX's quadrature points and its
-  gathering of moments; PRISM's sine, table shaping and scan banks at pairs of points; the
+  lanes at a time: PRISM's sine, table shaping and scan banks at pairs of points; the
   projection of a smooth stretch of wave; the moment ring's weighted sum; the `tanh` at the
   four nodes of the gate filter's step; FLUX's two filters; SIDEBAND's two all-pass chains and
   its quadrature pair of sines; ARC's envelope moves, generators in pairs; DOCK's left and
@@ -323,8 +410,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
     test). Ramp curvature, pitch drift and the sub-octave outputs are not ported: there is
     no jack for a sub-octave, and drift would pull a ratio off.
   - *Sampled input* (`src/cbinput.blood`; `tools/input_tables.py` makes its tables). A
-    cable into an FM jack of HELIX or PRISM (main or modulation oscillator, audio ranges)
-    is rebuilt between its tick values as a band-limited signal, a Kaiser-windowed sinc of
+    cable into an FM jack of PRISM (main or modulation oscillator) or of HELIX's modulation
+    oscillator, in the audio ranges, is rebuilt between its tick values as a band-limited signal, a Kaiser-windowed sinc of
     half-width eight ticks, and reaches the oscillator as phase: the tick's phase is now one
     polynomial of degree seven, the stencil plus the input. A 15 kHz sine is rebuilt to
     1.4e-7. The jack runs eight ticks late for it (83 microseconds at 48 kHz). **Measured
@@ -398,7 +485,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/plugin.blood` | Every CLAP callback: factory, lifecycle, process, ports, parameters, state, extensions |
 | `src/engine.blood` | The voice engine: ten modules, cable list, four voices |
 | `src/presets.blood` | The hundred factory presets |
-| `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core |
+| `src/cbspmp.blood` | Port of CB-SPMP's sine oscillator core: the phase stencil, the moment projection and the saw |
 | `src/exco.blood` | Scalar port of EXCO: circuit, collocation step, pole kinds and mixes, excitation with exact edges, projector |
 | `src/exco_check.blood` | Scalar port of EXCO's power series and per-step error bound |
 | `src/exco_stage.blood` | Port of EXCO's saturating VCA as a stage behind the filter, and of its half-band filter |
@@ -409,8 +496,8 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbbank.blood` | Port of CB-SPMP's voice bank: clock, events, waveforms in Legendre moments, folder, hard sync, output stream |
 | `src/cbnetwork.blood` | Port of CB-SPMP's solver for oscillator networks given as a function, and its group of four |
 | `src/cbcores.blood` | Port of the rest of CB-SPMP's analog layer: waveforms from a core, shaper series, drift, the cores of a group |
-| `src/b259.blood` | The static circuit of the Buchla 259's principal oscillator, for HELIX's rewrite; no module uses it yet |
-| `src/b259_voice.blood` | That circuit in time: its poles stepped inside the tick with a step ended at every corner and jump, and the output projected exactly; no module uses it yet |
+| `src/b259.blood` | HELIX's principal oscillator, the static circuit of the Buchla 259's: folder, drive, harmonics path, mix, AM, with every measured or guessed value named |
+| `src/b259_voice.blood` | That circuit in time: its poles stepped inside the tick with a step ended at every corner and jump, and the output projected exactly |
 | `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
@@ -422,7 +509,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
 | `tools/assemble_lit.py`, `tools/assemble_unlit.py` | Put the renders together into `assets/`: the path-traced pictures the window shows, and the unlit ones for live shading |
 | `tools/b259_reference.py`, `tools/real259_harmonics.json` | The reference model of the Buchla 259's principal oscillator in Python, the oracle for `src/b259_tests.blood`, and the harmonics measured from recordings of a real one |
-| `tools/b259_accept.py` | Measures `src/b259_voice.blood` against the reference: harmonics, what lies between them, TIMBRE at audio rate, and what a tick costs; `--fixture` writes `src/b259_golden_tests.blood` |
+| `tools/b259_accept.py` | Measures `src/b259_voice.blood` against the reference: harmonics, what lies between them, TIMBRE at audio rate, and what a tick costs; `--presets` weighs the factory presets against `tools/helix_levels_before.json`, `--am` HELIX's level with TO AMP on, `--fixture` writes `src/b259_golden_tests.blood` |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
 | `host/` | Test host and render checks (not shipped) |
 | `scripts/` | Build, packaging and code generation |

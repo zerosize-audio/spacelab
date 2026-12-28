@@ -172,12 +172,23 @@ fn antiderivatives(odd: [f64; 20], x: f64, mut q: [f64; 64]) {
     }
 }
 
+/// The poles and the vactrols' times for another tick rate. Nothing else on the board depends
+/// on it.
+pub fn Board.set_rate(mut b: Board, rate: f64) {
+    b.rate = rate
+    b.ka = 2.0 * std.f64.PI * POLE_AMP_HZ / rate
+    b.kf = 2.0 * std.f64.PI * POLE_FOLD_HZ / rate
+    b.kc = 2.0 * std.f64.PI * POLE_COUPLING_HZ / rate
+    b.kfm = 2.0 * std.f64.PI * FM_COUPLING_HZ / rate
+    b.up = 1.0 - std.f64.exp(-1.0 / (VACTROL_UP_S * rate))
+    b.down = 1.0 - std.f64.exp(-1.0 / (VACTROL_DOWN_S * rate))
+}
+
 pub fn board(rate: f64) -> Board {
     let b = Board { dz: dead_zone(), edge: [0.0; 12], piece: [0.0; 13], lift: [0.0; 13], rate: rate,
-        ka: 2.0 * std.f64.PI * POLE_AMP_HZ / rate, kf: 2.0 * std.f64.PI * POLE_FOLD_HZ / rate,
-        kc: 2.0 * std.f64.PI * POLE_COUPLING_HZ / rate, kfm: 2.0 * std.f64.PI * FM_COUPLING_HZ / rate,
-        up: 1.0 - std.f64.exp(-1.0 / (VACTROL_UP_S * rate)), down: 1.0 - std.f64.exp(-1.0 / (VACTROL_DOWN_S * rate)),
+        ka: 0.0, kf: 0.0, kc: 0.0, kfm: 0.0, up: 0.0, down: 0.0,
         index_full: vactrol(INDEX_MA), odd: [0.0; 20], grid: [0.0; 320] }
+    b.set_rate(rate)
     b.edge[0] = -RAIL
     b.edge[11] = RAIL
     for k in 0..5u64 {
@@ -463,25 +474,28 @@ pub fn first_rise(f0: f64, d0: f64, f1: f64, d1: f64) -> f64 {
     2.0
 }
 
-/// The modulation wave over one tick: from `start` to `end` in straight lines, with up to four
-/// jumps. Jump k is at `at[k]`, 0 to 1 and rising; the wave arrives there at `before[k]` and
-/// leaves at `after[k]`.
+/// The modulation wave over one tick: from `start` to `end` in straight lines, with up to eight
+/// corners or jumps. Number k is at `at[k]`, 0 to 1 and rising; the wave arrives there at
+/// `before[k]` and leaves at `after[k]`.
 @repr(C)
 @derive(Copy)
 pub struct Wave {
     start: f64
     end: f64
     n: u64
-    at: [f64; 4]
-    before: [f64; 4]
-    after: [f64; 4]
+    at: [f64; 8]
+    before: [f64; 8]
+    after: [f64; 8]
 }
 
+/// The most corners and jumps a `Wave` holds.
+pub const WAVE_MOST: u64 = 8
+
 /// A modulation wave that stands at `m` volts.
-pub fn steady(m: f64) -> Wave { Wave { start: m, end: m, n: 0, at: [0.0; 4], before: [0.0; 4], after: [0.0; 4] } }
+pub fn steady(m: f64) -> Wave { Wave { start: m, end: m, n: 0, at: [0.0; 8], before: [0.0; 8], after: [0.0; 8] } }
 
 /// A modulation wave that runs straight from `a` to `b` volts over the tick.
-pub fn line(a: f64, b: f64) -> Wave { Wave { start: a, end: b, n: 0, at: [0.0; 4], before: [0.0; 4], after: [0.0; 4] } }
+pub fn line(a: f64, b: f64) -> Wave { Wave { start: a, end: b, n: 0, at: [0.0; 8], before: [0.0; 8], after: [0.0; 8] } }
 
 /// One tick's controls, as they stand at the tick's end. Those that may move at audio rate (the
 /// pitch, TIMBRE, SYMMETRY and the FM jack) run in a straight line from the last tick's value.
@@ -535,6 +549,10 @@ pub struct Voice {
     live: bool
     fin_ring: spacelab.exco.Ring
     sine_ring: spacelab.exco.Ring
+    phase_was: f64          // the phase at the start of the last tick,
+    turned: f64             // how far it went in it, cycles,
+    speed_was: f64          // and how fast it went at its start and at its end, cycles a tick
+    speed: f64
     steps: u64              // steps the last tick took
     events: u64             // corners and jumps it met
     hurried: u64            // ticks that ran out of steps
@@ -545,7 +563,7 @@ pub fn voice() -> Voice {
         slow: Slow { d: 0.5, climb: 4.0, drop: -4.0, node: 1.0 / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND), gi: 0.0, cs: 1.0, ch: 0.0, ay: ORDER_GAIN, ah: 0.0, share: 0.0, depth: 0.0, low: false },
         last: Jacks { w: 0.0, t: 0.0, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 },
         led_index: 0.0, led_fold: 0.0, led_harm: 0.0, te_slow: 0.0, te: 0.0, held: [-1.0; 6], slow_w: -1.0, was: [-1.0; 4], gave: [0.0; 4], live: false,
-        fin_ring: spacelab.exco.ring(), sine_ring: spacelab.exco.ring(), steps: 0, events: 0, hurried: 0 }
+        fin_ring: spacelab.exco.ring(), sine_ring: spacelab.exco.ring(), phase_was: 0.0, turned: 0.0, speed_was: 0.0, speed: 0.0, steps: 0, events: 0, hurried: 0 }
 }
 
 /// Start again at `phase`, with every pole at rest; the next tick takes its controls as settled.
@@ -661,6 +679,14 @@ struct Ends {
         m: ma + mr * (t - ta), tr: to.t - from.t, sr: to.s - from.s, fmr: to.fm - from.fm, mr: mr }
 }
 
+/// The phase over the last tick, for an oscillator synced to this one: the cubic through where
+/// it began and ended and how fast it went there, in powers of the place in the tick. It starts
+/// from the wrapped phase and passes a whole number where the core wrapped.
+pub fn Voice.course(v: Voice) -> [f64; 8] {
+    let dy = v.turned
+    [v.phase_was, v.speed_was, 3.0 * dy - 2.0 * v.speed_was - v.speed, -2.0 * dy + v.speed_was + v.speed, 0.0, 0.0, 0.0, 0.0]
+}
+
 /// One tick. `wave` is the modulation oscillator's wave over it, 0 to 5 V.
 pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out {
     let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave.end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
@@ -705,9 +731,13 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
     let fin_now: f64 = 0.0
     let sine_now: f64 = 0.0
 
+    let turned: f64 = 0.0
+    let speed_was: f64 = 0.0
+    v.phase_was = st.phi
+
     let t: f64 = 0.0
     let place: u64 = 0                  // where `t` is in `b.grid`, or STEPS + 1 when it is on no step's end
-    let jumps = if wave.n < 4 { wave.n } else { 4 }
+    let jumps = if wave.n < WAVE_MOST { wave.n } else { WAVE_MOST }
     for stretch in 0..(jumps + 1) {
         let ta = if stretch == 0 { 0.0 } else { std.f64.clamp(wave.at[stretch - 1], t, 1.0) }
         let tb = if stretch == jumps { 1.0 } else { std.f64.clamp(wave.at[stretch], ta, 1.0) }
@@ -717,6 +747,7 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         let still = j0.t == j1.t && j0.s == j1.s && ma == mb
         let f0 = feed(slow, jacks_at(j0, j1, t, ta, tb, ma, mb))
         let e0 = eval(b, slow, st, rg, f0, true)
+        if stretch == 0 { speed_was = e0.rate.phi }
         loop {
             if t >= tb { break }
             // to the next step's end, or the stretch's
@@ -807,6 +838,7 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
                 place = goal_place
                 if place > STEPS { antiderivatives(b.odd, 2.0 * t - 1.0, mut here) }
             }
+            turned = turned + (st1.phi - st.phi)
             st = st1
             f0 = far
 
@@ -857,6 +889,7 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
         }
         fin_now = e0.fin
         sine_now = e0.sine
+        v.speed = e0.rate.phi
         v.te = f0.te
     }
     add_place(mut mf, b, here, STEPS, ended_f)
@@ -864,6 +897,8 @@ pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knob
     v.st = st
     v.rg = rg
     v.last = j1
+    v.turned = turned
+    v.speed_was = speed_was
     v.steps = steps
     v.events = events
     if hurry { v.hurried = v.hurried + 1 }

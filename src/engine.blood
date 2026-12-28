@@ -5,7 +5,8 @@
 /// - Signals are plain samples at twice the host rate, and a cable carries the previous
 ///   sample's value. The spec's polynomial-and-events signal model with delay-free feedback
 ///   (ported from CB-SPMP and EXCO) replaces this inner loop later.
-/// - The folder uses CB-SPMP's cell table as a placeholder; HELIX needs its own curve.
+/// - HELIX's principal oscillator is a circuit model of the Buchla 259's, solved inside the tick
+///   (src/b259_voice.blood); a cable that closes a loop through it still waits a tick.
 /// - Simplified: CADENCE edits stage voltage and length only; RELAY's controller buses use
 ///   twelve fixed MIDI controller numbers; preset slots hold controls and cables for the whole
 ///   instrument (no per-module RECALL yet).
@@ -39,17 +40,12 @@ pub struct Voice {
     chan: f64           // MIDI channel the note came in on, 0..15, or -1 when unknown
     hx_pm: f64
     hx_p: f64
-    hx_osc: spacelab.cbspmp.Osc    // the principal oscillator
+    hx: spacelab.b259.Voice        // the principal oscillator
     hx_mod: spacelab.cbspmp.Osc    // HELIX's modulation oscillator
     pr_mod: spacelab.cbspmp.Osc    // PRISM's modulation oscillator
     hx_ring: spacelab.exco.Ring    // their last ticks, as moments on the way to samples
     pr_ring: spacelab.exco.Ring
-    hx_w: f64                      // their frequency and HELIX's pulse width at the end of the last tick
-    pr_w: f64
-    hx_duty: f64
-    hx_dl: [f64; 16]               // HELIX's plain sine, sixteen ticks late: in step with the projected shapes
-    hx_dn: u64
-    hx_warm: u64                   // ticks the projected path has been fed
+    pr_w: f64                      // PRISM's modulation frequency at the end of the last tick
     pr_osc: spacelab.cbspmp.Osc    // PRISM's principal oscillator
     hx_core: spacelab.cbexact.Core // the analog cores of the two modulation oscillators
     pr_core: spacelab.cbexact.Core
@@ -97,8 +93,7 @@ pub struct Shared {
     dst: [u8; 256]
     ncab: u64
     patched: [u8; 89]       // cables arriving at each input
-    comp: [f64; 17]         // fold level compensation
-    fold_dc: [f64; 17]      // mean of the folded wave, removed
+    b259: spacelab.b259.Board      // what HELIX's voices share: the 259's tables and its poles at the tick rate
     bus_set: [f64; 20]      // RELAY note buses E..H x (transpose in semitones, fine in cents, velocity curve 0..2, follow bend 0/1, channel 0 = any or 1..16)
     ptab: [f64; 4096]       // PRISM's three scan banks, 1024 values each
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
@@ -191,26 +186,6 @@ pub struct Engine {
 /// 0.25 Hz to 64 Hz over the knob's travel.
 @inline fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
 
-/// Mean of HELIX's folded sine at a TIMBRE setting, which the oscillator subtracts.
-fn fold_mean(timbre: f64) -> f64 {
-    let acc: f64 = 0.0
-    for k in 0..1024 {
-        acc += spacelab.dsp.helix_fold((1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre) * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 1024.0) + spacelab.dsp.HELIX_OFFSET * timbre)
-    }
-    acc / 1024.0
-}
-
-/// RMS of the same wave about its mean, for level compensation.
-fn fold_rms(timbre: f64) -> f64 {
-    let mean = fold_mean(timbre)
-    let acc: f64 = 0.0
-    for k in 0..1024 {
-        let y = spacelab.dsp.helix_fold((1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre) * spacelab.cbspmp.fast_sin_cycles(k.to_f64() / 1024.0) + spacelab.dsp.HELIX_OFFSET * timbre) - mean
-        acc += y * y
-    }
-    std.f64.sqrt(acc / 1024.0)
-}
-
 @inline
 fn next_noise(mut v: Voice) -> f64 {
     let x = v.rng
@@ -296,10 +271,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
         e.slot_ncab[i] = 0
     }
     for vi in 0..VOICES { e.voices[vi].reset(vi) }
-    for i in 0..17 {
-        e.shared.comp[i] = 0.5 / fold_rms(i.to_f64() / 16.0)
-        e.shared.fold_dc[i] = fold_mean(i.to_f64() / 16.0)
-    }
+    e.shared.b259 = spacelab.b259.board(2.0 * sr)
     for b in 0..4 {
         e.shared.bus_set[b * 5] = 0.0
         e.shared.bus_set[b * 5 + 1] = 0.0
@@ -371,17 +343,12 @@ fn Voice.reset(mut v: Voice, index: u64) {
     for i in 0..NIN { v.inp[i] = 0.0 }
     v.hx_pm = 0.0
     v.hx_p = 0.0
-    v.hx_osc = spacelab.cbspmp.blank_osc()
+    v.hx = spacelab.b259.voice()
     v.hx_mod = spacelab.cbspmp.blank_osc()
     v.pr_mod = spacelab.cbspmp.blank_osc()
     v.hx_ring = spacelab.exco.ring()
     v.pr_ring = spacelab.exco.ring()
-    v.hx_w = 0.0
     v.pr_w = 0.0
-    v.hx_duty = 0.5
-    v.hx_dl = [0.0; 16]
-    v.hx_dn = 0
-    v.hx_warm = 0
     v.pr_osc = spacelab.cbspmp.blank_osc()
     for k in 0..4 {
         v.fm_jack[k] = spacelab.cbinput.sampled()
@@ -435,6 +402,7 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
     e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
+    e.shared.b259.set_rate(2.0 * sr)
     e.reset_voices()
 }
 
@@ -1062,21 +1030,52 @@ fn arc(mut v: Voice, s: Shared) {
     v.out[O_ARC_OR_CD] = std.f64.max(v.out[O_ARC_OUT_C], v.out[O_ARC_OUT_D])
 }
 
-/// Sine through square to narrow pulse, with softened edges.
-@inline
-fn shape_wave(sine: f64, shape: f64) -> f64 {
+const LN2: f64 = 0.6931471805599453
+
+/// HELIX's sine output is the circuit's 2.5 V sine brought to SpaceLab's 5 V.
+const HELIX_SINE_GAIN: f64 = 2.0
+
+/// The wave of HELIX's modulation oscillator at core phase `at`, -1 to 1: SHAPE fades from a
+/// triangle at 0 through a square at a half to a saw at 1. The triangle rises through the first
+/// half of the cycle, the square is high there, the saw rises through all of it. `late` says
+/// which side of the half-way point to take the square on.
+@inline fn helix_wave(shape: f64, at: f64, late: bool) -> f64 {
+    let square = if late { -1.0 } else { 1.0 }
     if shape <= 0.5 {
-        let a = 1.0 + 30.0 * shape * 2.0 * shape * 2.0
-        std.f64.tanh(sine * a) / std.f64.tanh(a)
+        let triangle = if late { 3.0 - 4.0 * at } else { 4.0 * at - 1.0 }
+        triangle + (square - triangle) * 2.0 * shape
     } else {
-        let thr = std.f64.min(0.98, (shape - 0.5) * 2.0)     // raises the threshold: narrower pulse
-        std.f64.tanh((sine - thr) * 31.0)
+        square + (2.0 * at - 1.0 - square) * (2.0 * shape - 1.0)
     }
 }
 
-const LN2: f64 = 0.6931471805599453
+/// Adds to `w` the stretch of a tick from `ua` to `ub` over which the core phase runs straight
+/// from `pa` to `pb`: the wave in volts, 0 to 5, with a corner or jump where the stretch begins
+/// and where the phase passes the half-way point.
+fn helix_stretch(mut w: spacelab.b259.Wave, shape: f64, ua: f64, ub: f64, pa: f64, pb: f64, first: bool) {
+    let crosses = (pa - 0.5) * (pb - 0.5) < 0.0
+    let late_a = if crosses { pa > 0.5 } else { 0.5 * (pa + pb) >= 0.5 }
+    let late_b = if crosses { pb > 0.5 } else { late_a }
+    let from = 2.5 + 2.5 * helix_wave(shape, pa, late_a)
+    let to = 2.5 + 2.5 * helix_wave(shape, pb, late_b)
+    if first {
+        w.start = from
+    } else if w.n < spacelab.b259.WAVE_MOST {
+        w.at[w.n] = ua
+        w.before[w.n] = w.end
+        w.after[w.n] = from
+        w.n = w.n + 1
+    }
+    if crosses && w.n < spacelab.b259.WAVE_MOST {
+        w.at[w.n] = ua + (ub - ua) * (0.5 - pa) / (pb - pa)
+        w.before[w.n] = 2.5 + 2.5 * helix_wave(shape, 0.5, late_a)
+        w.after[w.n] = 2.5 + 2.5 * helix_wave(shape, 0.5, late_b)
+        w.n = w.n + 1
+    }
+    w.end = to
+}
 
-/// HELIX: modulation oscillator, main sine, three modulation routings and the folder.
+/// HELIX: the modulation oscillator, and the 259's principal oscillator that it bends three ways.
 @inline
 fn helix(mut v: Voice, s: Shared) {
     let notes = s.params[B_HELIX_NOTES] > 0.5
@@ -1093,9 +1092,10 @@ fn helix(mut v: Voice, s: Shared) {
     let hold_mod = if s.patched[I_HELIX_MOD_CV] > 0 { v.cv_centre[1].push(cv_mod * LN2, s.centre_slow, s.centre_mean) } else { 1.0 }
     let f_mod_set = base_mod * spacelab.dsp.exp2(bip(s.params[K_HELIX_MOD_FINE]) / 6.0 + cv_mod) * hold_mod
     let f_mod = f_mod_set + v.inp[I_HELIX_MOD_FM] / 5.0 * s.params[K_HELIX_MOD_FM_AMT] * base_mod
-    // An FM jack carries one value a tick. At audio rates it is rebuilt between those values as
-    // a band-limited signal (CB-SPMP's sampled input) and handed to the oscillator as phase, so
-    // images of the modulator round the tick rate stay out of the FM. That takes eight ticks.
+    // The modulation oscillator's FM jack carries one value a tick. At audio rates it is
+    // rebuilt between those values as a band-limited signal (CB-SPMP's sampled input) and handed
+    // to the oscillator as phase, so images of the modulator round the tick rate stay out of
+    // the FM. That takes eight ticks.
     let band_mod = range != 0 && s.patched[I_HELIX_MOD_FM] > 0
     if band_mod {
         let c = v.fm_jack[1].push(v.inp[I_HELIX_MOD_FM])
@@ -1106,104 +1106,114 @@ fn helix(mut v: Voice, s: Shared) {
     let sync = s.params[S_HELIX_SYNC].to_u64()
     let to_note = s.params[S_HELIX_SYNC_TO] > 0.5
     let shape = clamp01(s.params[K_HELIX_SHAPE] + v.inp[I_HELIX_SHAPE_CV] / 10.0 * bip(s.params[K_HELIX_SHAPE_AMT]))
-    let duty = if shape <= 0.5 { 0.5 } else { 0.5 - 0.48 * (shape - 0.5) * 2.0 }
     let w_mod = (if band_mod { f_mod_set } else { f_mod }) / s.sr2
+    // The wave has two forms. `wave` is how it runs through this tick, in volts, with its
+    // corners and jumps where they fall: that is what bends the principal oscillator, as a wire
+    // would. `m_wave` is what the WAVE jack carries: one value a tick.
+    let wave = spacelab.b259.steady(2.5)
     let m_wave: f64 = 0.0
-    if range == 0 {
-        // In the slow range the plain shapes are used: a band-limited edge rings, which a
-        // control voltage should not.
+    // With INDEX at zero and its vactrol dark the wave bends nothing, and with no cable in the
+    // WAVE and CV jacks nobody hears it: then only the phase is kept running.
+    let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
+    let heard = s.used[O_HELIX_MOD_WAVE] > 0 || s.used[O_HELIX_MOD_CV_OUT] > 0
+    let bends = (index > 0.0 || v.hx.led_index > 0.0) && (s.params[B_HELIX_TO_PITCH] > 0.5 || s.params[B_HELIX_TO_TIMBRE] > 0.5 || s.params[B_HELIX_TO_AMP] > 0.5)
+    if range != 0 && !heard && !bends {
+        if sync != 0 && to_note && v.held == 1 && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
+        v.hx_mod.step(w_mod)
+    } else if range == 0 {
+        // In the slow range the jack carries the plain shape: a band-limited edge rings, which
+        // a control voltage should not.
         if sync != 0 {
             let event = if to_note { v.held == 1 } else { v.hx_p < v.hx_prev }
             if event && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
         }
-        let ph = v.hx_mod.phi_end + w_mod
-        v.hx_mod.phi_end = ph - std.f64.floor(ph)
-        m_wave = shape_wave(spacelab.cbspmp.fast_sin_cycles(v.hx_mod.phi_end), shape)
-    } else {
-        // At audio rates a shape with edges, or one that is synced, is projected exactly
-        // (CB-SPMP's exact core): its edges and the main oscillator's sync fall at their true
-        // times inside the tick, and the pulse's width moves across it. A plain sine has no
-        // edges and needs none of that; it is kept sixteen ticks late, in step with the
-        // projection, so the two can change places.
-        if sync != 0 && to_note && v.held == 1 && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
-        let exact = shape > 0.0 || sync != 0
-        let projected: f64 = 0.0
-        if exact {
-            // The modulator's phase runs on the same stencil as the main oscillator's, a cubic
-            // in frequency through four ticks: under FM a straight line of frequency from
-            // tick to tick leaves the modulation itself 66 dB clean, the stencil 104 dB.
-            //
-            // It runs on an analog core: the edge is a reset of 15 microseconds and not a step,
-            // the threshold wanders a little from cycle to cycle, and a soft sync acts only in
-            // the second half of the ramp. The drive is trimmed so the reset costs no pitch.
-            if v.hx_core.theta != v.hx_mod.phi_end { v.hx_core.place(v.hx_mod.phi_end) }
-            v.hx_core.params.reset_ticks = 15.0e-6 * s.sr2
-            v.hx_mod.step(w_mod)
-            let g = spacelab.cbexact.unit(v.hx_mod.course())
-            let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
-            if sync != 0 && !to_note {
-                // led by the main oscillator's phase as it truly ran over its last tick, not a straight
-                // line between where it stood: under FM its wrap falls elsewhere in the tick
-                events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.hx_osc.course()); 8], 1, 0.0, true)
-            }
-            v.hx_core.tick(g, v.hx_core.trim(w_mod), events, if sync == 1 { 0.5 } else { 1.0 }, 1.0)
-            let mu: [f64; 16] = [0.0; 16]
-            if shape > 0.0 {
-                let width = spacelab.cbexact.ramp(v.hx_duty, duty)
-                v.hx_core.project(spacelab.cbexact.pulse(width, spacelab.cbexact.level(1.0), true), mut mu)
-            }
-            if shape < 0.5 && sync != 0 {
-                // Below the middle of SHAPE the pulse fades to a sine. A synced sine has resets
-                // in it and is projected too; moments add like signals.
-                let sm: [f64; 16] = [0.0; 16]
-                v.hx_core.project(spacelab.cbexact.sine(), mut sm)
-                for d in 0..16 { mu[d] = sm[d] + (mu[d] - sm[d]) * 2.0 * shape }
-            }
-            projected = v.hx_ring.push(s.proj, mu)
-            v.hx_mod.phi_end = v.hx_core.theta
-            if v.hx_warm < 32 { v.hx_warm = v.hx_warm + 1 }
+        let from = v.hx_mod.phi_end
+        let ph = from + w_mod
+        if ph >= 1.0 {
+            let at = (1.0 - from) / w_mod
+            helix_stretch(mut wave, shape, 0.0, at, from, 1.0, true)
+            helix_stretch(mut wave, shape, at, 1.0, 0.0, ph - std.f64.floor(ph), false)
+        } else if ph < 0.0 {
+            let at = from / -w_mod
+            helix_stretch(mut wave, shape, 0.0, at, from, 0.0, true)
+            helix_stretch(mut wave, shape, at, 1.0, 1.0, ph - std.f64.floor(ph), false)
         } else {
-            v.hx_mod.step(w_mod)
-            v.hx_warm = 0
+            helix_stretch(mut wave, shape, 0.0, 1.0, from, ph, true)
         }
-        let late = v.hx_dl[v.hx_dn]
-        v.hx_dl[v.hx_dn] = spacelab.cbspmp.fast_sin_cycles(v.hx_mod.phi_end)
-        v.hx_dn = (v.hx_dn + 1) % 16
-        // The projection takes over once its 32 ticks are full. Without sync the sine in the fade
-        // is the plain one, which is in step with the projected pulse.
-        m_wave = if !exact || v.hx_warm < 32 { late } else if sync != 0 || shape >= 0.5 { projected } else { late + (projected - late) * 2.0 * shape }
+        v.hx_mod.phi_end = ph - std.f64.floor(ph)
+        m_wave = wave.end / 2.5 - 1.0
+    } else {
+        // At audio rates the wave is projected exactly (CB-SPMP's exact core): its corners, its
+        // edges and the main oscillator's sync fall at their true times inside the tick.
+        if sync != 0 && to_note && v.held == 1 && (sync == 2 || v.hx_pm > 0.5) { v.hx_mod.phi_end = 0.0 }
+        // The modulator's phase runs on a stencil, a cubic in frequency through four ticks:
+        // under FM a straight line of frequency from tick to tick leaves the modulation itself
+        // 66 dB clean, the stencil 104 dB.
+        //
+        // It runs on an analog core: the edge is a reset of 15 microseconds and not a step,
+        // the threshold wanders a little from cycle to cycle, and a soft sync acts only in
+        // the second half of the ramp. The drive is trimmed so the reset costs no pitch.
+        if v.hx_core.theta != v.hx_mod.phi_end { v.hx_core.place(v.hx_mod.phi_end) }
+        v.hx_core.params.reset_ticks = 15.0e-6 * s.sr2
+        v.hx_mod.step(w_mod)
+        let g = spacelab.cbexact.unit(v.hx_mod.course())
+        let events: spacelab.cbexact.Sync = spacelab.cbexact.no_sync()
+        if sync != 0 && !to_note {
+            // led by the main oscillator's phase as it ran over its last tick, not a straight
+            // line between where it stood: under FM its wrap falls elsewhere in the tick
+            events = spacelab.cbexact.sync_events([spacelab.cbexact.unit(v.hx.course()); 8], 1, 0.0, true)
+        }
+        v.hx_core.tick(g, v.hx_core.trim(w_mod), events, if sync == 1 { 0.5 } else { 1.0 }, 1.0)
+        // moments add like signals: the triangle and the square below the middle of SHAPE,
+        // the square and the saw above it
+        let mu: [f64; 16] = [0.0; 16]
+        let part: [f64; 16] = [0.0; 16]
+        let square = if shape <= 0.5 { 2.0 * shape } else { 2.0 - 2.0 * shape }
+        if heard && square > 0.0 {
+            v.hx_core.project(spacelab.cbexact.pulse(spacelab.cbexact.level(0.5), spacelab.cbexact.level(1.0), false), mut part)
+            for d in 0..16 { mu[d] = square * part[d] }
+        }
+        if heard && shape < 0.5 {
+            v.hx_core.project(spacelab.cbexact.triangle(spacelab.cbexact.level(0.5)), mut part)
+            for d in 0..16 { mu[d] = mu[d] + (1.0 - 2.0 * shape) * part[d] }
+        }
+        if heard && shape > 0.5 {
+            v.hx_core.project(spacelab.cbexact.saw(), mut part)
+            for d in 0..16 { mu[d] = mu[d] + (2.0 * shape - 1.0) * part[d] }
+        }
+        m_wave = if heard { v.hx_ring.push(s.proj, mu) } else { 0.0 }
+        // the same wave as it runs, from the stretches the core kept: on each its phase is
+        // all but straight
+        for i in 0..v.hx_core.n {
+            let seg = v.hx_core.seg[i]
+            helix_stretch(mut wave, shape, seg.a, seg.b, seg.poly.eval(seg.a), seg.poly.eval(seg.b), i == 0)
+        }
+        v.hx_mod.phi_end = v.hx_core.theta
     }
     v.hx_prev = v.hx_p
-    v.hx_w = w_mod
-    v.hx_duty = duty
     v.hx_pm = v.hx_mod.phi_end
     let m_sine = spacelab.cbspmp.fast_sin_cycles(v.hx_pm)
-    let index = clamp01(s.params[K_HELIX_INDEX] + v.inp[I_HELIX_INDEX_CV] / 10.0 * bip(s.params[K_HELIX_INDEX_AMT]))
-    let fm_in: f64 = 0.0
-    if s.patched[I_HELIX_MAIN_FM] > 0 {
-        let c = v.fm_jack[0].push(v.inp[I_HELIX_MAIN_FM])
-        v.hx_osc.frequency_modulate(spacelab.cbinput.phase_of(c, s.params[K_HELIX_MAIN_FM_AMT] * f_main / 5.0 / s.sr2))
-    }
-    let fm_mod = if s.params[B_HELIX_TO_PITCH] > 0.5 { index * 6.0 * f_mod * m_sine } else { 0.0 }
-    let t_mod = if s.params[B_HELIX_TO_TIMBRE] > 0.5 { 0.5 * index * m_wave } else { 0.0 }
-    let timbre = clamp01(s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]) + t_mod)
-    let ci = (timbre * 16.0).to_u64()
-    let comp = if ci >= 16 { s.comp[16] } else { s.comp[ci] + (s.comp[ci + 1] - s.comp[ci]) * (timbre * 16.0 - ci.to_f64()) }
-    let dc = if ci >= 16 { s.fold_dc[16] } else { s.fold_dc[ci] + (s.fold_dc[ci + 1] - s.fold_dc[ci]) * (timbre * 16.0 - ci.to_f64()) }
-    let bias = spacelab.dsp.HELIX_OFFSET * timbre + 1.2 * clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0)
-    let order = clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0)
-    // The principal oscillator is CB-SPMP: sine and folded wave are projected onto the band,
-    // so through-zero FM and deep folding do not alias. Both come out eight ticks late.
-    let pair = v.hx_osc.tick(s.cb, (f_main + fm_in + fm_mod) / s.sr2, 1.0 + (spacelab.dsp.HELIX_DRIVE - 1.0) * timbre, bias, comp, order, dc, s.used[O_HELIX_MAIN_WAVE] > 0)
-    v.hx_p = v.hx_osc.phi_end
-    let sine = pair.sine
-    let wave = pair.wave
-    let am = if s.params[B_HELIX_TO_AMP] > 0.5 { 1.0 - index * (0.5 - 0.5 * m_wave) * 2.0 } else { 1.0 }
+    // The principal oscillator: the 259's circuit, stepped inside the tick (src/b259_voice.blood).
+    // TIMBRE reaches its folder within the tick; ORDER and INDEX go through vactrols. What comes
+    // out is band-limited and sixteen ticks late.
+    let k = spacelab.b259.knobs(f_main / s.sr2,
+        s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]),
+        clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0),
+        clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0))
+    k.index = index
+    k.fm = if s.patched[I_HELIX_MAIN_FM] > 0 { s.params[K_HELIX_MAIN_FM_AMT] * v.inp[I_HELIX_MAIN_FM] } else { 0.0 }
+    k.to_pitch = s.params[B_HELIX_TO_PITCH] > 0.5
+    k.to_timbre = s.params[B_HELIX_TO_TIMBRE] > 0.5
+    k.to_amp = s.params[B_HELIX_TO_AMP] > 0.5
+    k.low = range == 0
+    k.want_sine = s.used[O_HELIX_MAIN_SINE] > 0
+    let out = v.hx.tick(s.b259, s.proj, k, wave)
+    v.hx_p = v.hx.st.phi
     v.out[O_HELIX_MOD_SINE] = 5.0 * m_sine
     v.out[O_HELIX_MOD_WAVE] = 5.0 * m_wave
     v.out[O_HELIX_MOD_CV_OUT] = 5.0 + 5.0 * m_wave
-    v.out[O_HELIX_MAIN_SINE] = 5.0 * sine
-    v.out[O_HELIX_MAIN_WAVE] = 5.0 * wave * am
+    v.out[O_HELIX_MAIN_SINE] = HELIX_SINE_GAIN * out.sine
+    v.out[O_HELIX_MAIN_WAVE] = out.fin
 }
 
 @inline fn xorshift(x: u64) -> u64 {

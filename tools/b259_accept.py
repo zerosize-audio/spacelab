@@ -3,7 +3,9 @@
 
     python3 tools/b259_accept.py             # render with `blood test --release`, then measure
     python3 tools/b259_accept.py --measure   # measure the renders already in build/b259
-    python3 tools/b259_accept.py --cost      # what a tick costs, from a release build
+    python3 tools/b259_accept.py --cost      # what a tick costs, alone and in the engine, from a release build
+    python3 tools/b259_accept.py --presets   # every factory preset's level against tools/helix_levels_before.json
+    python3 tools/b259_accept.py --am        # HELIX's level with TO AMPLITUDE off and on
     python3 tools/b259_accept.py --fixture   # write src/b259_golden_tests.blood from the reference
 
 The renders are made by the tests named "render: ..." in src/b259_accept_tests.blood, which run
@@ -47,7 +49,7 @@ def cost():
             r = subprocess.run(["blood", "test", "--release", "-k", "cost:", "--slowest", "10"], cwd=ROOT, env=env, capture_output=True, text=True)
             for row in r.stdout.splitlines():
                 part = row.split(" ms ", 1)
-                if len(part) == 2 and "cost: " in part[1]:
+                if len(part) == 2 and "cost: " in part[1] and "cost: engine" not in part[1]:
                     name = part[1].split("cost: ", 1)[1]
                     best[name] = min(best.get(name, 1e9), float(part[0]))
     finally:
@@ -56,6 +58,82 @@ def cost():
     print("cost, the best of three runs of a million ticks, less the %.0f ms a test takes to start:" % idle)
     for name, ms in best.items():
         print("   %5.0f ns a tick: %s" % (ms - idle, name))
+
+
+def engine_tests(pattern):
+    """Runs the marked tests of src/engine_accept_tests.blood in a release build."""
+    os.makedirs(OUT, exist_ok=True)
+    mark = os.path.join(OUT, "on")
+    open(mark, "w").write("on\n")
+    try:
+        env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1")
+        args = ["blood", "test", "--release", "--timeout", "900", "--slowest", "20"]
+        for k in pattern: args += ["-k", k]
+        r = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(r.stdout + r.stderr)
+        return r.stdout
+    finally:
+        os.remove(mark)
+
+
+def trims():
+    """The table of DOCK trims in src/presets.blood, dB a slot."""
+    text = open(os.path.join(ROOT, "src", "presets.blood")).read()
+    body = text.split("const HELIX_TRIM_DB: [f64; 100] = [", 1)[1].split("]", 1)[0]
+    return np.array([float(x) for x in body.replace("\n", " ").split(",") if x.strip()])
+
+
+def presets(measure=True):
+    """Every factory preset's level against what it was before HELIX became the 259's circuit."""
+    if measure:
+        engine_tests(["render: levels"])
+    was = json.load(open(os.path.join(HERE, "helix_levels_before.json")))
+    a = np.concatenate([np.fromfile(os.path.join(OUT, "levels_%d.f64" % i)) for i in range(5)]).reshape(100, 5)
+    now = 10 * np.log10(np.maximum(a[:, 0], 1e-30)); trim = trims()
+    print("presets: level in dB re full scale (mean square of both channels; a played preset holds A3 for 3 s, one that plays by itself runs 4 s)")
+    print("  slot  before   now  diff  DOCK trim  peak")
+    ok = True
+    for i in range(100):
+        diff = now[i] - was["db"][i]
+        if abs(diff) > 0.05 or trim[i] != 0.0:
+            good = abs(diff) <= 1.5; ok = ok and good
+            print("  %4d  %6.1f %6.1f %+5.1f  %+8.1f  %5.2f%s%s" % (i + 1, was["db"][i], now[i], diff, trim[i], a[i, 1], "  TO AMPLITUDE on" if a[i, 2] else "", "" if good else "  OUTSIDE 1.5 dB"))
+    print("  %d presets as loud as before to 0.05 dB and not listed; %s" % (int(np.sum((abs(now - np.array(was["db"])) <= 0.05) & (trim == 0))), "all within 1.5 dB" if ok else "SOME OUTSIDE 1.5 dB"))
+    return ok
+
+
+def am(measure=True):
+    """HELIX's MAIN WAVE with TO AMPLITUDE off and on, and what it was before the 259's circuit."""
+    if measure:
+        engine_tests(["render: HELIX"])
+    now = np.fromfile(os.path.join(OUT, "am.f64")).reshape(3, 4)
+    was = np.array(json.load(open(os.path.join(HERE, "helix_levels_before.json")))["am"])
+    print("HELIX's MAIN WAVE alone, V rms, modulation oscillator a triangle in HIGH at its default pitch:")
+    print("  TIMBRE   off   on at INDEX 0   0.5 (against off)   1 (against off)    before: off, on at INDEX 0.5, 1")
+    for i, t in enumerate((0.0, 0.5, 1.0)):
+        r = now[i]
+        print("  %5.1f  %5.2f  %12.2f  %5.2f (%+5.1f dB)   %5.2f (%+5.1f dB)       %5.2f %5.2f %5.2f" % (t, r[0], r[1], r[2], 20 * np.log10(r[2] / r[0]), r[3], 20 * np.log10(r[3] / r[0]), was[i][0], was[i][2], was[i][3]))
+    a = np.concatenate([np.fromfile(os.path.join(OUT, "levels_%d.f64" % i)) for i in range(5)]).reshape(100, 5)
+    for i in np.flatnonzero(a[:, 2]):
+        print("  preset %d holds TO AMPLITUDE: %.1f dB re full scale with it on, %.1f dB with it switched off" % (i + 1, 10 * np.log10(a[i, 0]), 10 * np.log10(a[i, 3])))
+
+
+def engine_cost():
+    out = {}
+    for run in range(3):
+        for row in engine_tests(["cost: engine"]).splitlines():
+            part = row.split(" ms ", 1)
+            if len(part) == 2 and "cost: engine, " in part[1]:
+                name = part[1].split("cost: engine, ", 1)[1]
+                out[name] = min(out.get(name, 1e9), float(part[0]))
+    idle = out.pop("nothing, for the time it takes to start", 0.0)
+    print("in the engine, the best of three runs, less the %.0f ms an engine takes to start:" % idle)
+    for name, ms in out.items():
+        if "million" in name:
+            print("   %5.0f ns a tick: %s" % (ms - idle, name))
+        else:
+            print("   %5.0f ms, %.0f%% of real time: %s" % (ms - idle, (ms - idle) / 100.0, name))
 
 
 def render():
@@ -209,8 +287,12 @@ def fixture():
 if __name__ == "__main__":
     if "--fixture" in sys.argv:
         fixture(); sys.exit(0)
+    if "--presets" in sys.argv:
+        sys.exit(0 if presets("--measure" not in sys.argv) else 1)
+    if "--am" in sys.argv:
+        am("--measure" not in sys.argv); sys.exit(0)
     if "--cost" in sys.argv:
-        cost(); sys.exit(0)
+        cost(); engine_cost(); sys.exit(0)
     if "--measure" not in sys.argv:
         render()
     results = [test_golden(), test_alias(), test_swing()]
