@@ -43,5 +43,5 @@ second, on the starting patch (HELIX through gate A, TIMBRE 0.35) with one loop 
                       centre holds as the envelopes open, how the bloom of 87 builds.
 
 If you hear no difference worth having, the document says the phase is not worth keeping:
-`Isles.solve = 0` (the default in `no_isles`, src/island.blood) gives the engine before, and
+setting `solve` to 0 in `no_isles` (src/island.blood; it is 1) gives the engine before, and
 a patch without a loop is not touched either way.
