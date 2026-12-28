@@ -68,6 +68,8 @@ Needs Blood 0.0.22, Clang 16 or newer, and Python 3 with Pillow (for the editor'
 `host/host.c` loads the plugin the way a CLAP host does: it plays notes, edits cables, drags a
 knob through the editor, round-trips the state and writes `build/render.wav`.
 `host/check_render.py` measures pitch, onset, release, harmonics and aliasing in that file.
+The host sets `SPACELAB_STEADY`, which turns off the small pitch movement HELIX has in the plugin
+(`src/wander.blood`), because these checks compare with exact pitches.
 On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/Contents/MacOS/SpaceLab`
 (and replace `-ldl` with `-framework Cocoa`).
 

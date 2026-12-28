@@ -320,6 +320,10 @@ pub fn plugin_destroy(p: std.ffi.MutPtr<State>) {
 pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_frames: u32) -> bool {
     st.host_rate = sample_rate
     st.down = spacelab.bounce.decimator(1)
+    // HELIX's pitch moves as a real 259's does, unless SPACELAB_STEADY is set (the render checks
+    // set it: they compare with a perfectly periodic reference).
+    let steady = provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_STEADY") != 0 } }
+    st.engine.set_wander(if steady { 0.0 } else { spacelab.wander.CENTS })
     st.engine.set_rate(sample_rate)
     st.active = true
     true

@@ -51,6 +51,7 @@ pub struct Voice {
     pr_w: f64                      // PRISM's modulation frequency at the end of the last tick
     pr_osc: spacelab.cbspmp.Osc    // PRISM's principal oscillator
     hx_core: spacelab.cbexact.Core // the analog cores of the two modulation oscillators
+    hx_wander: spacelab.wander.Wander  // the principal oscillator's pitch movement
     pr_core: spacelab.cbexact.Core
     fm_jack: [spacelab.cbinput.Sampled; 4]  // the FM jacks' recent values: HELIX main, HELIX mod, PRISM main, PRISM mod
     cv_centre: [spacelab.cbinput.Centre; 4] // the pitch jacks' centre trackers, in the same order
@@ -98,6 +99,7 @@ pub struct Shared {
     ncab: u64
     patched: [u8; 89]       // cables arriving at each input
     b259: spacelab.b259.Board      // what HELIX's voices share: the 259's tables and its poles at the tick rate
+    wander: spacelab.wander.Law    // the movement of the principal oscillators' pitch (wander.blood); off until asked for
     bus_set: [f64; 20]      // RELAY note buses E..H x (transpose in semitones, fine in cents, velocity curve 0..2, follow bend 0/1, channel 0 = any or 1..16)
     ptab: [f64; 4096]       // PRISM's three scan banks, 1024 values each
     cb: spacelab.cbspmp.Tables     // CB-SPMP projection tables
@@ -368,6 +370,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
     v.hx_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x5851F42D4C957F2D)
+    v.hx_wander = spacelab.wander.wander(v.rng ^ 0x2B992DDFA23249D6)
     v.pr_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x14057B7EF767814F)
     for i in 0..3 { v.pink[i] = 0.0 }
     for i in 0..2 {
@@ -399,10 +402,17 @@ fn Voice.reset(mut v: Voice, index: u64) {
     }
 }
 
+/// How far the principal oscillators' pitch moves by itself, cents rms: 0 for none, which is
+/// how an engine starts; `spacelab.wander.CENTS` is the real unit's.
+pub fn Engine.set_wander(mut e: Engine, cents: f64) {
+    e.shared.wander = spacelab.wander.law(cents, e.shared.sr2)
+}
+
 /// A new sample rate: keeps controls and cables, silences the voices.
 pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
+    e.shared.wander = spacelab.wander.law(e.shared.wander.cents, 2.0 * sr)
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
     e.shared.fade_k = spacelab.dsp.exp(-1.0 / (0.003 * 2.0 * sr))
     e.shared.fade_left = 0
@@ -1290,7 +1300,9 @@ fn helix_drive(mut v: Voice, s: Shared) -> HelixDrive {
     // The principal oscillator: the 259's circuit, stepped inside the tick (src/b259_voice.blood).
     // TIMBRE reaches its folder within the tick; ORDER and INDEX go through vactrols. What comes
     // out is band-limited and sixteen ticks late.
-    let k = spacelab.b259.knobs(f_main / s.sr2,
+    // A real 259's pitch is never quite still (wander.blood); the modulation oscillator's
+    // tracking follows the pitch as set.
+    let k = spacelab.b259.knobs(f_main * v.hx_wander.next(s.wander) / s.sr2,
         s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]),
         clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0),
         clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0))

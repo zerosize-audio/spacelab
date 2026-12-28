@@ -1,0 +1,93 @@
+/// The small, slow movement of a real oscillator's pitch.
+///
+/// Measured on a Buchla 259 (the recordings named in tools/real259_harmonics.json): on a held
+/// note the energy beside the harmonic lines grows with frequency the way a pitch that moves by
+/// well under a cent makes it grow: -26 dB of the lines' power at 500 Hz to 2 kHz, -16 dB from
+/// 6 to 12 kHz. A pitch moving 0.82 cents rms over ten seconds (0.58 cents inside one second),
+/// more of it slow than fast, between 0.05 and 12 Hz, gives those numbers. A voice with none of
+/// it has every harmonic exactly on its line.
+///
+/// The movement is four random walks that each pull back to zero, a decade of rates apart, so
+/// together they fall about as 1/f, then one pole at `TOP` Hz so that little is left above it.
+/// They step once in `BLOCK` ticks: a step is a few hundredths of a cent. No allocation, no
+/// services.
+namespace spacelab.wander
+
+/// [M] The movement's size, cents rms over a long time.
+pub const CENTS: f64 = 0.82
+/// Ticks between steps.
+pub const BLOCK: u64 = 16
+/// [M] The corners of the four walks, Hz.
+const CORNERS: [f64; 4] = [0.08, 0.4, 2.0, 10.0]
+/// [M] Where the movement ends, Hz.
+const TOP: f64 = 12.0
+/// What that last pole takes from the walks' size: (1 + 1 + 12/14 + 12/22) / 4 of the power.
+const KEPT: f64 = 0.9221
+
+/// What every voice's movement shares: its size and the walks' steps at the tick rate.
+@repr(C)
+@derive(Copy)
+pub struct Law {
+    cents: f64          // 0: no movement at all, and `next` is exactly 1
+    keep: [f64; 4]      // what a walk keeps of itself over a block
+    gain: [f64; 4]      // and what a draw in -1..1 adds to it, cents
+    ease: f64           // the last pole's step over a block
+}
+
+/// The law for `cents` rms at `rate` ticks a second.
+pub fn law(cents: f64, rate: f64) -> Law {
+    let l = Law { cents: cents, keep: [0.0; 4], gain: [0.0; 4], ease: 1.0 - spacelab.dsp.exp(-spacelab.dsp.TAU * TOP * BLOCK.to_f64() / rate) }
+    for i in 0..4 {
+        let k = spacelab.dsp.exp(-spacelab.dsp.TAU * CORNERS[i] * BLOCK.to_f64() / rate)
+        l.keep[i] = k
+        // a quarter of the power each; a draw in -1..1 has a variance of a third
+        l.gain[i] = 0.5 * cents / KEPT * std.f64.sqrt(3.0 * (1.0 - k * k))
+    }
+    l
+}
+
+/// One voice's movement.
+@repr(C)
+@derive(Copy)
+pub struct Wander {
+    part: [f64; 4]      // the walks, cents
+    now: f64            // their sum behind the last pole: where the pitch is, cents
+    ratio: f64          // the pitch's ratio for this block
+    left: u64           // ticks left in the block
+    rng: u64
+}
+
+/// A voice's movement from its own seed, at rest.
+pub fn wander(seed: u64) -> Wander {
+    Wander { part: [0.0; 4], now: 0.0, ratio: 1.0, left: 0, rng: if seed == 0 { 0x9E3779B97F4A7C15 } else { seed } }
+}
+
+/// Where the pitch is now, cents from where it was set.
+pub fn Wander.cents(w: Wander) -> f64 { w.now }
+
+/// The next block's step.
+pub fn Wander.advance(mut w: Wander, l: Law) {
+    for i in 0..4 {
+        let x = w.rng
+        let a = x ^ (x << 13)
+        let b = a ^ (a >> 7)
+        let c = b ^ (b << 17)
+        w.rng = c
+        let u = (c >> 11).to_f64() / 4503599627370496.0 - 1.0
+        w.part[i] = l.keep[i] * w.part[i] + l.gain[i] * u
+    }
+    w.now = w.now + l.ease * (w.part[0] + w.part[1] + w.part[2] + w.part[3] - w.now)
+    w.ratio = spacelab.dsp.exp2(w.now / 1200.0)
+}
+
+/// The ratio to multiply this tick's frequency by.
+@inline
+pub fn Wander.next(mut w: Wander, l: Law) -> f64 {
+    if l.cents == 0.0 { return 1.0 }
+    if w.left == 0 {
+        w.advance(l)
+        w.left = BLOCK
+    }
+    w.left = w.left - 1
+    w.ratio
+}

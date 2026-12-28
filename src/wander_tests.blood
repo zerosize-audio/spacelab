@@ -1,0 +1,78 @@
+namespace spacelab.wander
+
+test "with no movement asked for the ratio is exactly one and nothing is drawn" {
+    let l = law(0.0, 96000.0)
+    let w = wander(7)
+    for i in 0..1000 { assert w.next(l) == 1.0 }
+    assert w.rng == 7 && w.left == 0 && w.cents() == 0.0
+}
+
+test "the movement has the measured size over two minutes" {
+    let l = law(CENTS, 96000.0)
+    let w = wander(0x1234567)
+    let blocks: u64 = 120 * 96000 / BLOCK    // two minutes at 96 kHz
+    let sum = 0.0
+    let sq = 0.0
+    let worst = 0.0
+    for i in 0..blocks {
+        w.advance(l)
+        let c = w.cents()
+        sum = sum + c
+        sq = sq + c * c
+        worst = std.f64.max(worst, std.f64.abs(c))
+    }
+    let mean = sum / blocks.to_f64()
+    let rms = std.f64.sqrt(sq / blocks.to_f64() - mean * mean)
+    assert rms > 0.75 * CENTS && rms < 1.25 * CENTS
+    assert worst < 6.0 * CENTS
+}
+
+test "inside one second the movement is smaller than over ten" {
+    // the measured pair: 0.58 cents inside 1.12 s against 0.82 over ten
+    let l = law(CENTS, 96000.0)
+    let w = wander(0x99)
+    let per: u64 = 96000 / BLOCK        // blocks in a second
+    let inside = 0.0
+    let seconds: u64 = 60
+    for s in 0..seconds {
+        let sum = 0.0
+        let sq = 0.0
+        for i in 0..per {
+            w.advance(l)
+            let c = w.cents()
+            sum = sum + c
+            sq = sq + c * c
+        }
+        let mean = sum / per.to_f64()
+        inside = inside + sq / per.to_f64() - mean * mean
+    }
+    let rms = std.f64.sqrt(inside / seconds.to_f64())
+    assert rms > 0.4 * CENTS && rms < 0.9 * CENTS
+}
+
+test "a seed repeats itself and two seeds differ" {
+    let l = law(CENTS, 96000.0)
+    let a = wander(11)
+    let b = wander(11)
+    let c = wander(12)
+    let differs = false
+    for i in 0..5000 {
+        let x = a.next(l)
+        assert x == b.next(l)
+        if x != c.next(l) { differs = true }
+    }
+    assert differs
+}
+
+test "a step between blocks is a few hundredths of a cent" {
+    let l = law(CENTS, 96000.0)
+    let w = wander(5)
+    let last = 0.0
+    let worst = 0.0
+    for i in 0..80000 {
+        w.advance(l)
+        worst = std.f64.max(worst, std.f64.abs(w.cents() - last))
+        last = w.cents()
+    }
+    assert worst < 0.03
+}
