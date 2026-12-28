@@ -1,0 +1,873 @@
+namespace spacelab.b259
+
+// The 259's principal oscillator in time: the static circuit of b259.blood with its four poles,
+// stepped inside the tick.
+//
+// State, per voice (`State`), with time in ticks:
+//
+//   phi' = w * max(0, 1 + jack + index)                 cycles; linear FM that stops at zero [D]
+//   u'   = ka * (33k * (v * (1/15k + g) + i_off) - u)   the folder's amplifier, 10.26 kHz [D]
+//   x    = clamp(v + u, -5.9, 5.9)                      its rails [M]
+//   q'   = kf * (fold(x) - 0.53 x - q)                  the folder's filter, 1.326 kHz [D][P]
+//   y    = 0.53 x + q                                   treble passes round the folder [M]
+//   dc'  = kc * (y - dc)                                the 10 uF coupling, 1.45 Hz [D]
+//   m    = HIGH ORDER mix of clamp(y - dc, -5.1, 5.1) and the harmonics path
+//   z'   = ka * (-0.40244 m + 5.2548 am - z)            the output stage, 10.26 kHz [D]
+//   FINAL = 1.92 * (z + am)
+//
+// and two more for the FM: `jdc` and `idc` follow the jack and the modulation oscillator's
+// share and are taken off them, which removes their DC.
+//
+// A tick is `STEPS` Runge-Kutta steps of order four. The right-hand side has corners and jumps:
+// the core turns round and the saw jumps, the M wave switches at the triangle's zero, `v + u`
+// passes a corner of the folder or a rail, `y - dc` reaches the limiter, the frequency reaches
+// zero, the modulation wave jumps. Between two of those everything is smooth, so a step ends at
+// each (`Regime` says which side of each the voice is on), and the next begins on the other
+// side. The instant is found on the cubic through the step's end values and slopes.
+//
+// Each step's output is kept as that cubic, and the tick's cubics are integrated against the
+// Legendre polynomials, `m[d] = integral over 0..1 of f(u) P_d(2u - 1) du`, exactly. Those
+// moments go to `spacelab.exco.Ring.push`, the only place where the signal is sampled.
+//
+// So every output has two values: *now*, from the state at the tick's end, for cables that
+// close a loop; and *heard*, the band-limited sample, sixteen ticks late, for everything else.
+//
+// Nothing here allocates.
+
+/// The frequency stops at zero and the phase never runs backwards, as on a real 259. `false`
+/// gives SpaceLab's through-zero version: the phase runs backwards while `1 + jack + index` is
+/// negative.
+pub const HELIX_STOPS_AT_ZERO: bool = true
+
+/// Runge-Kutta steps in a tick with no event in it.
+pub const STEPS: u64 = 4
+
+/// Steps a tick may take in all; past that the rest of the tick is stepped without stopping at
+/// events. A tick at 20 kHz and full fold has about twenty.
+const STEPS_MOST: u64 = 96
+
+/// What one voice carries from tick to tick through its poles.
+@repr(C)
+@derive(Copy)
+pub struct State {
+    phi: f64        // the core's phase, cycles, 0 to 1
+    u: f64          // the folder's amplifier
+    q: f64          // the folder's filter
+    dc: f64         // the coupling capacitor
+    z: f64          // the output stage
+    jdc: f64        // what the FM jack's coupling holds
+    idc: f64        // what the modulation oscillator's coupling into the FM holds
+}
+
+pub fn rest() -> State { State { phi: 0.0, u: 0.0, q: 0.0, dc: 0.0, z: 0.0, jdc: 0.0, idc: 0.0 } }
+
+/// Which side of each corner the voice is on. The right-hand side is smooth while it holds.
+@repr(C)
+@derive(Copy)
+pub struct Regime {
+    seg: u64        // the core: 0 rising above zero, 1 falling above, 2 falling below, 3 rising below
+    zone: u64     // v + u among the folder's corners and the rails: 0 on the lower rail, 6 round zero, 12 on the upper rail
+    limit: u64      // y - dc at the limiter: 0 below -5.1, 1 inside, 2 above 5.1
+    run: bool       // the frequency is above zero
+}
+
+/// What arrives at the voice at one instant, with how fast each moves, per tick.
+@repr(C)
+@derive(Copy)
+pub struct Jacks {
+    w: f64          // the pitch before FM, cycles per tick
+    t: f64          // TIMBRE: knob plus CV
+    s: f64          // SYMMETRY: knob plus CV
+    fm: f64         // the FM jack: its amount times its volts
+    m: f64          // the modulation wave, 0 to 5 V
+    tr: f64
+    sr: f64
+    fmr: f64
+    mr: f64
+}
+
+/// What changes slowly and is held for a tick: the vactrols, and the switches.
+@repr(C)
+@derive(Copy)
+pub struct Slow {
+    d: f64          // the share of the cycle the core's rise takes
+    climb: f64      // the triangle's slope over the phase while it rises, 2 / d,
+    drop: f64       // and while it falls, -2 / (1 - d)
+    node: f64       // the timbre node's resistance to ground with the index vactrol, ohms
+    gi: f64         // the index vactrol into the timbre node, siemens; 0 with TO TIMBRE off
+    cs: f64         // the harmonics path: this much sine
+    ch: f64         // and this much harmonics wave
+    ay: f64         // HIGH ORDER: this much folder
+    ah: f64         // and this much harmonics path
+    share: f64      // AM: what the index vactrol lets through; 0 with TO AMPLITUDE off
+    depth: f64      // FM: deviation over pitch for a volt of modulation wave; 0 with TO PITCH off
+    low: bool       // the modulation oscillator is in LOW: its DC reaches the FM
+}
+
+/// Everything at one instant: the state's slopes, the outputs *now*, and the four quantities
+/// that have corners. With `full`, the slopes of the outputs and of those four as well.
+@repr(C)
+@derive(Copy)
+pub struct Eval {
+    rate: State
+    fin: f64        // FINAL, volts
+    sine: f64       // the sine output, volts
+    fin_r: f64
+    sine_r: f64
+    g: [f64; 4]     // phase, v + u, 1 + jack + index, y - dc
+    gr: [f64; 4]
+}
+
+/// The outputs at one instant.
+@repr(C)
+@derive(Copy)
+pub struct Outputs {
+    fin: f64
+    sine: f64
+}
+
+/// What the voices share: the dead zone's table, the folder by zone, the poles for a tick
+/// rate, and the tables of the projection.
+@repr(C)
+@derive(Copy)
+pub struct Board {
+    dz: DeadZone
+    edge: [f64; 12]         // the rails and the folder's corners, rising
+    piece: [f64; 13]        // the folder's slope in each zone
+    lift: [f64; 13]         // and what it adds there
+    rate: f64               // ticks a second
+    ka: f64                 // the poles, radians per tick
+    kf: f64
+    kc: f64
+    kfm: f64
+    up: f64                 // a vactrol's LED per tick, rising and falling
+    down: f64
+    index_full: f64         // the index vactrol's conductance at full INDEX
+    odd: [f64; 20]          // 1 / (2 d + 1)
+    grid: [f64; 320]        // `antiderivatives` at the ends of the steps of a tick with no event
+}
+
+/// The Legendre polynomials' first four antiderivatives at `x`, -1 to 1: `q[n * 16 + d]` is the
+/// one of P_d taken n + 1 times. Integrating a cubic against P_d by parts needs no more.
+fn antiderivatives(odd: [f64; 20], x: f64, mut q: [f64; 64]) {
+    let p: [f64; 20] = [0.0; 20]
+    p[0] = 1.0
+    p[1] = x
+    for n in 1..19u64 {
+        let k = n.to_f64()
+        p[n + 1] = ((2.0 * k + 1.0) * x * p[n] - k * p[n - 1]) / (k + 1.0)
+    }
+    // the antiderivative of P_d is (P_{d+1} - P_{d-1}) / (2 d + 1), and so on down
+    let most: u64 = 19
+    for level in 0..4u64 {
+        most = most - 1
+        let below = p[0]
+        p[0] = p[1]
+        for d in 1..(most + 1) {
+            let here = p[d]
+            p[d] = (p[d + 1] - below) * odd[d]
+            below = here
+        }
+        for d in 0..16u64 { q[level * 16 + d] = p[d] }
+    }
+}
+
+pub fn board(rate: f64) -> Board {
+    let b = Board { dz: dead_zone(), edge: [0.0; 12], piece: [0.0; 13], lift: [0.0; 13], rate: rate,
+        ka: 2.0 * std.f64.PI * POLE_AMP_HZ / rate, kf: 2.0 * std.f64.PI * POLE_FOLD_HZ / rate,
+        kc: 2.0 * std.f64.PI * POLE_COUPLING_HZ / rate, kfm: 2.0 * std.f64.PI * FM_COUPLING_HZ / rate,
+        up: 1.0 - std.f64.exp(-1.0 / (VACTROL_UP_S * rate)), down: 1.0 - std.f64.exp(-1.0 / (VACTROL_DOWN_S * rate)),
+        index_full: vactrol(INDEX_MA), odd: [0.0; 20], grid: [0.0; 320] }
+    b.edge[0] = -RAIL
+    b.edge[11] = RAIL
+    for k in 0..5u64 {
+        b.edge[6 + k] = FOLD_TH[k]
+        b.edge[5 - k] = -FOLD_TH[k]
+    }
+    // zone 6 + n has passed n corners upwards, 6 - n downwards
+    let slope: f64 = FOLD_STRAIGHT
+    let lift: f64 = 0.0
+    b.piece[6] = slope
+    for k in 0..5u64 {
+        slope = slope + FOLD_W[k]
+        lift = lift - FOLD_W[k] * FOLD_TH[k]
+        b.piece[7 + k] = slope
+        b.lift[7 + k] = lift
+        b.piece[5 - k] = slope
+        b.lift[5 - k] = -lift
+    }
+    b.lift[12] = fold(RAIL)
+    b.lift[0] = fold(-RAIL)
+    for d in 0..20u64 { b.odd[d] = 1.0 / (2.0 * d.to_f64() + 1.0) }
+    for i in 0..(STEPS + 1) {
+        let q: [f64; 64] = [0.0; 64]
+        antiderivatives(b.odd, 2.0 * i.to_f64() / STEPS.to_f64() - 1.0, mut q)
+        for n in 0..64u64 { b.grid[i * 64 + n] = q[n] }
+    }
+    b
+}
+
+/// What the jacks make of themselves before they meet the state: the FM, the JFET's drive,
+/// the mirror and the AM gain. While TIMBRE, SYMMETRY and the modulation wave stand still it
+/// changes only with the pitch and the FM jack.
+@repr(C)
+@derive(Copy)
+pub struct Feed {
+    w: f64          // the pitch before FM, cycles per tick
+    jack: f64       // the FM jack's deviation over pitch
+    index: f64      // the modulation oscillator's
+    amp: f64        // the amplifier's feedback path settles to `amp * v + off`
+    off: f64
+    h2: f64         // second and third harmonic at the folder's input
+    h3: f64
+    mirrored: f64   // the mirror's gain
+    am: f64         // the balanced modulator's gain times the index vactrol's share
+    te: f64         // the effective timbre
+    jack_r: f64     // how fast those move, per tick
+    index_r: f64
+    half_r: f64
+    mirrored_r: f64
+    am_r: f64
+}
+
+const PER_SHUT: f64 = 1.0 / TIMBRE_SHUT
+const PER_TRAVEL: f64 = 1.0 / (1.0 - T_START)
+const PER_ONSET: f64 = 1.0 / JFET_ONSET
+const PER_SPAN: f64 = 1.0 / JFET_SPAN
+const PER_GROUND: f64 = 1.0 / R_GROUND
+const PER_TIMBRE: f64 = 1.0 / R_TIMBRE
+const JFET_GAIN: f64 = (A_MAX / A_SINE - GAIN_SHUT) / R_FEEDBACK
+const JACK_GAIN: f64 = FM_JACK / 5.0
+const QUARTER: f64 = 0.5 * std.f64.PI
+
+pub fn feed(k: Slow, j: Jacks) -> Feed {
+    // the timbre node and the JFET
+    let te_raw = 1.0 - (TIMBRE_VOLTS * (1.0 - j.t) * PER_TIMBRE + j.m * k.gi) * k.node * PER_SHUT
+    let te = std.f64.clamp(te_raw, 0.0, 1.0)
+    let open_raw = (te - T_START) * PER_TRAVEL
+    let open = std.f64.clamp(open_raw, 0.0, 1.0)
+    let g = open * JFET_GAIN
+    let c1_raw = (A_MAX - A_SINE * (GAIN_SHUT + R_FEEDBACK * g)) * PER_SPAN
+    let c1 = std.f64.clamp(c1_raw, 0.0, 1.0)
+    let c2 = std.f64.min(1.0, open * PER_ONSET)
+    let half = c1 * c2
+    let v_off = OFFSET_VOLTS - OFFSET_PER_SYMMETRY * j.s
+    let den = 1.0 / (1.0 + R_OFFSET * g)
+    // how fast the JFET moves: only where no clamp holds it
+    let te_r = if te_raw == te { (TIMBRE_VOLTS * j.tr * PER_TIMBRE - j.mr * k.gi) * k.node * PER_SHUT } else { 0.0 }
+    let open_r = if open_raw == open { te_r * PER_TRAVEL } else { 0.0 }
+    let c1_r = if c1_raw == c1 { -A_SINE * R_FEEDBACK * open_r * JFET_GAIN * PER_SPAN } else { 0.0 }
+    let c2_r = if open < JFET_ONSET { open_r * PER_ONSET } else { 0.0 }
+    Feed { w: j.w, jack: JACK_GAIN * j.fm, index: k.depth * (j.m - 2.5),
+        amp: R_FEEDBACK * (PER_GROUND + g), off: R_FEEDBACK * v_off * g * den,
+        h2: SINE_H2 + JFET_H2 * half, h3: JFET_H3 * half,
+        mirrored: mirror(j.s), am: if k.share != 0.0 { am_gain(j.m) * k.share } else { 0.0 }, te: te,
+        jack_r: JACK_GAIN * j.fmr, index_r: k.depth * j.mr, half_r: c1_r * c2 + c1 * c2_r,
+        mirrored_r: if j.sr != 0.0 { mirror_slope(j.s) * j.sr } else { 0.0 },
+        am_r: if k.share != 0.0 && j.mr != 0.0 { am_gain_slope(j.m) * j.mr * k.share } else { 0.0 } }
+}
+
+/// The voice at one instant. `rg` says on which side of each corner to work: at a corner or a
+/// jump it is what picks the side.
+pub fn eval(b: Board, k: Slow, st: State, rg: Regime, f: Feed, full: bool) -> Eval {
+    // the frequency: linear FM from the jack and from the modulation oscillator
+    let jdc_r = b.kfm * (f.jack - st.jdc)
+    let idc_r = if k.low { 0.0 } else { b.kfm * (f.index - st.idc) }
+    let r = 1.0 + f.jack - st.jdc + (if k.low { f.index } else { f.index - st.idc })
+    let speed = if HELIX_STOPS_AT_ZERO { if rg.run { f.w * std.f64.max(r, 0.0) } else { 0.0 } } else { f.w * r }
+
+    // the core and the sine
+    let rising = rg.seg == 0 || rg.seg == 3
+    let above = rg.seg < 2
+    let tri_slope = if rising { k.climb } else { k.drop }
+    let tri_raw = if rg.seg == 0 { st.phi * tri_slope } else if rg.seg == 3 { (st.phi - 1.0) * tri_slope } else { 1.0 + (st.phi - 0.5 * k.d) * tri_slope }
+    let tri = std.f64.clamp(tri_raw, -1.0, 1.0)
+    let p = unit(tri)
+    let p2 = p * p
+    let s = SINE * (p + SINE_H2 * (1.0 - 2.0 * p2))
+
+    // the folder's amplifier
+    let v = A_SINE * (p + f.h2 * (1.0 - 2.0 * p2) + f.h3 * p * (3.0 - 4.0 * p2))
+    let u_r = b.ka * (f.amp * v + f.off - st.u)
+    let xr = v + st.u
+    let free = rg.zone > 0 && rg.zone < 12
+    let x = if free { xr } else if rg.zone == 0 { -RAIL } else { RAIL }
+
+    // the folder and its filter
+    let folded = (if free { b.piece[rg.zone] * x } else { 0.0 }) + b.lift[rg.zone]
+    let q_r = b.kf * (folded - BYPASS * x - st.q)
+    let y = BYPASS * x + st.q
+    let dc_r = b.kc * (y - st.dc)
+    let yd = y - st.dc
+    let yl = if rg.limit == 1 { yd } else if rg.limit == 0 { -LIMIT } else { LIMIT }
+
+    // the harmonics path
+    let dead = b.dz.at(tri)
+    let saw_gain = HARMONICS_SIGN * (if rising { SAW_RISING } else { SAW_FALLING })
+    let mirrored = if above { 1.0 } else { f.mirrored }
+    let h = saw_gain * dead * mirrored
+    let hp = k.cs * s + k.ch * h
+
+    // HIGH ORDER, AM and the output stage
+    let mix = k.ay * yl + k.ah * hp
+    let am = mix * f.am
+    let z_r = b.ka * (OUT_MIX * mix + OUT_AM * am - st.z)
+
+    let e = Eval { rate: State { phi: speed, u: u_r, q: q_r, dc: dc_r, z: z_r, jdc: jdc_r, idc: idc_r },
+        fin: MAKEUP * (st.z + am), sine: s, fin_r: 0.0, sine_r: 0.0, g: [st.phi, xr, r, yd], gr: [0.0; 4] }
+    if !full { return e }
+
+    // how fast each of those moves
+    let tri_r = if tri_raw == tri { tri_slope * speed } else { 0.0 }
+    let p_r = QUARTER * std.f64.sqrt(std.f64.max(1.0 - p2, 0.0)) * tri_r
+    let s_r = SINE * (1.0 - 4.0 * SINE_H2 * p) * p_r
+    let v_p = A_SINE * (1.0 - 4.0 * f.h2 * p + f.h3 * (3.0 - 12.0 * p2))
+    let v_half = A_SINE * (JFET_H2 * (1.0 - 2.0 * p2) + JFET_H3 * p * (3.0 - 4.0 * p2))
+    let xr_r = v_p * p_r + v_half * f.half_r + u_r
+    let x_r = if free { xr_r } else { 0.0 }
+    let yd_r = BYPASS * x_r + q_r - dc_r
+    e.sine_r = s_r
+    e.gr = [speed, xr_r, f.jack_r - jdc_r + f.index_r - idc_r, yd_r]
+    if f.am != 0.0 || f.am_r != 0.0 {
+        // AM passes the mix straight to the output, so the output moves as fast as the mix does
+        let yl_r = if rg.limit == 1 { yd_r } else { 0.0 }
+        let h_r = saw_gain * (b.dz.slope_at(tri) * tri_r * mirrored + dead * (if above { 0.0 } else { f.mirrored_r }))
+        let mix_r = k.ay * yl_r + k.ah * (k.cs * s_r + k.ch * h_r)
+        e.fin_r = MAKEUP * (z_r + mix_r * f.am + mix * f.am_r)
+    } else {
+        e.fin_r = MAKEUP * z_r
+    }
+    e
+}
+
+/// The slopes of the state for what arrives at the jacks: the right-hand side.
+pub fn slopes(b: Board, k: Slow, st: State, rg: Regime, j: Jacks) -> State { eval(b, k, st, rg, feed(k, j), false).rate }
+
+/// The outputs *now*, from the state.
+pub fn outputs(b: Board, k: Slow, st: State, rg: Regime, j: Jacks) -> Outputs {
+    let e = eval(b, k, st, rg, feed(k, j), false)
+    Outputs { fin: e.fin, sine: e.sine }
+}
+
+/// The lower and upper bound of each of the four quantities in a regime.
+fn bounds(b: Board, k: Slow, rg: Regime, mut lo: [f64; 4], mut hi: [f64; 4]) {
+    let turn = 0.5 * k.d
+    lo[0] = if rg.seg == 0 { 0.0 } else if rg.seg == 1 { turn } else if rg.seg == 2 { 0.5 } else { 1.0 - turn }
+    hi[0] = if rg.seg == 0 { turn } else if rg.seg == 1 { 0.5 } else if rg.seg == 2 { 1.0 - turn } else { 1.0 }
+    lo[1] = if rg.zone == 0 { -std.f64.INFINITY } else { b.edge[rg.zone - 1] }
+    hi[1] = if rg.zone == 12 { std.f64.INFINITY } else { b.edge[rg.zone] }
+    if HELIX_STOPS_AT_ZERO {
+        lo[2] = if rg.run { 0.0 } else { -std.f64.INFINITY }
+        hi[2] = if rg.run { std.f64.INFINITY } else { 0.0 }
+    } else {
+        lo[2] = -std.f64.INFINITY
+        hi[2] = std.f64.INFINITY
+    }
+    lo[3] = if rg.limit == 0 { -std.f64.INFINITY } else if rg.limit == 1 { -LIMIT } else { LIMIT }
+    hi[3] = if rg.limit == 0 { -LIMIT } else if rg.limit == 1 { LIMIT } else { std.f64.INFINITY }
+}
+
+/// The regime a state is in, found from scratch: for a voice that starts or was set by hand.
+pub fn locate(b: Board, k: Slow, st: State, j: Jacks) -> Regime {
+    let rg = Regime { seg: 0, zone: 6, limit: 1, run: true }
+    let turn = 0.5 * k.d
+    rg.seg = if st.phi < turn { 0 } else if st.phi < 0.5 { 1 } else if st.phi < 1.0 - turn { 2 } else { 3 }
+    let f = feed(k, j)
+    let e = eval(b, k, st, rg, f, false)
+    let zone: u64 = 0
+    for i in 0..12u64 { if e.g[1] > b.edge[i] { zone = i + 1 } }
+    rg.zone = zone
+    rg.run = e.g[2] > 0.0
+    let again = eval(b, k, st, rg, f, false)
+    rg.limit = if again.g[3] < -LIMIT { 0 } else if again.g[3] > LIMIT { 2 } else { 1 }
+    rg
+}
+
+/// Whether the cubic through `f0` and `f1`, with slopes `d0` and `d1` per unit, cannot rise
+/// above zero between them: it lies inside the hull of its four control points.
+@inline fn stays_below(f0: f64, d0: f64, f1: f64, d1: f64) -> bool {
+    f0 <= 0.0 && f1 <= 0.0 && 3.0 * f0 + d0 <= 0.0 && 3.0 * f1 - d1 <= 0.0
+}
+
+/// Where in 0..1 the cubic through `f0` and `f1`, with slopes `d0` and `d1` per unit, first
+/// rises above zero, given that it starts at or below it; 2 if it does not. A start a hair above
+/// zero counts as below unless the cubic is on its way up: then the answer is 0.
+pub fn first_rise(f0: f64, d0: f64, f1: f64, d1: f64) -> f64 {
+    // the cubic lies inside the hull of its control points
+    if stays_below(f0, d0, f1, d1) { return 2.0 }
+    let c1 = d0
+    let c2 = 3.0 * (f1 - f0) - 2.0 * d0 - d1
+    let c3 = -2.0 * (f1 - f0) + d0 + d1
+    let inside = f0 <= 0.0
+    if !inside {
+        if d0 > 0.0 || (d0 == 0.0 && (c2 > 0.0 || (c2 == 0.0 && c3 > 0.0))) { return 0.0 }
+    }
+    // where it turns, in order: between two of those it only rises or only falls
+    let stop: [f64; 4] = [0.0, 1.0, 1.0, 1.0]
+    let n: u64 = 1
+    let qa = 3.0 * c3
+    let qb = 2.0 * c2
+    if qa == 0.0 {
+        if qb != 0.0 {
+            let t = -c1 / qb
+            if t > 0.0 && t < 1.0 {
+                stop[1] = t
+                n = 2
+            }
+        }
+    } else {
+        let disc = qb * qb - 4.0 * qa * c1
+        if disc > 0.0 {
+            let root = std.f64.sqrt(disc)
+            let w = -0.5 * (qb + (if qb < 0.0 { -root } else { root }))
+            let t1 = w / qa
+            let t2 = if w != 0.0 { c1 / w } else { t1 }
+            let first = std.f64.min(t1, t2)
+            let second = std.f64.max(t1, t2)
+            if first > 0.0 && first < 1.0 {
+                stop[n] = first
+                n = n + 1
+            }
+            if second > 0.0 && second < 1.0 && second > first {
+                stop[n] = second
+                n = n + 1
+            }
+        }
+    }
+    stop[n] = 1.0
+    for i in 0..n {
+        let a = stop[i]
+        let e = stop[i + 1]
+        let fe = f0 + e * (c1 + e * (c2 + e * c3))
+        if !inside {
+            if fe <= 0.0 { inside = true }
+            continue
+        }
+        if fe <= 0.0 { continue }
+        // the root in (a, e]: Newton, held inside the bracket
+        let low = a
+        let high = e
+        let t = 0.5 * (a + e)
+        for it in 0..80u64 {
+            let ft = f0 + t * (c1 + t * (c2 + t * c3))
+            if ft > 0.0 { high = t } else { low = t }
+            let slope = c1 + t * (2.0 * c2 + t * 3.0 * c3)
+            let next = if slope != 0.0 { t - ft / slope } else { low - 1.0 }
+            let to = if next > low && next < high { next } else { 0.5 * (low + high) }
+            let moved = std.f64.abs(to - t)
+            t = to
+            if moved <= 1.0e-15 { break }
+        }
+        return t
+    }
+    2.0
+}
+
+/// The modulation wave over one tick: from `start` to `end` in straight lines, with up to four
+/// jumps. Jump k is at `at[k]`, 0 to 1 and rising; the wave arrives there at `before[k]` and
+/// leaves at `after[k]`.
+@repr(C)
+@derive(Copy)
+pub struct Wave {
+    start: f64
+    end: f64
+    n: u64
+    at: [f64; 4]
+    before: [f64; 4]
+    after: [f64; 4]
+}
+
+/// A modulation wave that stands at `m` volts.
+pub fn steady(m: f64) -> Wave { Wave { start: m, end: m, n: 0, at: [0.0; 4], before: [0.0; 4], after: [0.0; 4] } }
+
+/// A modulation wave that runs straight from `a` to `b` volts over the tick.
+pub fn line(a: f64, b: f64) -> Wave { Wave { start: a, end: b, n: 0, at: [0.0; 4], before: [0.0; 4], after: [0.0; 4] } }
+
+/// One tick's controls, as they stand at the tick's end. Those that may move at audio rate (the
+/// pitch, TIMBRE, SYMMETRY and the FM jack) run in a straight line from the last tick's value.
+@repr(C)
+@derive(Copy)
+pub struct Knobs {
+    w: f64              // the pitch before FM, cycles per tick
+    timbre: f64         // knob plus CV
+    symmetry: f64       // knob plus CV, 0 to 1
+    order: f64          // HIGH ORDER, 0 to 1
+    index: f64          // INDEX, 0 to 1
+    fm: f64             // the FM jack: its amount, 0 to 1, times its volts
+    to_pitch: bool      // the modulation oscillator's three switches
+    to_timbre: bool
+    to_amp: bool
+    low: bool           // the modulation oscillator is in LOW
+    want_sine: bool     // the sine output is patched: project it
+}
+
+pub fn knobs(w: f64, timbre: f64, symmetry: f64, order: f64) -> Knobs {
+    Knobs { w: w, timbre: timbre, symmetry: symmetry, order: order, index: 0.0, fm: 0.0, to_pitch: false, to_timbre: false, to_amp: false, low: false, want_sine: true }
+}
+
+/// A tick's two outputs, each *now* (from the state at the tick's end) and *heard* (the
+/// band-limited sample, sixteen ticks late).
+@repr(C)
+@derive(Copy)
+pub struct Out {
+    fin_now: f64
+    fin: f64
+    sine_now: f64
+    sine: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Voice {
+    st: State
+    rg: Regime
+    slow: Slow
+    last: Jacks             // where the lines ended last tick
+    led_index: f64          // the vactrols' LED currents, mA, smoothed
+    led_fold: f64
+    led_harm: f64
+    te_slow: f64            // the harmonics fade's: the effective timbre, smoothed
+    te: f64                 // the effective timbre at the end of the last tick
+    held: [f64; 6]          // what the held controls were last worked out from
+    slow_w: f64
+    was: [f64; 4]           // the last arguments of the four power laws,
+    gave: [f64; 4]          // and their values
+    live: bool
+    fin_ring: spacelab.exco.Ring
+    sine_ring: spacelab.exco.Ring
+    steps: u64              // steps the last tick took
+    events: u64             // corners and jumps it met
+    hurried: u64            // ticks that ran out of steps
+}
+
+pub fn voice() -> Voice {
+    Voice { st: rest(), rg: Regime { seg: 0, zone: 6, limit: 1, run: true },
+        slow: Slow { d: 0.5, climb: 4.0, drop: -4.0, node: 1.0 / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND), gi: 0.0, cs: 1.0, ch: 0.0, ay: ORDER_GAIN, ah: 0.0, share: 0.0, depth: 0.0, low: false },
+        last: Jacks { w: 0.0, t: 0.0, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 },
+        led_index: 0.0, led_fold: 0.0, led_harm: 0.0, te_slow: 0.0, te: 0.0, held: [-1.0; 6], slow_w: -1.0, was: [-1.0; 4], gave: [0.0; 4], live: false,
+        fin_ring: spacelab.exco.ring(), sine_ring: spacelab.exco.ring(), steps: 0, events: 0, hurried: 0 }
+}
+
+/// Start again at `phase`, with every pole at rest; the next tick takes its controls as settled.
+pub fn Voice.reset(mut v: Voice, phase: f64) {
+    v.st = rest()
+    v.st.phi = phase - std.f64.floor(phase)
+    v.live = false
+}
+
+/// `x ^ 0.9`, kept from the last call with the same `x`: the vactrols move rarely.
+fn Voice.law(mut v: Voice, slot: u64, x: f64) -> f64 {
+    if v.was[slot] != x {
+        v.was[slot] = x
+        v.gave[slot] = std.f64.pow(std.f64.max(x, 1.0e-6), VACTROL_GAMMA)
+    }
+    v.gave[slot]
+}
+
+/// A vactrol's LED current a tick on: quick to rise, slow to fall.
+@inline fn led(now: f64, to: f64, up: f64, down: f64) -> f64 {
+    let next = now + (to - now) * (if to > now { up } else { down })
+    if std.f64.abs(to - next) < 1.0e-9 { to } else { next }
+}
+
+/// The controls held for this tick, from the vactrols as they stand. Most ticks nothing has
+/// moved and the last tick's stand.
+fn Voice.hold(mut v: Voice, b: Board, k: Knobs) {
+    let switches = (if k.to_timbre { 1.0 } else { 0.0 }) + (if k.to_amp { 2.0 } else { 0.0 }) + (if k.to_pitch { 4.0 } else { 0.0 }) + (if k.low { 8.0 } else { 0.0 })
+    let now: [f64; 6] = [k.w, v.led_index, v.led_fold, v.led_harm, v.te_slow, switches]
+    let same = true
+    for i in 0..6u64 { if now[i] != v.held[i] { same = false } }
+    if same { return }
+    v.held = now
+    let index = v.law(0, v.led_index) / VACTROL_R1
+    let ge = v.law(1, v.led_fold) / VACTROL_R1
+    let gf = v.law(2, v.led_harm) / VACTROL_R1
+    let keep = 1.0 / (1.0 + FADE * v.law(3, v.te_slow))
+    if k.w != v.slow_w {
+        v.slow_w = k.w
+        v.slow.d = rise(lean(k.w * b.rate))
+        v.slow.climb = 2.0 / v.slow.d
+        v.slow.drop = -2.0 / (1.0 - v.slow.d)
+    }
+    v.slow.gi = if k.to_timbre { index } else { 0.0 }
+    v.slow.node = 1.0 / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND + v.slow.gi)
+    v.slow.cs = (1.0 + FADE_GAIN) * keep - FADE_GAIN
+    v.slow.ch = (1.0 + FADE_GAIN) * (1.0 - keep)
+    v.slow.ay = ORDER_GAIN * ge / (ge + gf)
+    v.slow.ah = ORDER_GAIN * gf / (ge + gf)
+    v.slow.share = if k.to_amp { am_share(index) } else { 0.0 }
+    v.slow.depth = if k.to_pitch { FM_INDEX * index / b.index_full / 2.5 } else { 0.0 }
+    v.slow.low = k.low
+}
+
+/// A cubic piece's value and its first three derivatives at one of its ends, scaled for the
+/// integration by parts: f, f'/2, f''/4, f'''/8 with the tick as the unit of time.
+@repr(C)
+@derive(Copy)
+struct Ends {
+    a: [f64; 4]
+    b: [f64; 4]
+}
+
+/// The cubic over a step of length `h` through `f0` and `f1` with slopes `r0` and `r1`.
+@inline fn piece(f0: f64, r0: f64, f1: f64, r1: f64, h: f64) -> Ends {
+    let jump = f1 - f0
+    if h < 1.0e-4 {
+        // too short for its bends to be told from rounding: a straight line, which is as good there
+        let r = jump / h
+        return Ends { a: [f0, 0.5 * r, 0.0, 0.0], b: [f1, 0.5 * r, 0.0, 0.0] }
+    }
+    let c2 = (3.0 * jump - h * (2.0 * r0 + r1)) / (h * h)
+    let c3 = (-2.0 * jump + h * (r0 + r1)) / (h * h * h)
+    Ends { a: [f0, 0.5 * r0, 0.5 * c2, 0.75 * c3], b: [f1, 0.5 * r1, 0.5 * c2 + 1.5 * c3 * h, 0.75 * c3] }
+}
+
+/// Adds to the moments what one place in the tick contributes: `c` is the piece that ends there
+/// less the piece that begins there, as `Ends` gives them. The antiderivatives there are those
+/// of step end `place` in the board's table, or `here` for a place past its last.
+@inline fn add_place(mut m: [f64; 16], b: Board, here: [f64; 64], place: u64, c: [f64; 4]) {
+    let smooth = c[0] == 0.0 && c[1] == 0.0
+    // where value and slope carry on, only the bends differ
+    if smooth && c[2] == 0.0 && c[3] == 0.0 { return }
+    let c0 = 0.5 * c[0]
+    let c1 = 0.5 * c[1]
+    let c2 = 0.5 * c[2]
+    let c3 = 0.5 * c[3]
+    if place <= STEPS {
+        let at = place * 64
+        if smooth {
+            for d in 0..16u64 { m[d] += c2 * b.grid[at + 32 + d] - c3 * b.grid[at + 48 + d] }
+        } else {
+            for d in 0..16u64 { m[d] += c0 * b.grid[at + d] - c1 * b.grid[at + 16 + d] + c2 * b.grid[at + 32 + d] - c3 * b.grid[at + 48 + d] }
+        }
+    } else {
+        if smooth {
+            for d in 0..16u64 { m[d] += c2 * here[32 + d] - c3 * here[48 + d] }
+        } else {
+            for d in 0..16u64 { m[d] += c0 * here[d] - c1 * here[16 + d] + c2 * here[32 + d] - c3 * here[48 + d] }
+        }
+    }
+}
+
+@inline fn step_to(st: State, r: State, h: f64) -> State {
+    State { phi: st.phi + h * r.phi, u: st.u + h * r.u, q: st.q + h * r.q, dc: st.dc + h * r.dc, z: st.z + h * r.z, jdc: st.jdc + h * r.jdc, idc: st.idc + h * r.idc }
+}
+
+/// Where the lines stand at `t` of the tick: `from` at its start, `to` at its end, and the
+/// modulation wave on the stretch from `ta` to `tb`, where it runs from `ma` to `mb`.
+@inline fn jacks_at(from: Jacks, to: Jacks, t: f64, ta: f64, tb: f64, ma: f64, mb: f64) -> Jacks {
+    let mr = if tb > ta { (mb - ma) / (tb - ta) } else { 0.0 }
+    Jacks { w: from.w + (to.w - from.w) * t, t: from.t + (to.t - from.t) * t, s: from.s + (to.s - from.s) * t, fm: from.fm + (to.fm - from.fm) * t,
+        m: ma + mr * (t - ta), tr: to.t - from.t, sr: to.s - from.s, fmr: to.fm - from.fm, mr: mr }
+}
+
+/// One tick. `wave` is the modulation oscillator's wave over it, 0 to 5 V.
+pub fn Voice.tick(mut v: Voice, b: Board, proj: spacelab.exco.Projector, k: Knobs, wave: Wave) -> Out {
+    let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave.end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+    let led_index = INDEX_MA * std.f64.clamp(k.index, 0.0, 1.0)
+    let order = std.f64.clamp(k.order, 0.0, 1.0)
+    if !v.live {
+        // a voice that starts takes its controls as having stood for ever
+        v.last = j1
+        v.last.m = wave.start
+        v.led_index = led_index
+        v.led_fold = ORDER_MA * (1.0 - order)
+        v.led_harm = ORDER_MA * order
+        v.te_slow = timbre(k.timbre, wave.start, if k.to_timbre { index_vactrol(k.index) } else { 0.0 })
+        v.hold(b, k)
+        v.rg = locate(b, v.slow, v.st, v.last)
+        v.live = true
+    } else {
+        v.led_index = led(v.led_index, led_index, b.up, b.down)
+        v.led_fold = led(v.led_fold, ORDER_MA * (1.0 - order), b.up, b.down)
+        v.led_harm = led(v.led_harm, ORDER_MA * order, b.up, b.down)
+        v.te_slow = led(v.te_slow, v.te, b.up, b.down)
+        v.hold(b, k)
+    }
+    let j0 = v.last
+    let w_r = j1.w - j0.w
+    let fm_r = j1.fm - j0.fm
+    let slow = v.slow
+    let st = v.st
+    let rg = v.rg
+    let lo: [f64; 4] = [0.0; 4]
+    let hi: [f64; 4] = [0.0; 4]
+    bounds(b, slow, rg, mut lo, mut hi)
+
+    let mf: [f64; 16] = [0.0; 16]       // FINAL's moments
+    let ms: [f64; 16] = [0.0; 16]       // the sine's
+    let here: [f64; 64] = [0.0; 64]     // the antiderivatives at the place being closed, when it is on no step's end
+    let ended_f: [f64; 4] = [0.0; 4]    // the piece that ends at the place being closed
+    let ended_s: [f64; 4] = [0.0; 4]
+    let steps: u64 = 0
+    let events: u64 = 0
+    let hurry = false
+    let fin_now: f64 = 0.0
+    let sine_now: f64 = 0.0
+
+    let t: f64 = 0.0
+    let place: u64 = 0                  // where `t` is in `b.grid`, or STEPS + 1 when it is on no step's end
+    let jumps = if wave.n < 4 { wave.n } else { 4 }
+    for stretch in 0..(jumps + 1) {
+        let ta = if stretch == 0 { 0.0 } else { std.f64.clamp(wave.at[stretch - 1], t, 1.0) }
+        let tb = if stretch == jumps { 1.0 } else { std.f64.clamp(wave.at[stretch], ta, 1.0) }
+        let ma = if stretch == 0 { wave.start } else { wave.after[stretch - 1] }
+        let mb = if stretch == jumps { wave.end } else { wave.before[stretch] }
+        // while TIMBRE, SYMMETRY and the modulation wave stand still, the JFET does too
+        let still = j0.t == j1.t && j0.s == j1.s && ma == mb
+        let f0 = feed(slow, jacks_at(j0, j1, t, ta, tb, ma, mb))
+        let e0 = eval(b, slow, st, rg, f0, true)
+        loop {
+            if t >= tb { break }
+            // to the next step's end, or the stretch's
+            let next = std.f64.floor(t * STEPS.to_f64() + 1.0 + 1.0e-9)
+            let goal = std.f64.min(next / STEPS.to_f64(), tb)
+            let goal_place = if goal < tb || tb == 1.0 { std.f64.min(next, (STEPS + 1).to_f64()).to_u64() } else { STEPS + 1 }
+            let h = goal - t
+            let cut = false
+            let fired: u64 = 4          // the corner this step was cut short for
+            let e1 = e0
+            let st1 = st
+            let far = f0
+            let tries: u64 = 0
+            loop {
+                // one Runge-Kutta step of order four
+                let mid = f0
+                far = f0
+                if still {
+                    mid.w = j0.w + w_r * (t + 0.5 * h)
+                    mid.jack = JACK_GAIN * (j0.fm + fm_r * (t + 0.5 * h))
+                    far.w = j0.w + w_r * (t + h)
+                    far.jack = JACK_GAIN * (j0.fm + fm_r * (t + h))
+                } else {
+                    mid = feed(slow, jacks_at(j0, j1, t + 0.5 * h, ta, tb, ma, mb))
+                    far = feed(slow, jacks_at(j0, j1, t + h, ta, tb, ma, mb))
+                }
+                let k2 = eval(b, slow, step_to(st, e0.rate, 0.5 * h), rg, mid, false).rate
+                let k3 = eval(b, slow, step_to(st, k2, 0.5 * h), rg, mid, false).rate
+                let k4 = eval(b, slow, step_to(st, k3, h), rg, far, false).rate
+                let sixth = h / 6.0
+                st1 = State { phi: st.phi + sixth * (e0.rate.phi + 2.0 * (k2.phi + k3.phi) + k4.phi),
+                    u: st.u + sixth * (e0.rate.u + 2.0 * (k2.u + k3.u) + k4.u),
+                    q: st.q + sixth * (e0.rate.q + 2.0 * (k2.q + k3.q) + k4.q),
+                    dc: st.dc + sixth * (e0.rate.dc + 2.0 * (k2.dc + k3.dc) + k4.dc),
+                    z: st.z + sixth * (e0.rate.z + 2.0 * (k2.z + k3.z) + k4.z),
+                    jdc: st.jdc + sixth * (e0.rate.jdc + 2.0 * (k2.jdc + k3.jdc) + k4.jdc),
+                    idc: st.idc + sixth * (e0.rate.idc + 2.0 * (k2.idc + k3.idc) + k4.idc) }
+                e1 = eval(b, slow, st1, rg, far, true)
+                steps = steps + 1
+                if hurry { break }
+                // the first corner inside the step, on the cubic through its ends
+                let first: f64 = 2.0
+                let which: u64 = 4
+                for i in 0..4u64 {
+                    if i != fired {
+                        let d0 = h * e0.gr[i]
+                        let d1 = h * e1.gr[i]
+                        let up = if stays_below(e0.g[i] - hi[i], d0, e1.g[i] - hi[i], d1) { 2.0 } else { first_rise(e0.g[i] - hi[i], d0, e1.g[i] - hi[i], d1) }
+                        let down = if stays_below(lo[i] - e0.g[i], -d0, lo[i] - e1.g[i], -d1) { 2.0 } else { first_rise(lo[i] - e0.g[i], -d0, lo[i] - e1.g[i], -d1) }
+                        let soonest = std.f64.min(up, down)
+                        if soonest < first {
+                            first = soonest
+                            which = i
+                        }
+                    }
+                }
+                if which == 4 || first >= 1.0 - 1.0e-12 || tries >= 3 {
+                    if which != 4 && fired == 4 { fired = which }
+                    break
+                }
+                // stop the step there and take it again
+                fired = which
+                cut = true
+                h = h * first
+                goal_place = STEPS + 1
+                tries = tries + 1
+                if h <= 1.0e-13 {
+                    h = 0.0
+                    st1 = st
+                    e1 = e0
+                    far = f0
+                    break
+                }
+            }
+            if steps >= STEPS_MOST { hurry = true }
+
+            // the step's outputs, as cubics, into the moments
+            if h > 0.0 {
+                let pf = piece(e0.fin, e0.fin_r, e1.fin, e1.fin_r, h)
+                add_place(mut mf, b, here, place, [ended_f[0] - pf.a[0], ended_f[1] - pf.a[1], ended_f[2] - pf.a[2], ended_f[3] - pf.a[3]])
+                ended_f = pf.b
+                if k.want_sine {
+                    let ps = piece(e0.sine, e0.sine_r, e1.sine, e1.sine_r, h)
+                    add_place(mut ms, b, here, place, [ended_s[0] - ps.a[0], ended_s[1] - ps.a[1], ended_s[2] - ps.a[2], ended_s[3] - ps.a[3]])
+                    ended_s = ps.b
+                }
+                t = if cut { t + h } else { goal }
+                place = goal_place
+                if place > STEPS { antiderivatives(b.odd, 2.0 * t - 1.0, mut here) }
+            }
+            st = st1
+            f0 = far
+
+            // cross every corner the step ended on
+            let crossed = false
+            for i in 0..4u64 {
+                let over = e1.g[i] > hi[i]
+                let under = e1.g[i] < lo[i]
+                if i == fired || ((over || under) && !hurry) {
+                    let upward = if over { true } else if under { false } else { hi[i] - e1.g[i] < e1.g[i] - lo[i] }
+                    crossed = true
+                    events = events + 1
+                    if i == 0 {
+                        if upward {
+                            st.phi = if rg.seg == 3 { 0.0 } else { hi[0] }
+                            rg.seg = (rg.seg + 1) % 4
+                        } else {
+                            st.phi = if rg.seg == 0 { 1.0 } else { lo[0] }
+                            rg.seg = (rg.seg + 3) % 4
+                        }
+                    } else if i == 1 {
+                        if upward {
+                            if rg.zone < 12 { rg.zone = rg.zone + 1 }
+                        } else {
+                            if rg.zone > 0 { rg.zone = rg.zone - 1 }
+                        }
+                    } else if i == 2 {
+                        rg.run = upward
+                    } else {
+                        if upward {
+                            if rg.limit < 2 { rg.limit = rg.limit + 1 }
+                        } else {
+                            if rg.limit > 0 { rg.limit = rg.limit - 1 }
+                        }
+                    }
+                }
+            }
+            if hurry {
+                st.phi = st.phi - std.f64.floor(st.phi)
+                rg = locate(b, slow, st, jacks_at(j0, j1, t, ta, tb, ma, mb))
+            }
+            if crossed || hurry {
+                bounds(b, slow, rg, mut lo, mut hi)
+                e0 = eval(b, slow, st, rg, f0, true)
+            } else {
+                e0 = e1
+            }
+        }
+        fin_now = e0.fin
+        sine_now = e0.sine
+        v.te = f0.te
+    }
+    add_place(mut mf, b, here, STEPS, ended_f)
+    if k.want_sine { add_place(mut ms, b, here, STEPS, ended_s) }
+    v.st = st
+    v.rg = rg
+    v.last = j1
+    v.steps = steps
+    v.events = events
+    if hurry { v.hurried = v.hurried + 1 }
+    let heard = v.fin_ring.push(proj, mf)
+    let heard_sine = if k.want_sine { v.sine_ring.push(proj, ms) } else { 0.0 }
+    Out { fin_now: fin_now, fin: heard, sine_now: sine_now, sine: heard_sine }
+}

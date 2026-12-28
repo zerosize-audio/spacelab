@@ -179,8 +179,21 @@ pub struct Core {
     else { Core { tri: 1.0 - 2.0 * (c - d) / (1.0 - d), rising: false } }
 }
 
-/// The triangle through the sine shaper, -1 to 1.
-@inline pub fn unit(tri: f64) -> f64 { std.f64.sin(0.5 * std.f64.PI * tri) }
+/// The triangle through the sine shaper, -1 to 1: `sin(pi/2 * tri)` by its series to the 19th
+/// power. `tri` never leaves -1..1, where that is within 4e-16. The terms are paired so that
+/// they do not wait on each other: a step of the voice waits on this.
+@inline pub fn unit(tri: f64) -> f64 {
+    let y = 0.5 * std.f64.PI * tri
+    let z = y * y
+    let z2 = z * z
+    let z4 = z2 * z2
+    let a = 1.0 - z * (1.0 / 6.0)
+    let b = 1.0 / 120.0 - z * (1.0 / 5040.0)
+    let c = 1.0 / 362880.0 - z * (1.0 / 39916800.0)
+    let d = 1.0 / 6227020800.0 - z * (1.0 / 1307674368000.0)
+    let e = 1.0 / 355687428096000.0 - z * (1.0 / 121645100408832000.0)
+    y * ((a + b * z2) + z4 * ((c + d * z2) + z4 * e))
+}
 
 /// The sine output, volts, from the shaper's `p`: about 5% of second harmonic rides on it.
 @inline pub fn sine(p: f64) -> f64 { SINE * (p + SINE_H2 * (1.0 - 2.0 * p * p)) }
@@ -305,6 +318,26 @@ pub fn dead_zone() -> DeadZone {
     if tri < 0.0 { -x } else { x }
 }
 
+/// The slope of `at`: dX for a unit of `tri`.
+@inline pub fn DeadZone.slope_at(z: DeadZone, tri: f64) -> f64 {
+    let a = std.f64.min(std.f64.abs(tri), 1.0) * DEAD_ZONE_STEPS.to_f64()
+    let i = std.f64.min(std.f64.floor(a), (DEAD_ZONE_STEPS - 1).to_f64()).to_u64()
+    let s = a - i.to_f64()
+    let m0 = z.slope[i]
+    let m1 = z.slope[i + 1]
+    let dx = z.x[i + 1] - z.x[i]
+    (m0 + s * (2.0 * (3.0 * dx - 2.0 * m0 - m1) + s * 3.0 * (m0 + m1 - 2.0 * dx))) * DEAD_ZONE_STEPS.to_f64()
+}
+
+/// The slope of `mirror` over SYMMETRY.
+pub fn mirror_slope(symmetry: f64) -> f64 {
+    let n1 = -6.01 - 0.294 * SYMMETRY_VOLTS * symmetry
+    let g = -((15.0 + n1) / 30.1e3 + n1 / 20.0e3) / n1
+    if g <= 1.0e-9 { return 0.0 }
+    let den = 18.0e3 * g + 1.0
+    (-3.0 * 18.0e3 / (den * den)) * (15.0 / (30.1e3 * n1 * n1)) * (-0.294 * SYMMETRY_VOLTS)
+}
+
 /// The harmonics wave, volts: a saw an octave up with `mirror` +1, the M wave with -1. Made from
 /// the triangle, not from the sine. It jumps where the core turns round, and its slope where the
 /// triangle crosses zero.
@@ -338,6 +371,15 @@ pub fn dead_zone() -> DeadZone {
     let n2 = 4.0 - 0.4008 * m                                   // [D] the servo's node
     let g = ((15.0 - n2) / 30.1e3 - n2 / 20.0e3) / n2           // [D] the conductance the servo sets
     (5.0 / 3.0) / (1.0 + 12.0e3 * std.f64.max(g, 1.0e-9)) - 2.0 / 3.0
+}
+
+/// The slope of `am_gain` over the modulation wave's volts.
+@inline pub fn am_gain_slope(m: f64) -> f64 {
+    let n2 = 4.0 - 0.4008 * m
+    let g = ((15.0 - n2) / 30.1e3 - n2 / 20.0e3) / n2
+    if g <= 1.0e-9 { return 0.0 }
+    let den = 1.0 + 12.0e3 * g
+    (-(5.0 / 3.0) * 12.0e3 / (den * den)) * (-15.0 / (30.1e3 * n2 * n2)) * (-0.4008)
 }
 
 /// How much of the balanced modulator the index vactrol, of conductance `gi`, lets through.

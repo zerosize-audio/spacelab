@@ -1,0 +1,197 @@
+namespace spacelab.b259
+
+// Renders for tools/b259_accept.py, which measures the voice against tools/b259_reference.py.
+// They run only while that script's marker file is there: a plain `blood test` passes them by.
+
+fn wanted() -> bool needs { std.sys.Fs } {
+    let mark = try { std.sys.Fs.read("build/b259/on")? } catch { std.sys.IoError { .. } => [] }
+    mark.len() > 0
+}
+
+fn keep(mut out: std.bytes.Bytes, x: f64) {
+    let bits = std.f64.to_bits(x)
+    for i in 0..8u64 { out.push_byte(((bits >> (8 * i)) & 255).to_u8()) }
+}
+
+fn save(path: str, move out: std.bytes.Bytes) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => () }
+}
+
+/// The 24 settings of the reference's golden file, in its order, each from rest for half a
+/// second and sixteen ticks.
+test "render: the reference's 24 settings at 110 Hz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 48016
+            let out = std.bytes.Bytes.with_capacity(24 * ticks * 8)
+            for o in 0..3u64 {
+                for s in 0..2u64 {
+                    for t in 0..4u64 {
+                        let timbre = if t == 0 { 0.0 } else if t == 1 { 0.35 } else if t == 2 { 0.7 } else { 1.0 }
+                        let k = knobs(110.0 / 96000.0, timbre, s.to_f64(), 0.5 * o.to_f64())
+                        let v = voice()
+                        for n in 0..ticks { keep(mut out, v.tick(b, proj, k, steady(0.0)).fin) }
+                    }
+                }
+            }
+            save("build/b259/golden.f64", move out)
+        }
+    }
+}
+
+/// Full fold, saw and M wave at 1.3 and 3.5 kHz, four seconds each: the last is measured.
+test "render: full fold, saw and M wave at 1.3 and 3.5 kHz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 384000
+            let out = std.bytes.Bytes.with_capacity(6 * 96000 * 8)
+            for f in 0..2u64 {
+                for wave in 0..3u64 {
+                    let k = knobs((if f == 0 { 1300.0 } else { 3500.0 }) / 96000.0, 1.0, if wave == 2 { 1.0 } else { 0.0 }, if wave == 0 { 0.0 } else { 1.0 })
+                    let v = voice()
+                    for n in 0..ticks {
+                        let y = v.tick(b, proj, k, steady(0.0)).fin
+                        if n >= ticks - 96000 { keep(mut out, y) }
+                    }
+                }
+            }
+            save("build/b259/alias.f64", move out)
+        }
+    }
+}
+
+/// TIMBRE swung by 0.35 round 0.5 at 82, 440 and 1760 Hz, on 110 Hz: a second and a half and
+/// sixteen ticks from rest. TIMBRE is given at each tick's end and runs straight between.
+test "render: TIMBRE swung at 82, 440 and 1760 Hz" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 144016
+            let out = std.bytes.Bytes.with_capacity(3 * ticks * 8)
+            for f in 0..3u64 {
+                let hz = if f == 0 { 82.0 } else if f == 1 { 440.0 } else { 1760.0 }
+                let v = voice()
+                // the line into the first tick starts where the swing does
+                let k0 = knobs(110.0 / 96000.0, 0.5, 0.0, 0.0)
+                v.last = Jacks { w: k0.w, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+                for n in 0..ticks {
+                    let at = (n + 1).to_f64() / 96000.0
+                    let k = knobs(110.0 / 96000.0, 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * hz * at), 0.0, 0.0)
+                    keep(mut out, v.tick(b, proj, k, steady(0.0)).fin)
+                }
+            }
+            save("build/b259/swing.f64", move out)
+        }
+    }
+}
+
+/// The modulation oscillator as a triangle of 80 Hz, 0 to 5 V, whose corners fall on ticks, on
+/// 110 Hz, a second and a half and sixteen ticks from rest: once into TIMBRE and AM at INDEX
+/// 0.7, once into the pitch in LOW at INDEX 1, where the frequency stops for part of each cycle.
+test "render: the modulation oscillator into TIMBRE and AM, and into the pitch" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let b = board(96000.0)
+            let proj = spacelab.exco.projector()
+            let ticks: u64 = 144016
+            let out = std.bytes.Bytes.with_capacity(2 * ticks * 8)
+            for way in 0..2u64 {
+                let k = knobs(110.0 / 96000.0, 0.3, 0.3, 0.0)
+                if way == 0 {
+                    k.to_timbre = true
+                    k.to_amp = true
+                    k.index = 0.7
+                } else {
+                    k.to_pitch = true
+                    k.low = true
+                    k.index = 1.0
+                }
+                let v = voice()
+                for n in 0..ticks {
+                    let a = (n % 1200).to_f64()
+                    let c = ((n + 1) % 1200).to_f64()
+                    let from = if a <= 600.0 { a / 120.0 } else { (1200.0 - a) / 120.0 }
+                    let to = if (n + 1) % 1200 == 0 { 0.0 } else if c <= 600.0 { c / 120.0 } else { (1200.0 - c) / 120.0 }
+                    keep(mut out, v.tick(b, proj, k, line(from, to)).fin)
+                }
+            }
+            save("build/b259/mod.f64", move out)
+        }
+    }
+}
+
+// What a tick costs: a million ticks each, timed by the script from `--slowest`.
+
+fn million(hz: f64, timbre: f64, order: f64, sine: bool, busy: bool) -> f64 {
+    let b = board(96000.0)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let k = knobs(hz / 96000.0, timbre, 0.3, order)
+    k.want_sine = sine
+    if busy {
+        k.to_pitch = true
+        k.to_timbre = true
+        k.to_amp = true
+        k.index = 0.5
+    }
+    let sum: f64 = 0.0
+    for n in 0..1000000u64 {
+        if busy {
+            // a square of 500 Hz with its edge inside every 96th tick, TIMBRE and the FM jack moving
+            let high = (n / 96) % 2 == 0
+            let w = steady(if high { 4.0 } else { 1.0 })
+            if n % 96 == 95 {
+                w.n = 1
+                w.at = [0.37, 0.0, 0.0, 0.0]
+                w.before = [w.start, 0.0, 0.0, 0.0]
+                w.after = [5.0 - w.start, 0.0, 0.0, 0.0]
+                w.end = 5.0 - w.start
+            }
+            k.timbre = timbre + 0.2 * std.f64.sin(0.01 * n.to_f64())
+            k.fm = std.f64.sin(0.013 * n.to_f64())
+            sum = sum + v.tick(b, proj, k, w).fin
+        } else {
+            sum = sum + v.tick(b, proj, k, steady(0.0)).fin
+        }
+    }
+    sum
+}
+
+test "cost: 220 Hz, TIMBRE 0.7, FINAL only" {
+    provide { std.sys.Host } { if wanted() { assert million(220.0, 0.7, 0.3, false, false) != 0.0 } }
+}
+
+test "cost: 220 Hz, TIMBRE 0.7, FINAL and sine" {
+    provide { std.sys.Host } { if wanted() { assert million(220.0, 0.7, 0.3, true, false) != 0.0 } }
+}
+
+test "cost: 1760 Hz, full fold, FINAL only" {
+    provide { std.sys.Host } { if wanted() { assert million(1760.0, 1.0, 0.3, false, false) != 0.0 } }
+}
+
+test "cost: 220 Hz, the modulation oscillator into all three, TIMBRE and FM moving, FINAL and sine" {
+    provide { std.sys.Host } { if wanted() { assert million(220.0, 0.6, 0.3, true, true) != 0.0 } }
+}
+
+test "cost: nothing, for the time a test takes to start" {
+    provide { std.sys.Host } { if wanted() { assert board(96000.0).rate == 96000.0 } }
+}
+
+test "cost: today's HELIX oscillator (CB-SPMP), sine and folded wave" {
+    provide { std.sys.Host } {
+        if wanted() {
+            let t = spacelab.cbspmp.blank_tables()
+            t.build()
+            let o = spacelab.cbspmp.blank_osc()
+            o.seed(0.0, 220.0 / 96000.0)
+            let sum: f64 = 0.0
+            for n in 0..1000000u64 { sum = sum + o.tick(t, 220.0 / 96000.0, 6.0, 0.4, 0.5, 0.3, 0.0, true).wave }
+            assert sum == sum
+        }
+    }
+}

@@ -1,0 +1,581 @@
+namespace spacelab.b259
+
+// The voice against the reference (tools/b259_reference.py) and against itself. The four
+// acceptance tests are here in a size that suits a debug build; `python3 tools/b259_accept.py`
+// measures them in full.
+
+const RATE: f64 = 96000.0
+
+fn swing(hz: f64, tick: u64) -> f64 { 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * hz * tick.to_f64() / RATE) }
+
+fn jacks(w: f64, t: f64, s: f64, m: f64) -> Jacks { Jacks { w: w, t: t, s: s, fm: 0.0, m: m, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 } }
+
+/// The amplitude of harmonic `h` of `f0` as the reference measures it: a Hann window over the
+/// 38400 ticks from a tenth of a second after the start.
+fn level(y: [f64; 38400], f0: f64, h: u64) -> f64 {
+    let n: u64 = 38400
+    let turn = 2.0 * std.f64.PI * h.to_f64() * f0 / RATE
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let w = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * i.to_f64() / (n - 1).to_f64())
+        let at = turn * (i + 9600).to_f64()
+        re = re + w * y[i] * std.f64.cos(at)
+        im = im + w * y[i] * std.f64.sin(at)
+        sum = sum + w
+    }
+    2.0 * std.f64.hypot(re, im) / sum
+}
+
+// ---- acceptance 1: the reference's harmonics -------------------------------------------------
+
+test "accept: seven of the reference's 24 settings, every harmonic within 40 dB of the strongest to 0.3 dB and within 50 dB to 0.5 dB" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    // TIMBRE 0; the two the full run finds furthest off; and each ORDER at both ends of SYMMETRY
+    let which: [u64; 7] = [0, 6, 7, 11, 13, 19, 22]
+    let worst40: f64 = 0.0
+    let worst50: f64 = 0.0
+    for c in 0..7u64 {
+        let i = which[c]
+        let t = i % 4
+        let k = knobs(110.0 / RATE, if t == 0 { 0.0 } else if t == 1 { 0.35 } else if t == 2 { 0.7 } else { 1.0 }, ((i / 4) % 2).to_f64(), 0.5 * (i / 8).to_f64())
+        k.want_sine = false
+        let v = voice()
+        let y: [f64; 38400] = [0.0; 38400]
+        // the heard wave is sixteen ticks late: tick n returns the sample at n + 1 - 16
+        for n in 0..48015u64 {
+            let out = v.tick(b, proj, k, steady(0.0)).fin
+            if n >= 9615 { y[n - 9615] = out }
+        }
+        let top: f64 = 0.0
+        for h in 0..32u64 { top = std.f64.max(top, GOLDEN[i * 32 + h]) }
+        for h in 0..32u64 {
+            let want = GOLDEN[i * 32 + h]
+            let under = 20.0 * std.f64.log10(top / want)
+            if under <= 50.0 {
+                let off = std.f64.abs(20.0 * std.f64.log10(level(y, 110.0, h + 1) / want))
+                if under <= 40.0 { worst40 = std.f64.max(worst40, off) } else { worst50 = std.f64.max(worst50, off) }
+            }
+        }
+    }
+    dbg(worst40)
+    dbg(worst50)
+    assert worst40 <= 0.3
+    assert worst50 <= 0.5
+}
+
+// ---- acceptance 2: between the harmonics -----------------------------------------------------
+
+/// The strongest line below 20 kHz that is not a harmonic, in dB under the strongest harmonic,
+/// over a tenth of a second of the steady wave.
+fn between(b: Board, proj: spacelab.exco.Projector, hz: f64, symmetry: f64, order: f64) -> f64 {
+    let k = knobs(hz / RATE, 1.0, symmetry, order)
+    k.want_sine = false
+    let v = voice()
+    for n in 0..1920u64 { let _ = v.tick(b, proj, k, steady(0.0)) }
+    // The coupling capacitor takes a third of a second to charge. Its charge follows the wave
+    // through one pole, so over a whole number of cycles it moves as `a * charge + c`: from one
+    // such stretch, the charge that comes back to itself.
+    let before = v.st.dc
+    for n in 0..960u64 { let _ = v.tick(b, proj, k, steady(0.0)) }
+    let a = std.f64.exp(-b.kc * 960.0)
+    v.st.dc = (v.st.dc - a * before) / (1.0 - a)
+    for n in 0..1920u64 { let _ = v.tick(b, proj, k, steady(0.0)) }
+    let y: [f64; 9600] = [0.0; 9600]
+    for n in 0..9600u64 { y[n] = v.tick(b, proj, k, steady(0.0)).fin }
+    // every line of the stretch below 20 kHz, 10 Hz apart
+    let step = (hz / 10.0).to_u64()
+    let top: f64 = 0.0
+    let stray: f64 = 0.0
+    for bin in 1..2000u64 {
+        let c = 2.0 * std.f64.cos(2.0 * std.f64.PI * bin.to_f64() / 9600.0)
+        let s1: f64 = 0.0
+        let s2: f64 = 0.0
+        for n in 0..9600u64 {
+            let s0 = y[n] + c * s1 - s2
+            s2 = s1
+            s1 = s0
+        }
+        let power = s1 * s1 + s2 * s2 - c * s1 * s2
+        if bin % step == 0 { top = std.f64.max(top, power) } else { stray = std.f64.max(stray, power) }
+    }
+    10.0 * std.f64.log10(top / std.f64.max(stray, 1.0e-300))
+}
+
+test "accept: between the harmonics, full fold, saw and M wave are 115 dB down at 1.3 kHz and 95 dB at 3.5 kHz" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let fold_13 = between(b, proj, 1300.0, 0.0, 0.0)
+    let saw_13 = between(b, proj, 1300.0, 0.0, 1.0)
+    let m_13 = between(b, proj, 1300.0, 1.0, 1.0)
+    let fold_35 = between(b, proj, 3500.0, 0.0, 0.0)
+    let saw_35 = between(b, proj, 3500.0, 0.0, 1.0)
+    let m_35 = between(b, proj, 3500.0, 1.0, 1.0)
+    dbg(fold_13)
+    dbg(saw_13)
+    dbg(m_13)
+    dbg(fold_35)
+    dbg(saw_35)
+    dbg(m_35)
+    assert fold_13 >= 115.0 && saw_13 >= 115.0 && m_13 >= 115.0
+    assert fold_35 >= 95.0 && saw_35 >= 95.0 && m_35 >= 95.0
+}
+
+// ---- acceptance 3: TIMBRE at audio rate ------------------------------------------------------
+
+test "accept: TIMBRE swung by 0.35 at 82, 440 and 1760 Hz stays 50 dB within the reference" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let rates: [f64; 3] = [82.0, 440.0, 1760.0]
+    for r in 0..3u64 {
+        let v = voice()
+        v.last = jacks(110.0 / RATE, 0.5, 0.0, 0.0)
+        let off: f64 = 0.0
+        let all: f64 = 0.0
+        for n in 0..3633u64 {
+            let k = knobs(110.0 / RATE, swing(rates[r], n + 1), 0.0, 0.0)
+            k.want_sine = false
+            let now = v.tick(b, proj, k, steady(0.0)).fin_now
+            // the reference's wave at 1600 + 16 i ticks: this tick ends at n + 1
+            if n + 1 >= 1600 && (n + 1 - 1600) % 16 == 0 {
+                let want = SWING[r * 128 + (n + 1 - 1600) / 16]
+                off = off + (now - want) * (now - want)
+                all = all + want * want
+            }
+        }
+        let down = -10.0 * std.f64.log10(off / all)
+        dbg(down)
+        assert down >= 50.0
+    }
+}
+
+// ---- acceptance 4: the frequency stops at zero ----------------------------------------------
+
+test "accept: with index = -2 the phase stands still and never runs backwards" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    v.reset(0.3)
+    // LOW passes the modulator's DC: at 0 V and INDEX 0.4^(1/0.9), index = 5 * 0.4 * (0 - 2.5) / 2.5 = -2
+    let k = knobs(440.0 / RATE, 0.6, 0.0, 0.0)
+    k.to_pitch = true
+    k.low = true
+    k.index = std.f64.pow(0.4, 1.0 / 0.9)
+    for n in 0..2000u64 {
+        let _ = v.tick(b, proj, k, steady(0.0))
+        assert v.st.phi == 0.3
+        assert !v.rg.run
+    }
+    assert std.f64.abs(v.slow.depth * (0.0 - 2.5) + 2.0) < 1.0e-12
+    // the modulator swings the index from -5 to +5, at 700 Hz: the phase stops and goes, and never steps back
+    k.index = 1.0
+    let last = v.st.phi
+    let turns: f64 = 0.0
+    let stood: u64 = 0
+    let up = true
+    let m: f64 = 0.0
+    for n in 0..20000u64 {
+        let next = if up { m + 0.0729 } else { m - 0.0729 }
+        let to = std.f64.clamp(next, 0.0, 5.0)
+        if next >= 5.0 || next <= 0.0 { up = !up }
+        let _ = v.tick(b, proj, k, line(m, to))
+        m = to
+        let step = v.st.phi - last
+        let ahead = if step < -0.5 { step + 1.0 } else { step }
+        assert ahead >= 0.0
+        if ahead == 0.0 { stood = stood + 1 }
+        turns = turns + ahead
+        last = v.st.phi
+    }
+    // with the index round -5..5 once the vactrol is up, the frequency is 440 * mean(max(0, 1 + i)): 1.8 times
+    assert stood > 5000 && stood < 12000
+    assert turns > 20000.0 * 440.0 / RATE * 1.5 && turns < 20000.0 * 440.0 / RATE * 2.0
+    assert HELIX_STOPS_AT_ZERO
+}
+
+// ---- the frequency ---------------------------------------------------------------------------
+
+test "FM: the index adds to the pitch linearly, the jack's DC is taken off, and an even swing leaves the pitch alone" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let w = 220.0 / RATE
+    // LOW, the wave at 5 V, INDEX 1: index = +5, six times the pitch
+    let v = voice()
+    let k = knobs(w, 0.0, 0.0, 0.0)
+    k.to_pitch = true
+    k.low = true
+    k.index = 1.0
+    let turns: f64 = 0.0
+    let last: f64 = 0.0
+    for n in 0..4000u64 {
+        let _ = v.tick(b, proj, k, steady(5.0))
+        let step = v.st.phi - last
+        turns = turns + (if step < -0.5 { step + 1.0 } else { step })
+        last = v.st.phi
+    }
+    assert std.f64.abs(turns / (4000.0 * w) - 6.0) < 1.0e-9
+    // in HIGH the same 5 V is DC and is coupled away near 20 Hz: an eighth of a second on it is gone
+    let h = voice()
+    k.low = false
+    for n in 0..48000u64 { let _ = h.tick(b, proj, k, steady(5.0)) }
+    let before = h.st.phi
+    let _ = h.tick(b, proj, k, steady(5.0))
+    let moved = h.st.phi - before
+    assert std.f64.abs((if moved < 0.0 { moved + 1.0 } else { moved }) / w - 1.0) < 1.0e-6
+    // the jack: 5 V at full amount is 2.46 times the pitch at first, and nothing once its DC is gone
+    let j = voice()
+    let kj = knobs(w, 0.0, 0.0, 0.0)
+    kj.fm = 5.0
+    j.last = jacks(w, 0.0, 0.0, 0.0)
+    j.last.fm = 5.0
+    let _ = j.tick(b, proj, kj, steady(0.0))
+    assert std.f64.abs(j.st.phi / w - (1.0 + FM_JACK)) < 0.01
+    for n in 0..48000u64 { let _ = j.tick(b, proj, kj, steady(0.0)) }
+    let at = j.st.phi
+    let _ = j.tick(b, proj, kj, steady(0.0))
+    let went = j.st.phi - at
+    assert std.f64.abs((if went < 0.0 { went + 1.0 } else { went }) / w - 1.0) < 1.0e-6
+    // a sine at the jack, 1 kHz and 0.3 deep: 220 Hz still
+    let s = voice()
+    let ks = knobs(w, 0.0, 0.0, 0.0)
+    let cycles: f64 = 0.0
+    let was: f64 = 0.0
+    for n in 0..96000u64 {
+        ks.fm = 0.6 * std.f64.sin(2.0 * std.f64.PI * 1000.0 * (n + 1).to_f64() / RATE)
+        let _ = s.tick(b, proj, ks, steady(0.0))
+        let step = s.st.phi - was
+        cycles = cycles + (if step < -0.5 { step + 1.0 } else { step })
+        was = s.st.phi
+    }
+    // (less the five ticks' worth that the coupling still holds at the end)
+    assert std.f64.abs(cycles - 220.0) < 0.05
+}
+
+// ---- the pieces ------------------------------------------------------------------------------
+
+test "a cubic's moments by parts match a fine quadrature" {
+    let b = board(RATE)
+    // three pieces over the tick, with a jump between the second and the third
+    let cut: [f64; 4] = [0.0, 0.25, 0.6180339887, 1.0]
+    let f0: [f64; 3] = [0.3, -1.1, 2.0]
+    let r0: [f64; 3] = [4.0, -2.5, 0.7]
+    let f1: [f64; 3] = [-1.1, 0.4, -0.3]
+    let r1: [f64; 3] = [-2.5, 9.0, -6.0]
+    let m: [f64; 16] = [0.0; 16]
+    let ended: [f64; 4] = [0.0; 4]
+    let here: [f64; 64] = [0.0; 64]
+    let place: u64 = 0
+    for i in 0..3u64 {
+        let p = piece(f0[i], r0[i], f1[i], r1[i], cut[i + 1] - cut[i])
+        add_place(mut m, b, here, place, [ended[0] - p.a[0], ended[1] - p.a[1], ended[2] - p.a[2], ended[3] - p.a[3]])
+        ended = p.b
+        place = if i == 0 { 1 } else if i == 2 { STEPS } else { STEPS + 1 }
+        if place > STEPS { antiderivatives(b.odd, 2.0 * cut[i + 1] - 1.0, mut here) }
+    }
+    add_place(mut m, b, here, STEPS, ended)
+    // the same by the midpoint rule's big brother: 2000 slices of three-point Gauss a piece
+    let want: [f64; 16] = [0.0; 16]
+    let node: [f64; 3] = [-0.7745966692414834, 0.0, 0.7745966692414834]
+    let weight: [f64; 3] = [0.5555555555555556, 0.8888888888888888, 0.5555555555555556]
+    for i in 0..3u64 {
+        let h = cut[i + 1] - cut[i]
+        let c2 = (3.0 * (f1[i] - f0[i]) - h * (2.0 * r0[i] + r1[i])) / (h * h)
+        let c3 = (-2.0 * (f1[i] - f0[i]) + h * (r0[i] + r1[i])) / (h * h * h)
+        for slice in 0..2000u64 {
+            for g in 0..3u64 {
+                let tau = h * (slice.to_f64() + 0.5 + 0.5 * node[g]) / 2000.0
+                let f = f0[i] + tau * (r0[i] + tau * (c2 + tau * c3))
+                let x = 2.0 * (cut[i] + tau) - 1.0
+                let below: f64 = 0.0
+                let at: f64 = 1.0
+                for d in 0..16u64 {
+                    want[d] += 0.5 * weight[g] * h / 2000.0 * f * at
+                    let n = d.to_f64()
+                    let next = ((2.0 * n + 1.0) * x * at - n * below) / (n + 1.0)
+                    below = at
+                    at = next
+                }
+            }
+        }
+    }
+    let worst: f64 = 0.0
+    for d in 0..16u64 { worst = std.f64.max(worst, std.f64.abs(m[d] - want[d])) }
+    dbg(worst)
+    assert worst < 1.0e-13
+}
+
+test "a piece too short for its bends is a straight line with the right area" {
+    let b = board(RATE)
+    let m: [f64; 16] = [0.0; 16]
+    let here: [f64; 64] = [0.0; 64]
+    let from: [f64; 64] = [0.0; 64]
+    antiderivatives(b.odd, 2.0 * 0.4 - 1.0, mut from)
+    antiderivatives(b.odd, 2.0 * (0.4 + 1.0e-7) - 1.0, mut here)
+    let p = piece(2.0, 5.0, 2.0 + 5.0e-7, 5.0, 1.0e-7)
+    add_place(mut m, b, from, STEPS + 1, [-p.a[0], -p.a[1], -p.a[2], -p.a[3]])
+    add_place(mut m, b, here, STEPS + 1, p.b)
+    assert std.f64.abs(m[0] - 2.0e-7) < 1.0e-13
+    assert std.f64.abs(m[1] - 2.0e-7 * (2.0 * 0.4 - 1.0)) < 1.0e-13
+}
+
+test "the first rise of a cubic above zero" {
+    // a straight line through zero at 0.25
+    assert std.f64.abs(first_rise(-1.0, 4.0, 3.0, 4.0) - 0.25) < 1.0e-14
+    // never
+    assert first_rise(-1.0, 0.5, -0.5, 0.5) == 2.0
+    assert first_rise(-1.0, -0.5, -3.0, -4.0) == 2.0
+    // ends below, but a hump between: 16 t (1 - t) - 1 rises through zero at (2 - sqrt 3) / 4
+    assert std.f64.abs(first_rise(-1.0, 16.0, -1.0, -16.0) - (2.0 - std.f64.sqrt(3.0)) / 4.0) < 1.0e-14
+    // a hump that stays under
+    assert first_rise(-1.0, 3.0, -1.0, -3.0) == 2.0
+    // a hair above at the start and falling, then up again at the end
+    let late = first_rise(1.0e-12, -4.0, 1.0, 9.0)
+    assert late > 0.5 && late < 1.0
+    // above and rising: at once
+    assert first_rise(1.0e-12, 1.0, 1.0, 1.0) == 0.0
+    // touching zero at the end is not above it
+    assert first_rise(-1.0, 1.0, 0.0, 1.0) == 2.0
+    // the root is the cubic's: t^3 - 0.3
+    let root = first_rise(-0.3, 0.0, 0.7, 3.0)
+    assert std.f64.abs(root * root * root - 0.3) < 1.0e-14
+}
+
+test "the slopes the voice works with are those of its outputs and corners" {
+    let b = board(RATE)
+    let k = Slow { d: 0.47, climb: 2.0 / 0.47, drop: -2.0 / 0.53, node: 1.0 / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND + 0.004), gi: 0.004,
+        cs: 0.2, ch: 1.1, ay: 1.3, ah: 1.1, share: 0.9, depth: 1.4, low: false }
+    let worst: f64 = 0.0
+    // every stretch of the core, on both sides of the folder, with every jack moving
+    for i in 0..40u64 {
+        let seg = i % 4
+        let phi = if seg == 0 { 0.11 } else if seg == 1 { 0.37 } else if seg == 2 { 0.61 } else { 0.88 }
+        let st = State { phi: phi + 0.002 * i.to_f64(), u: 0.11 * i.to_f64() - 2.0, q: 0.7, dc: -0.2, z: 0.4, jdc: 0.03, idc: -0.05 }
+        let j = Jacks { w: 0.011, t: 0.3 + 0.015 * i.to_f64(), s: 0.02 * i.to_f64(), fm: 0.8, m: 1.0 + 0.09 * i.to_f64(), tr: 0.02, sr: -0.013, fmr: 0.4, mr: 0.31 }
+        let rg = locate(b, k, st, j)
+        let e = eval(b, k, st, rg, feed(k, j), true)
+        // a little way along the path, both ways, on the same side of every corner
+        let h: f64 = 1.0e-6
+        let fore = Jacks { w: j.w, t: j.t + h * j.tr, s: j.s + h * j.sr, fm: j.fm + h * j.fmr, m: j.m + h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr }
+        let back = Jacks { w: j.w, t: j.t - h * j.tr, s: j.s - h * j.sr, fm: j.fm - h * j.fmr, m: j.m - h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr }
+        let a = eval(b, k, step_to(st, e.rate, h), rg, feed(k, fore), false)
+        let c = eval(b, k, step_to(st, e.rate, -h), rg, feed(k, back), false)
+        worst = std.f64.max(worst, std.f64.abs((a.fin - c.fin) / (2.0 * h) - e.fin_r) / (1.0 + std.f64.abs(e.fin_r)))
+        worst = std.f64.max(worst, std.f64.abs((a.sine - c.sine) / (2.0 * h) - e.sine_r) / (1.0 + std.f64.abs(e.sine_r)))
+        for g in 0..4u64 { worst = std.f64.max(worst, std.f64.abs((a.g[g] - c.g[g]) / (2.0 * h) - e.gr[g]) / (1.0 + std.f64.abs(e.gr[g]))) }
+        // and the two that a loop solver calls say the same
+        assert slopes(b, k, st, rg, j).z == e.rate.z
+        assert outputs(b, k, st, rg, j).fin == e.fin
+    }
+    dbg(worst)
+    assert worst < 1.0e-7
+}
+
+test "the folder by region is the folder, and a state is found in its regime" {
+    let b = board(RATE)
+    for i in 0..2401u64 {
+        let x = (i.to_f64() - 1200.0) * 0.005
+        let zone: u64 = 0
+        for e in 0..12u64 { if x > b.edge[e] { zone = e + 1 } }
+        let inside = std.f64.clamp(x, -RAIL, RAIL)
+        let got = (if zone > 0 && zone < 12 { b.piece[zone] * inside } else { 0.0 }) + b.lift[zone]
+        assert std.f64.abs(got - fold(inside)) < 1.0e-12
+    }
+    let v = voice()
+    let k = v.slow
+    let st = rest()
+    st.phi = 0.8
+    st.u = 3.2
+    let rg = locate(b, k, st, jacks(0.001, 1.0, 0.0, 0.0))
+    assert rg.seg == 3 && rg.run && rg.limit == 1
+    // 3.2 V on the amplifier less a tenth of sine: past 0.6, 1.8 and 2.994
+    assert rg.zone == 9
+    st.u = -9.0
+    assert locate(b, k, st, jacks(0.001, 1.0, 0.0, 0.0)).zone == 0
+}
+
+// ---- the voice -------------------------------------------------------------------------------
+
+test "at TIMBRE 0 the voice gives a sine of 2.5 V rms at FINAL, and the sine output at 2.5 V" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let k = knobs(110.0 / RATE, 0.0, 0.5, 0.0)
+    let sum: f64 = 0.0
+    let peak: f64 = 0.0
+    let apart: f64 = 0.0
+    let apart_sine: f64 = 0.0
+    let now: [f64; 16] = [0.0; 16]
+    let now_sine: [f64; 16] = [0.0; 16]
+    for n in 0..48000u64 {
+        let o = v.tick(b, proj, k, steady(0.0))
+        if n >= 9600 {
+            sum = sum + o.fin * o.fin
+            peak = std.f64.max(peak, std.f64.abs(o.sine))
+            // what is heard is what stood sixteen ticks ago
+            apart = std.f64.max(apart, std.f64.abs(o.fin - now[n % 16]))
+            apart_sine = std.f64.max(apart_sine, std.f64.abs(o.sine - now_sine[n % 16]))
+        }
+        now[n % 16] = o.fin_now
+        now_sine[n % 16] = o.sine_now
+        // no corner but the core's own four a cycle
+        assert v.steps <= 8 && v.hurried == 0
+    }
+    let rms = std.f64.sqrt(sum / 38400.0)
+    dbg(rms)
+    dbg(peak)
+    dbg(apart)
+    dbg(apart_sine)
+    assert std.f64.abs(rms - 2.5) < 0.02
+    // 2.5 V and its 5% of second harmonic, which adds at the top of the wave
+    assert std.f64.abs(peak - 2.625) < 0.001
+    assert apart < 1.0e-6 && apart_sine < 1.0e-6
+}
+
+test "a wave cut in stretches where it does not jump changes nothing, and a jump is heard" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let whole = voice()
+    let split = voice()
+    let jumped = voice()
+    let k = knobs(330.0 / RATE, 0.8, 0.4, 0.5)
+    k.to_amp = true
+    k.to_timbre = true
+    k.to_pitch = true
+    k.index = 0.6
+    let worst: f64 = 0.0
+    let heard: f64 = 0.0
+    for n in 0..3000u64 {
+        let m0 = 2.5 + 2.0 * std.f64.sin(0.02 * n.to_f64())
+        let m1 = 2.5 + 2.0 * std.f64.sin(0.02 * (n + 1).to_f64())
+        let a = whole.tick(b, proj, k, line(m0, m1))
+        // the same line, named in three stretches
+        let w = line(m0, m1)
+        w.n = 2
+        w.at = [0.3, 0.71, 0.0, 0.0]
+        w.before = [m0 + 0.3 * (m1 - m0), m0 + 0.71 * (m1 - m0), 0.0, 0.0]
+        w.after = w.before
+        let c = split.tick(b, proj, k, w)
+        worst = std.f64.max(worst, std.f64.max(std.f64.abs(a.fin - c.fin), std.f64.abs(a.fin_now - c.fin_now)))
+        // and with a step of a volt for the stretch between
+        w.after = [w.before[0] + 1.0, w.before[1], 0.0, 0.0]
+        w.before = [w.before[0], w.before[1] + 1.0, 0.0, 0.0]
+        let d = jumped.tick(b, proj, k, w)
+        heard = std.f64.max(heard, std.f64.abs(a.fin - d.fin))
+        assert d.fin == d.fin && std.f64.abs(d.fin) < 40.0
+    }
+    dbg(worst)
+    dbg(heard)
+    // to the steps' own error: the stretches' ends are steps' ends too
+    assert worst < 1.0e-4
+    assert heard > 0.01
+}
+
+test "the vactrols rise in 3 ms and fall in 35" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let k = knobs(110.0 / RATE, 0.5, 0.0, 0.0)
+    let _ = v.tick(b, proj, k, steady(0.0))
+    assert v.led_harm == 0.0 && v.led_fold == ORDER_MA
+    k.order = 1.0
+    k.index = 1.0
+    for n in 0..288u64 { let _ = v.tick(b, proj, k, steady(0.0)) }
+    // 3 ms on, the LEDs that rise are 1 - 1/e of the way; the one that falls has hardly begun
+    assert std.f64.abs(v.led_harm / ORDER_MA - 0.6321) < 0.001
+    assert std.f64.abs(v.led_index / INDEX_MA - 0.6321) < 0.001
+    assert std.f64.abs(v.led_fold / ORDER_MA - std.f64.exp(-3.0 / 35.0)) < 0.001
+    for n in 0..3072u64 { let _ = v.tick(b, proj, k, steady(0.0)) }
+    assert std.f64.abs(v.led_fold / ORDER_MA - std.f64.exp(-1.0)) < 0.001
+    // TIMBRE itself is not smoothed: the JFET follows within the tick
+    k.timbre = 1.0
+    let _ = v.tick(b, proj, k, steady(0.0))
+    assert v.te == 1.0
+    assert v.te_slow < 0.51
+}
+
+@overflow(wrap)
+fn shuffle(x: u64) -> u64 {
+    let a = x ^ (x << 13)
+    let c = a ^ (a >> 7)
+    c ^ (c << 17)
+}
+
+test "a voice driven hard from every side stays finite, and counts the ticks it had to hurry" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let seed: u64 = 88172645463325252
+    let k = knobs(0.01, 0.5, 0.5, 0.5)
+    let m: f64 = 2.5
+    let events: u64 = 0
+    let steps: u64 = 0
+    for n in 0..20000u64 {
+        seed = shuffle(seed)
+        let r0 = (seed % 10007).to_f64() / 10007.0
+        let r1 = ((seed >> 20) % 10007).to_f64() / 10007.0
+        let r2 = ((seed >> 40) % 10007).to_f64() / 10007.0
+        if n % 500 == 0 {
+            k.w = 0.0002 * std.f64.exp(7.6 * r0)        // 20 Hz to 38 kHz
+            k.order = r1
+            k.index = r2
+            k.to_pitch = seed % 2 == 0
+            k.to_timbre = seed % 3 == 0
+            k.to_amp = seed % 5 < 3
+            k.low = seed % 7 < 3
+        }
+        k.timbre = 1.3 * r0 - 0.15
+        k.symmetry = r1
+        k.fm = 14.0 * (r2 - 0.5)
+        let to = 5.0 * r1
+        let w = line(m, to)
+        if n % 3 == 0 {
+            w.n = 1
+            w.at = [r2, 0.0, 0.0, 0.0]
+            w.before = [5.0 * r0, 0.0, 0.0, 0.0]
+            w.after = [5.0 * (1.0 - r0), 0.0, 0.0, 0.0]
+        }
+        m = to
+        let o = v.tick(b, proj, k, w)
+        assert o.fin == o.fin && o.sine == o.sine && o.fin_now == o.fin_now
+        assert std.f64.abs(o.fin) < 60.0 && std.f64.abs(o.fin_now) < 60.0 && std.f64.abs(o.sine) < 4.0
+        assert v.st.phi >= 0.0 && v.st.phi <= 1.0
+        events = events + v.events
+        steps = steps + v.steps
+    }
+    dbg(events)
+    dbg(steps)
+    dbg(v.hurried)
+    assert steps < 20000 * 40
+}
+
+@budget(max_heap_allocs: 0)
+fn busy_ticks(mut v: Voice, b: Board, proj: spacelab.exco.Projector) -> f64 {
+    let k = knobs(1760.0 / RATE, 0.9, 0.3, 0.4)
+    k.to_pitch = true
+    k.to_timbre = true
+    k.to_amp = true
+    k.index = 0.7
+    let sum: f64 = 0.0
+    for n in 0..400u64 {
+        k.timbre = 0.6 + 0.3 * std.f64.sin(0.3 * n.to_f64())
+        k.fm = std.f64.sin(0.11 * n.to_f64())
+        let w = line(1.0, 4.0)
+        w.n = 1
+        w.at = [0.4, 0.0, 0.0, 0.0]
+        w.before = [2.0, 0.0, 0.0, 0.0]
+        w.after = [3.5, 0.0, 0.0, 0.0]
+        let o = v.tick(b, proj, k, w)
+        sum = sum + o.fin + o.sine
+    }
+    sum
+}
+
+test "a tick of the voice does not allocate" {
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let sum = busy_ticks(mut v, b, proj)
+    assert sum == sum
+}
