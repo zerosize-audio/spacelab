@@ -409,6 +409,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `src/cbbank.blood` | Port of CB-SPMP's voice bank: clock, events, waveforms in Legendre moments, folder, hard sync, output stream |
 | `src/cbnetwork.blood` | Port of CB-SPMP's solver for oscillator networks given as a function, and its group of four |
 | `src/cbcores.blood` | Port of the rest of CB-SPMP's analog layer: waveforms from a core, shaper series, drift, the cores of a group |
+| `src/b259.blood` | The static circuit of the Buchla 259's principal oscillator, for HELIX's rewrite; no module uses it yet |
 | `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
@@ -419,6 +420,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `assets/` | The rendered panel, knob film strips (with their shadows for the software compositor, alone for the traced renderer) and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
 | `tools/assemble_lit.py`, `tools/assemble_unlit.py` | Put the renders together into `assets/`: the path-traced pictures the window shows, and the unlit ones for live shading |
+| `tools/b259_reference.py`, `tools/real259_harmonics.json` | The reference model of the Buchla 259's principal oscillator in Python, the oracle for `src/b259_tests.blood`, and the harmonics measured from recordings of a real one |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
 | `host/` | Test host and render checks (not shipped) |
 | `scripts/` | Build, packaging and code generation |

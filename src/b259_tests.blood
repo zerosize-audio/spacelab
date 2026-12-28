@@ -1,0 +1,385 @@
+namespace spacelab.b259
+
+// The static circuit against tools/b259_reference.py. The numbers below were printed from that
+// file (`fold`, `mirror_gain`, `core`, `harmonics_wave`, `vactrol_conductance` and the lines of
+// `final`), at 17 digits.
+
+fn near(got: f64, want: f64, within: f64) -> bool { std.f64.abs(got - want) <= within }
+
+// ---- acceptance -------------------------------------------------------------------------------
+
+test "accept: fold at its five corners gives 3.000, -3.000, 3.131, -2.658, 3.401 V, and is odd" {
+    assert near(fold(0.6), 3.000, 0.002)
+    assert near(fold(1.8), -3.000, 0.002)
+    assert near(fold(2.994), 3.131, 0.002)
+    assert near(fold(4.08), -2.658, 0.002)
+    assert near(fold(5.46), 3.401, 0.002)
+    let worst: f64 = 0.0
+    for i in 0..20001u64 {
+        let x = i.to_f64() * 0.0005
+        worst = std.f64.max(worst, std.f64.abs(fold(x) + fold(-x)))
+    }
+    assert worst == 0.0
+}
+
+test "accept: mirror at SYMMETRY 0, 0.5 and 1 matches the reference" {
+    assert near(mirror(0.0), 0.9999460009719825, 0.001)
+    assert near(mirror(0.5), -0.03963378523196015, 0.001)
+    assert near(mirror(1.0), -0.8748338573831798, 0.001)
+}
+
+// ---- the folder -------------------------------------------------------------------------------
+
+test "the folder's corners and weights are those of the resistors" {
+    // DAFx-17 paper 82, table 1, in rising order of corner: R1, R3 (R2 is 100k), and the mixer's gain
+    let r1: [f64; 5] = [10.0e3, 30.0e3, 49.9e3, 68.0e3, 91.0e3]
+    let r3: [f64; 5] = [100.0e3, 68.0e3, 43.2e3, 33.0e3, 56.0e3]
+    let mix: [f64; 5] = [-12.0, 300.0 / 17.0, -1000.0 / 36.0, 400.0 / 11.0, -150.0 / 7.0]
+    let r2: f64 = 100.0e3
+    for k in 0..5u64 {
+        let th = 6.0 * r1[k] / r2
+        let slope = r2 * r3[k] / (r1[k] * r3[k] + r1[k] * r2 + r2 * r3[k])
+        assert near(FOLD_TH[k], th, 1.0e-14)
+        assert near(FOLD_W[k], mix[k] * slope, 1.0e-14)
+    }
+    // the instruction's table, to its five decimals
+    assert near(FOLD_W[1], 10.13514, 5.0e-6)
+    assert near(FOLD_W[2], -10.46602, 5.0e-6)
+    assert near(FOLD_W[3], 9.72132, 5.0e-6)
+    assert near(FOLD_W[4], -6.06183, 5.0e-6)
+}
+
+test "fold is the sum over its cells, straight below the first corner, and its slope jumps only at the corners" {
+    let worst: f64 = 0.0
+    for i in 0..3201u64 {
+        let x = (i.to_f64() - 1600.0) * 0.005
+        let y: f64 = FOLD_STRAIGHT * x
+        for k in 0..5u64 { y = y + FOLD_W[k] * (x - std.f64.clamp(x, -FOLD_TH[k], FOLD_TH[k])) }
+        worst = std.f64.max(worst, std.f64.abs(fold(x) - y))
+    }
+    assert worst < 1.0e-13
+    assert fold(0.37) == 5.0 * 0.37
+    assert near(fold(5.9), 2.6654098329821814, 1.0e-12)
+    assert near(fold(7.8), -0.5102317013591176, 1.0e-12)
+    assert near(fold(-3.3), -1.500101548649921, 1.0e-12)
+    // slopes: 5, -5, 5.135, -5.331, 4.390, -1.671
+    assert fold_slope(0.3) == 5.0
+    assert near(fold_slope(-1.0), -5.0, 1.0e-12)
+    assert near(fold_slope(2.0), 5.135135135135135, 1.0e-12)
+    assert near(fold_slope(-3.5), -5.330881708174635, 1.0e-12)
+    assert near(fold_slope(5.0), 4.390440391630938, 1.0e-12)
+    assert near(fold_slope(5.8), -1.6713902812322695, 1.0e-12)
+    // and the slope is the curve's: a finite difference away from the corners
+    for i in 0..118u64 {
+        let x = 0.025 + i.to_f64() * 0.05
+        let d = (fold(x + 1.0e-4) - fold(x - 1.0e-4)) / 2.0e-4
+        assert near(d, fold_slope(x), 1.0e-8)
+    }
+}
+
+test "fold stays within 7 mV of the reference's rounded table inside the rails" {
+    // the reference keeps the cells' slopes to six digits; here they come from the resistors
+    let th: [f64; 5] = [0.6, 2.994, 5.46, 1.8, 4.08]
+    let weight: [f64; 5] = [-12.0, -27.7778, -21.4286, 17.6471, 36.3636]
+    let slope: [f64; 5] = [0.833333, 0.376811, 0.282885, 0.574316, 0.267284]
+    let worst: f64 = 0.0
+    for i in 0..2361u64 {
+        let x = (i.to_f64() - 1180.0) * 0.005
+        let y: f64 = 5.0 * x
+        for k in 0..5u64 { y = y + weight[k] * slope[k] * (x - std.f64.clamp(x, -th[k], th[k])) }
+        worst = std.f64.max(worst, std.f64.abs(fold(x) - y))
+    }
+    assert worst < 0.007
+}
+
+// ---- core and sine ----------------------------------------------------------------------------
+
+test "the core leans as measured: 10% at 55 Hz, 5% at 200 Hz, 1% at 600 Hz" {
+    assert near(lean(55.0), 0.10235058376161163, 1.0e-12)
+    assert near(lean(110.0), 0.08058186151032827, 1.0e-12)
+    assert near(lean(200.0), 0.05448738642091194, 1.0e-12)
+    assert near(lean(600.0), 0.009571967725525023, 1.0e-12)
+    assert rise(0.0) == 0.5
+}
+
+test "the triangle, the sine and the harmonics wave match the reference round the cycle" {
+    let z = dead_zone()
+    let phase: [f64; 9] = [0.0, 0.1, 0.24, 0.26, 0.3, 0.5, 0.7, 0.76, 0.9]
+    // at 55 Hz: triangle, sine, then the harmonics wave at SYMMETRY 0, 0.5 and 1
+    let tri55: [f64; 9] = [0.0, 0.44560826617167026, 0.9434385170379742, 0.8708663234196684, 0.7257219361830571, 0.0, -0.7257219361830567, -0.943438517037974, -0.4456082661716697]
+    let sine55: [f64; 9] = [-0.125, 1.5892116133632168, 2.613171106672852, 2.563598665608274, 2.3529397651741286, -0.125, -2.1901470152794813, -2.36710758895113, -1.6317231928461904]
+    let saw55: [f64; 9] = [0.0, -0.8043306884225264, 2.31805742013173, 2.0901454827429906, 1.636742809274418, 0.0, -1.636654426753601, -2.317932247284153, 0.8042872553471452]
+    let mid55: [f64; 9] = [0.0, -0.8043306884225264, 2.31805742013173, 2.0901454827429906, 1.636742809274418, 0.0, 0.06487031298273734, 0.09187338994485257, -0.031878669760412995]
+    let m55: [f64; 9] = [0.0, -0.8043306884225264, 2.31805742013173, 2.0901454827429906, 1.636742809274418, 0.0, 1.4318780253817198, 2.0279151144895424, -0.7036557187643457]
+    // at 600 Hz, where the core hardly leans: 0.24 is still on the rise, and 0.76 already on it
+    let tri600: [f64; 9] = [0.0, 0.403865790310294, 0.9692778967447051, 0.9508980347015711, 0.7924150289179762, 0.0, -0.7924150289179761, -0.9692778967447058, -0.4038657903102939]
+    let sine600: [f64; 9] = [-0.125, 1.4445370682284577, 2.621507740715292, 2.6160832653027297, 2.4676161347407635, -0.125, -2.2689205411076254, -2.372671262410118, -1.5188981074227228]
+    let m600: [f64; 9] = [0.0, -0.6765597754361502, -2.476866382814041, 2.341520510204632, 1.8446142863662525, 0.0, 1.61373103152591, -2.1668465718999332, -0.5918773980951049]
+    let d55 = rise(lean(55.0))
+    let d600 = rise(lean(600.0))
+    let worst_tri: f64 = 0.0
+    let worst_sine: f64 = 0.0
+    let worst_h: f64 = 0.0
+    for i in 0..9u64 {
+        let c = core(phase[i], d55)
+        worst_tri = std.f64.max(worst_tri, std.f64.abs(c.tri - tri55[i]))
+        worst_sine = std.f64.max(worst_sine, std.f64.abs(sine(unit(c.tri)) - sine55[i]))
+        worst_h = std.f64.max(worst_h, std.f64.abs(harmonics(z, c, mirror(0.0)) - saw55[i]))
+        worst_h = std.f64.max(worst_h, std.f64.abs(harmonics(z, c, mirror(0.5)) - mid55[i]))
+        worst_h = std.f64.max(worst_h, std.f64.abs(harmonics(z, c, mirror(1.0)) - m55[i]))
+        let e = core(phase[i] + 3.0, d600)
+        worst_tri = std.f64.max(worst_tri, std.f64.abs(e.tri - tri600[i]))
+        worst_sine = std.f64.max(worst_sine, std.f64.abs(sine(unit(e.tri)) - sine600[i]))
+        worst_h = std.f64.max(worst_h, std.f64.abs(harmonics(z, e, mirror(1.0)) - m600[i]))
+    }
+    dbg(worst_tri)
+    dbg(worst_sine)
+    dbg(worst_h)
+    assert worst_tri < 1.0e-12
+    assert worst_sine < 1.0e-12
+    assert worst_h < 1.0e-6
+}
+
+test "the core turns round at d/2 and 1 - d/2 and is continuous there and through the wrap" {
+    let d = rise(0.1)
+    let up = core(0.5 * d - 1.0e-12, d)
+    let down = core(0.5 * d + 1.0e-12, d)
+    assert up.rising && !down.rising
+    assert near(up.tri, 1.0, 1.0e-10) && near(down.tri, 1.0, 1.0e-10)
+    let low = core(1.0 - 0.5 * d - 1.0e-12, d)
+    let rise_again = core(1.0 - 0.5 * d + 1.0e-12, d)
+    assert !low.rising && rise_again.rising
+    assert near(low.tri, -1.0, 1.0e-10) && near(rise_again.tri, -1.0, 1.0e-10)
+    assert near(core(1.0 - 1.0e-12, d).tri, core(1.0e-12, d).tri, 1.0e-10)
+    assert near(core(-0.3, d).tri, core(0.7, d).tri, 1.0e-12)
+    // the rise takes d of the cycle
+    let rising: u64 = 0
+    for i in 0..100000u64 { if core((i.to_f64() + 0.5) * 1.0e-5, d).rising { rising = rising + 1 } }
+    assert rising == 45000
+}
+
+// ---- drive, offset, effective timbre ----------------------------------------------------------
+
+test "the drive is 0.370 V at TIMBRE 0 and 7.8 V at full, and the offset is 0.85 V at SYMMETRY 0" {
+    assert near(A_SINE, 2.5 * 3.3 / 71.3, 1.0e-16)
+    assert near(A_SINE, 0.115708, 5.0e-7)
+    let shut = drive(0.0, 0.0)
+    assert shut.open == 0.0 && shut.g == 0.0 && shut.half == 0.0 && shut.i_off == 0.0
+    assert near(shut.peak(), 0.37026647966339415, 1.0e-14)
+    assert near(shut.peak(), 0.370, 0.0005)
+    assert shut.peak() < FOLD_TH[0]
+    assert drive(T_START, 1.0).g == 0.0
+    let full = drive(1.0, 0.0)
+    assert near(full.peak(), 7.8, 1.0e-12)
+    assert near(full.g, 0.001945785123966942, 1.0e-15)
+    assert full.half == 0.0
+    assert near(full.offset(), 0.8508314525360604, 1.0e-12)
+    assert near(full.offset(), 0.85, 0.005)
+    assert near(drive(1.0, 1.0).offset(), 0.14398686119841023, 1.0e-12)
+}
+
+test "open, conductance, distortion and offset match the reference across TIMBRE" {
+    let te: [f64; 5] = [0.12, 0.35, 0.5, 0.7, 0.9]
+    let open: [f64; 5] = [0.02222222222222221, 0.27777777777777773, 0.4444444444444445, 0.6666666666666666, 0.888888888888889]
+    let g: [f64; 5] = [4.323966942148758e-05, 0.0005404958677685949, 0.000864793388429752, 0.0012971900826446278, 0.001729586776859504]
+    let half: [f64; 5] = [0.44444444444444414, 1.0, 1.0, 1.0, 0.4344873403705616]
+    let peak: [f64; 5] = [0.5353716690042075, 2.434081346423562, 3.672370266479663, 5.323422159887798, 6.974474053295933]
+    let off0: [f64; 5] = [0.7851052284158884, 0.8466432091187341, 0.8488127142180674, 0.8500228060203154, 0.8506291467006173]
+    let off1: [f64; 5] = [0.13286396173191956, 0.1432780815431704, 0.14364522855998063, 0.1438500133265149, 0.1439526248262583]
+    for i in 0..5u64 {
+        let d = drive(te[i], 0.0)
+        assert near(d.open, open[i], 1.0e-13)
+        assert near(d.g, g[i], 1.0e-15)
+        assert near(d.half, half[i], 1.0e-11)
+        assert near(d.peak(), peak[i], 1.0e-12)
+        assert near(d.offset(), off0[i], 1.0e-12)
+        assert near(drive(te[i], 1.0).offset(), off1[i], 1.0e-12)
+    }
+}
+
+test "the folder's input carries the sine's and the JFET's distortion, and the amplifier's gain is 3.2 shut" {
+    assert near(folder_input(1.0, 0.0), 0.1214936886395512, 1.0e-15)
+    assert near(folder_input(0.3, 0.5), 0.03395112201963535, 1.0e-15)
+    assert near(folder_input(-0.7, 1.0), -0.0861054698457223, 1.0e-15)
+    let shut = drive(0.0, 0.3)
+    let v = folder_input(0.4, 0.0)
+    assert near(v + amp_target(v, shut), GAIN_SHUT * v, 1.0e-15)
+    let d = drive(0.6, 0.25)
+    assert near(v + amp_target(v, d), v * (GAIN_SHUT + R_FEEDBACK * d.g) + d.offset(), 1.0e-14)
+    assert rail(7.0) == RAIL && rail(-7.0) == -RAIL && rail(1.5) == 1.5
+}
+
+test "the effective timbre: the knob alone, and the modulator taking over with INDEX" {
+    assert near(timbre(0.0, 0.0, 0.0), 0.0, 1.0e-14)
+    assert near(timbre(0.35, 0.0, 0.0), 0.35, 1.0e-14)
+    assert near(timbre(0.7, 5.0, 0.0), 0.7, 1.0e-14)
+    assert near(timbre(1.0, 0.0, 0.0), 1.0, 1.0e-14)
+    assert near(timbre(0.3, 2.5, index_vactrol(0.5)), 0.5427248621689061, 1.0e-13)
+    assert near(timbre(0.3, 0.0, index_vactrol(0.5)), 0.9922153476668804, 1.0e-13)
+    assert near(timbre(0.3, 5.0, index_vactrol(1.0)), 0.0921616455960298, 1.0e-13)
+    assert near(timbre(0.9, 5.0, index_vactrol(0.2)), 0.11114583901087127, 1.0e-13)
+    assert timbre(1.4, 0.0, 0.0) == 1.0 && timbre(-0.4, 0.0, 0.0) == 0.0
+}
+
+// ---- the harmonics wave -----------------------------------------------------------------------
+
+test "mirror follows the reference between its ends too" {
+    assert near(mirror(0.0), 0.9999460009719825, 1.0e-12)
+    assert near(mirror(0.25), 0.4556848853758093, 1.0e-12)
+    assert near(mirror(0.5), -0.03963378523196015, 1.0e-12)
+    assert near(mirror(0.75), -0.4802805782732227, 1.0e-12)
+    assert near(mirror(1.0), -0.8748338573831798, 1.0e-12)
+}
+
+test "the dead zone's table solves the diode equation, between its entries too" {
+    let z = dead_zone()
+    // exact points: X, and the T that the equation gives for it
+    assert near(z.at(0.011601595193722366 / TRIANGLE), 1.0e-5, 1.0e-9)
+    assert near(z.at(0.05013996843131277 / TRIANGLE), 5.2e-5, 1.0e-9)
+    assert near(z.at(0.17977885723968562 / TRIANGLE), 0.001, 1.0e-9)
+    assert near(z.at(0.4873761543398175 / TRIANGLE), 0.1, 1.0e-9)
+    assert near(z.at(1.491683257377022 / TRIANGLE), 1.0, 1.0e-9)
+    assert near(z.at(-2.2670338525590994 / TRIANGLE), -1.75, 1.0e-9)
+    // everywhere: put the table's X back into the equation
+    let worst: f64 = 0.0
+    for i in 0..20001u64 {
+        let tri = (i.to_f64() - 10000.0) * 1.0e-4 + 0.37e-4
+        let t = std.f64.clamp(tri, -1.0, 1.0) * TRIANGLE
+        worst = std.f64.max(worst, std.f64.abs(dead_zone_volts(z.at(tri)) - t))
+        assert z.at(-tri) == -z.at(tri)
+    }
+    dbg(worst)
+    assert worst < 1.0e-7
+    assert z.at(0.0) == 0.0
+    // the flat step at zero: a tenth of a volt of triangle leaves a fifth of a millivolt
+    assert z.at(0.1 / TRIANGLE) < 3.0e-4
+    assert near(z.at(1.0), 1.7528913642860864, 1.0e-7)
+}
+
+test "the dead zone matches the reference's table to a tenth of a millivolt" {
+    // the reference reads a table that is uniform in X by straight lines; near zero its
+    // entries are 0.1 V of triangle apart, so it is the coarser of the two there
+    let z = dead_zone()
+    let t: [f64; 13] = [-2.27, -1.0, -0.5, -0.2, -0.05, 0.01, 0.1, 0.3, 0.45, 0.6, 1.0, 2.0, 2.27]
+    let x: [f64; 13] = [-1.7528913642860862, -0.5365226310253884, -0.10880226754837125, -0.0015471221764030685, -0.00010731346546507712, 2.146269309301543e-05, 0.0002146269309301543, 0.011319291124991122, 0.07540933421127508, 0.18480397058467468, 0.5365226310253884, 1.4902447441433873, 1.7528913642860864]
+    let worst: f64 = 0.0
+    for i in 0..13u64 { worst = std.f64.max(worst, std.f64.abs(z.at(t[i] / TRIANGLE) - x[i])) }
+    dbg(worst)
+    assert worst < 1.0e-4
+}
+
+test "the harmonics wave is a saw at SYMMETRY 0 and an M at 1, opposite in sign to the folder path" {
+    let z = dead_zone()
+    let d = rise(0.0)
+    // rising through zero the folder path rises; this path falls
+    assert harmonics(z, core(0.1, d), 1.0) < 0.0
+    // at the top the saw jumps from -1.47 X to +1.424 X
+    let peak = z.at(1.0)
+    assert near(harmonics(z, core(0.25 - 1.0e-12, d), 1.0), -SAW_RISING * peak, 1.0e-9)
+    assert near(harmonics(z, core(0.25 + 1.0e-12, d), 1.0), -SAW_FALLING * peak, 1.0e-9)
+    // SYMMETRY only acts while the triangle is negative
+    assert harmonics(z, core(0.4, d), 1.0) == harmonics(z, core(0.4, d), -1.0)
+    assert harmonics(z, core(0.6, d), 1.0) == -harmonics(z, core(0.6, d), -1.0)
+}
+
+test "the fade keeps a fifth of the sine at full TIMBRE" {
+    assert near(stay(0.0), 0.9999840759667568, 1.0e-13)
+    assert near(stay(0.35), 0.3913944577764557, 1.0e-13)
+    assert near(stay(1.0), 0.2, 1.0e-15)
+    // all sine: the path is the sine; no sine left in the fade: 1.5455 H - 0.5455 S
+    assert near(harm(2.0, -1.0, 1.0), 2.0, 1.0e-14)
+    assert near(harm(2.0, -1.0, 0.0), -1.5454545454545454 - 1.0909090909090908, 1.0e-14)
+    assert near(1.0 + FADE_GAIN, 1.5455, 5.0e-5)
+}
+
+// ---- vactrols, HIGH ORDER, AM, output ---------------------------------------------------------
+
+test "a vactrol's conductance follows the reference" {
+    assert near(vactrol(0.0), 5.6872452936213865e-09, 1.0e-20)
+    assert near(vactrol(0.001), 2.8503747356698275e-06, 1.0e-18)
+    assert near(vactrol(0.5), 0.0007655524732402094, 1.0e-16)
+    assert near(vactrol(1.0), 0.0014285714285714286, 1.0e-16)
+    assert near(vactrol(3.0), 0.0038398219707461234, 1.0e-16)
+    assert near(vactrol(6.0), 0.00716536116066803, 1.0e-16)
+    assert near(index_vactrol(1.0), 0.009282884529785549, 1.0e-16)
+}
+
+test "HIGH ORDER blends the folder and the harmonics path by two vactrols" {
+    // folder path 1 V, harmonics path -2 V
+    assert near(order_mix(1.0, -2.0, order_folder(0.0), order_harmonics(0.0)), 2.4705823524796244, 1.0e-12)
+    assert near(order_mix(1.0, -2.0, order_folder(0.25), order_harmonics(0.25)), 0.4608227353431826, 1.0e-12)
+    assert near(order_mix(1.0, -2.0, order_folder(0.5), order_harmonics(0.5)), -1.2352941176470589, 1.0e-12)
+    assert near(order_mix(1.0, -2.0, order_folder(1.0), order_harmonics(1.0)), -4.941170587773743, 1.0e-12)
+    assert near(ORDER_GAIN, 2.4706, 5.0e-5)
+}
+
+test "AM: the balanced modulator's gain and the index vactrol's share match the reference" {
+    assert near(am_gain(0.0), 0.4471580817051509, 1.0e-13)
+    assert near(am_gain(2.5), 0.16833074320708152, 1.0e-13)
+    assert near(am_gain(5.0), -0.11062071134670026, 1.0e-13)
+    assert near(am_gain(1.0), 0.3356420349306396, 1.0e-13)
+    assert near(am_share(index_vactrol(1.0)), 0.9854995877425244, 1.0e-13)
+    assert near(am_share(index_vactrol(0.5)), 0.9732401665565884, 1.0e-13)
+    assert near(am_share(index_vactrol(0.1)), 0.894296013198368, 1.0e-13)
+    assert near(am(1.0, 5.0, am_share(index_vactrol(0.5))), -0.10766051953567084, 1.0e-13)
+    assert near(am(1.0, 1.0, am_share(index_vactrol(0.1))), 0.3001633337002584, 1.0e-13)
+    assert near(OUT_MIX, -0.40244, 5.0e-6)
+    assert near(OUT_AM, 5.2548, 5.0e-5)
+}
+
+test "at TIMBRE 0 the settled chain is a sine of 2.5 V rms at FINAL" {
+    // every pole settled: u = amp_target, q = fold - bypass, z = output_target
+    let z = dead_zone()
+    let d = rise(0.0)
+    let dr = drive(timbre(0.0, 0.0, 0.0), 0.5)
+    let ge = order_folder(0.0)
+    let gf = order_harmonics(0.0)
+    let keep = stay(0.0)
+    let sum: f64 = 0.0
+    let mean: f64 = 0.0
+    let n: u64 = 4096
+    for i in 0..n {
+        let c = core((i.to_f64() + 0.5) / n.to_f64(), d)
+        let p = unit(c.tri)
+        let v = folder_input(p, dr.half)
+        let x = rail(v + amp_target(v, dr))
+        let y = fold(x)
+        let h = harm(sine(p), harmonics(z, c, mirror(0.5)), keep)
+        let m = order_mix(y, h, ge, gf)
+        let out = final_out(output_target(m, 0.0), 0.0)
+        sum = sum + out * out
+        mean = mean + out
+    }
+    let rms = std.f64.sqrt(sum / n.to_f64())
+    dbg(rms)
+    assert near(rms, 2.5, 0.01)
+}
+
+// ---- no allocation ----------------------------------------------------------------------------
+
+/// Everything a voice evaluates at one stage of a step.
+@budget(max_heap_allocs: 0)
+fn one_stage(z: DeadZone, phi: f64, t: f64, symmetry: f64, order: f64, m: f64, index: f64) -> f64 {
+    let c = core(phi, rise(lean(110.0)))
+    let p = unit(c.tri)
+    let gi = index_vactrol(index)
+    let te = timbre(t, m, gi)
+    let dr = drive(te, symmetry)
+    let v = folder_input(p, dr.half)
+    let x = rail(v + amp_target(v, dr))
+    let y = fold(x) + 0.0 * fold_slope(x)
+    let h = harm(sine(p), harmonics(z, c, mirror(symmetry)), stay(te))
+    let mixed = order_mix(y, h, order_folder(order), order_harmonics(order))
+    let a = am(mixed, m, am_share(gi))
+    final_out(output_target(mixed, a), a)
+}
+
+test "the static circuit does not allocate" {
+    let z = dead_zone()
+    let sum: f64 = 0.0
+    for i in 0..500u64 {
+        let u = i.to_f64() / 500.0
+        sum = sum + one_stage(z, 3.7 * u, u, 1.0 - u, 0.5 * u, 5.0 * u, u)
+    }
+    assert sum == sum
+}

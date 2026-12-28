@@ -1,0 +1,358 @@
+namespace spacelab.b259
+
+// The static circuit of the Buchla 259's principal oscillator: what each part does to a voltage,
+// with no time in it. Volts, ohms, siemens; the knobs run 0 to 1.
+//
+// It follows Buchla's drawings B2590-2A, -3A and -4A (https://synthfool.com/docs/Buchla/Buchla_200/259A/),
+// the folder equations of Esqueda, Pontynen, Parker and Bilbao, "Virtual analog Buchla 259
+// wavefolder" (DAFx-17, paper 82), and harmonics measured from recordings of one real 259
+// (tools/real259_harmonics.json). tools/b259_reference.py is the same model in Python and the
+// oracle for the tests.
+//
+// Where a number comes from:
+//   [D] read or derived from the drawings      [P] published (the DAFx paper)
+//   [M] measured on the real unit              [C] still a guess, to calibrate on a real unit
+// Every [M] and [C] value is a named constant in the two blocks below, and nowhere else.
+//
+// Sign: that of the recordings, the folder path positive.
+//
+// Everything here is plain arithmetic on its arguments, apart from `dead_zone()`, which solves
+// the diode equation into a table once. Nothing allocates. The functions are cut so that a
+// time-stepping voice can call them at each stage of a step: `core` and `unit` from the phase,
+// `drive` from the effective timbre, `folder_input` and `amp_target` for the amplifier, `fold`,
+// `harmonics`, `harm`, `order_mix`, `am` and `output_target`.
+
+// ---------------------------------------------------------------------------------------------
+// [M] Measured on the real unit. They belong to that unit; another 259 will differ.
+// ---------------------------------------------------------------------------------------------
+
+/// [M] How much faster the core rises than it falls, at 0 Hz, as a share of the cycle,
+pub const LEAN: f64 = 0.13
+/// [M] and the frequency over which that falls to 1/e: 10% at 55 Hz, nothing at 600 Hz.
+pub const LEAN_HZ: f64 = 230.0
+/// [M] Second harmonic of the sine itself, as cos 2 theta.
+pub const SINE_H2: f64 = -0.05
+/// [M] The peak the folder's amplifier is asked for at full TIMBRE, volts; trimmed per unit.
+pub const A_MAX: f64 = 7.8
+/// [M] Where that amplifier clips: its supply is +-6 V.
+pub const RAIL: f64 = 5.9
+/// [M] Second and third harmonic a half-open JFET adds to the folder's input,
+pub const JFET_H2: f64 = 0.026
+pub const JFET_H3: f64 = 0.06
+/// [M] the volts below `A_MAX` over which that distortion fades in,
+pub const JFET_SPAN: f64 = 1.9
+/// [M] and the share of the JFET's travel over which it sets in as the JFET starts to open.
+pub const JFET_ONSET: f64 = 0.05
+/// [M] Share of the treble that passes round the folder by C22A (1 as the drawing reads).
+pub const BYPASS: f64 = 0.53
+/// [M] 22k over the harmonics vactrol at full TIMBRE: a fifth of the sine stays.
+pub const FADE: f64 = 4.0
+/// [M] The harmonics path is opposite in sign to the folder path.
+pub const HARMONICS_SIGN: f64 = -1.0
+
+// ---------------------------------------------------------------------------------------------
+// [C] Guesses, to calibrate against a real unit.
+// ---------------------------------------------------------------------------------------------
+
+/// [C] Where TIMBRE starts to open the JFET.
+pub const T_START: f64 = 0.10
+/// [C] The dead zone's diodes, small-signal silicon: n Vt in volts, saturation current in amperes.
+pub const DIODE_NVT: f64 = 0.0453
+pub const DIODE_IS: f64 = 2.52e-9
+/// [C] A vactrol's resistance at 1 mA, ohms, and the slope of log R over log I.
+pub const VACTROL_R1: f64 = 700.0
+pub const VACTROL_GAMMA: f64 = 0.9
+/// [C] LED current of the index vactrols at full INDEX, mA.
+pub const INDEX_MA: f64 = 8.0
+/// [C] A vactrol's LED current is smoothed: seconds to rise, seconds to fall.
+pub const VACTROL_UP_S: f64 = 0.003
+pub const VACTROL_DOWN_S: f64 = 0.035
+/// [C] Deviation over pitch that the modulation oscillator gives at full INDEX,
+pub const FM_INDEX: f64 = 5.0
+/// [C] and the corner, Hz, of its AC coupling in HIGH and TRACK.
+pub const FM_COUPLING_HZ: f64 = 20.0
+
+// ---------------------------------------------------------------------------------------------
+// [D] and [P]: the circuit.
+// ---------------------------------------------------------------------------------------------
+
+/// [D] Peak of the sine output; the drawing marks sine and saw at 2.5 V.
+pub const SINE: f64 = 2.5
+/// [D] Peak of the triangle, from the marked 5 V peak-to-peak saw.
+pub const TRIANGLE: f64 = 2.27
+/// [D] The sine at the folder's amplifier: 2.5 V through 68k into 3.3k, 2.5 * 3.3 / 71.3.
+pub const A_SINE: f64 = 0.11570827489481067
+/// [D] The amplifier's gain with the JFET shut, 1 + 33k / 15k: 0.370 V of sine, under the first corner.
+pub const GAIN_SHUT: f64 = 3.2
+/// [D] The amplifier's feedback resistor and the resistor from its inverting input to ground.
+pub const R_FEEDBACK: f64 = 33.0e3
+pub const R_GROUND: f64 = 15.0e3
+/// [D] What the offset passes through beside the JFET: the twin JFET's 69.6k and R201A, 200k.
+pub const R_OFFSET: f64 = 269.6e3
+/// [D] R203/R204 on +15 V and the symmetry amplifier: 15 * 130 / 280 and 10.8 * 150 / 280.
+pub const OFFSET_VOLTS: f64 = 6.964285714285714
+pub const OFFSET_PER_SYMMETRY: f64 = 5.785714285714286
+/// [D] The symmetry amplifier IC27a: 0 V at "even" (0), -10.8 V at "odd" (1).
+pub const SYMMETRY_VOLTS: f64 = -10.8
+/// [D] The timbre node: the knob's 12 V through 39k, 33k to ground, and 5.5 V there shuts the JFET.
+pub const TIMBRE_VOLTS: f64 = 12.0
+pub const R_TIMBRE: f64 = 39.0e3
+pub const R_TIMBRE_GROUND: f64 = 33.0e3
+pub const TIMBRE_SHUT: f64 = 5.5
+/// [D] The dead zone's load: 10k beside 33k.
+pub const R_DEAD_ZONE: f64 = 7670.0
+/// [D] IC26a's gain while the triangle rises and while it falls: the two halves are not quite equal.
+pub const SAW_RISING: f64 = 1.47
+pub const SAW_FALLING: f64 = -1.424
+/// [D] The harmonics fade's amplifier: 12k over 22k.
+pub const FADE_GAIN: f64 = 0.5454545454545454
+/// [D] LED current of an ORDER vactrol at its end of the knob, mA.
+pub const ORDER_MA: f64 = 6.0
+/// [D] Gain behind the ORDER mix, 1 + 10k / 6.8k.
+pub const ORDER_GAIN: f64 = 2.4705882352941178
+/// [D] Where the diode bridge and its 3.9 V zener limit the folder path.
+pub const LIMIT: f64 = 5.1
+/// [D] The output stage: the mix through 82k and the balanced modulator through 6.28k into 33k.
+pub const OUT_MIX: f64 = -0.4024390243902439
+pub const OUT_AM: f64 = 5.254777070063694
+/// SpaceLab's level: 2.5 V rms at TIMBRE 0.
+pub const MAKEUP: f64 = 1.92
+/// [D] Corners, Hz: R215/C22 before the folder and R293/C28 at the output (33k, 470 pF);
+pub const POLE_AMP_HZ: f64 = 10261.440560405888
+/// [D][P] R245/C24 behind the folder (1.2M, 100 pF);
+pub const POLE_FOLD_HZ: f64 = 1326.2911924324612
+/// [D] the 10 uF coupling into the mixer's resistors.
+pub const POLE_COUPLING_HZ: f64 = 1.45
+/// [D] Deviation over pitch for 5 V at an FM jack at full amount: 5 / 47k / 43.3 uA.
+pub const FM_JACK: f64 = 2.456881725713724
+
+/// [D][P] The folder's corners, volts, in rising order: `6 R1 / R2` of each cell.
+pub const FOLD_TH: [f64; 5] = [0.6, 1.8, 2.994, 4.08, 5.46]
+/// [D][P] What each cell adds to the slope past its corner: `mix * R2 R3 / (R1 R3 + R1 R2 + R2 R3)`,
+/// at full precision from the paper's resistors (R1 10k, 30k, 49.9k, 68k, 91k; R2 100k; R3 100k,
+/// 68k, 43.2k, 33k, 56k) and mixing gains (-12, 300/17, -1000/36, 400/11, -150/7). The tests
+/// work them out again from the resistors.
+pub const FOLD_W: [f64; 5] = [-10.0, 10.135135135135135, -10.46601684330977, 9.721322099805573, -6.061830672863207]
+/// [D][P] The straight path beside the cells.
+pub const FOLD_STRAIGHT: f64 = 5.0
+
+/// The folder: volts at its input to volts at its mixer, before the filter. Piecewise linear,
+/// odd, with corners at plus and minus `FOLD_TH` only.
+@inline pub fn fold(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    let past = FOLD_W[0] * std.f64.max(a - FOLD_TH[0], 0.0)
+        + FOLD_W[1] * std.f64.max(a - FOLD_TH[1], 0.0)
+        + FOLD_W[2] * std.f64.max(a - FOLD_TH[2], 0.0)
+        + FOLD_W[3] * std.f64.max(a - FOLD_TH[3], 0.0)
+        + FOLD_W[4] * std.f64.max(a - FOLD_TH[4], 0.0)
+    FOLD_STRAIGHT * x + (if x < 0.0 { -past } else { past })
+}
+
+/// The folder's slope at `x`; at a corner, the slope just outside it.
+@inline pub fn fold_slope(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    let s: f64 = FOLD_STRAIGHT
+    for k in 0..5u64 { if a >= FOLD_TH[k] { s = s + FOLD_W[k] } }
+    s
+}
+
+/// How much faster the core rises than it falls at `f0` Hz, as a share of the cycle.
+@inline pub fn lean(f0: f64) -> f64 { LEAN * std.f64.exp(-std.f64.abs(f0) / LEAN_HZ) }
+
+/// The share of the cycle the triangle's rise takes, for a lean.
+@inline pub fn rise(lean: f64) -> f64 { 0.5 * (1.0 - lean) }
+
+/// The triangle core at one phase.
+@repr(C)
+@derive(Copy)
+pub struct Core {
+    tri: f64        // -1 to 1
+    rising: bool
+}
+
+/// The triangle at phase `phi`, in cycles: it crosses zero upwards at whole phases and its rise
+/// takes `d` of the cycle. It turns round at phase `d / 2` and at `1 - d / 2`.
+@inline pub fn core(phi: f64, d: f64) -> Core {
+    let c0 = phi + 0.5 * d
+    let c = c0 - std.f64.floor(c0)
+    if c < d { Core { tri: 2.0 * c / d - 1.0, rising: true } }
+    else { Core { tri: 1.0 - 2.0 * (c - d) / (1.0 - d), rising: false } }
+}
+
+/// The triangle through the sine shaper, -1 to 1.
+@inline pub fn unit(tri: f64) -> f64 { std.f64.sin(0.5 * std.f64.PI * tri) }
+
+/// The sine output, volts, from the shaper's `p`: about 5% of second harmonic rides on it.
+@inline pub fn sine(p: f64) -> f64 { SINE * (p + SINE_H2 * (1.0 - 2.0 * p * p)) }
+
+/// A vactrol's conductance, siemens, for an LED current in mA.
+@inline pub fn vactrol(milliamps: f64) -> f64 { std.f64.pow(std.f64.max(milliamps, 1.0e-6), VACTROL_GAMMA) / VACTROL_R1 }
+
+/// The index vactrol's conductance for an INDEX of 0 to 1.
+@inline pub fn index_vactrol(index: f64) -> f64 { vactrol(INDEX_MA * index) }
+
+/// The effective timbre, 0 to 1. `t` is the knob plus its CV, `m` the modulation wave, 0 to 5 V,
+/// and `gi` the index vactrol's conductance: 0 with TO TIMBRE off. The modulator does not add to
+/// the knob; the vactrol fades control from the knob to the modulator.
+@inline pub fn timbre(t: f64, m: f64, gi: f64) -> f64 {
+    let vp = (TIMBRE_VOLTS * (1.0 - t) / R_TIMBRE + m * gi) / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND + gi)
+    std.f64.clamp(1.0 - vp / TIMBRE_SHUT, 0.0, 1.0)
+}
+
+/// The folder's drive for one effective timbre and SYMMETRY.
+@repr(C)
+@derive(Copy)
+pub struct Drive {
+    open: f64       // how far the JFET is open, 0 to 1
+    g: f64          // its conductance, siemens
+    half: f64       // how much a half-open JFET distorts, 0 to 1
+    i_off: f64      // the offset current SYMMETRY sends into the amplifier, amperes
+}
+
+/// The JFET's conductance is linear in the effective timbre `te`. The offset comes through the
+/// same JFET, so it vanishes with the drive.
+@inline pub fn drive(te: f64, symmetry: f64) -> Drive {
+    let open = std.f64.clamp((te - T_START) / (1.0 - T_START), 0.0, 1.0)
+    let g = open * (A_MAX / A_SINE - GAIN_SHUT) / R_FEEDBACK
+    let asked = A_SINE * (GAIN_SHUT + R_FEEDBACK * g)
+    let half = std.f64.clamp((A_MAX - asked) / JFET_SPAN, 0.0, 1.0) * std.f64.min(1.0, open / JFET_ONSET)
+    let v_off = OFFSET_VOLTS - OFFSET_PER_SYMMETRY * symmetry
+    Drive { open: open, g: g, half: half, i_off: v_off * g / (1.0 + R_OFFSET * g) }
+}
+
+/// The peak the amplifier is asked for, volts: 0.370 with the JFET shut, `A_MAX` with it open.
+@inline pub fn Drive.peak(d: Drive) -> f64 { A_SINE * (GAIN_SHUT + R_FEEDBACK * d.g) }
+
+/// The offset at the amplifier's output, volts.
+@inline pub fn Drive.offset(d: Drive) -> f64 { R_FEEDBACK * d.i_off }
+
+/// The voltage at the amplifier's non-inverting input, from the shaper's `p` and the JFET's `half`.
+@inline pub fn folder_input(p: f64, half: f64) -> f64 {
+    let p2 = p * p
+    A_SINE * (p + (SINE_H2 + JFET_H2 * half) * (1.0 - 2.0 * p2) + JFET_H3 * half * p * (3.0 - 4.0 * p2))
+}
+
+/// What the amplifier's feedback path settles to for an input `v`: the `u` of the voice follows
+/// this through the 10.26 kHz pole, and the folder sees `rail(v + u)`.
+@inline pub fn amp_target(v: f64, d: Drive) -> f64 { R_FEEDBACK * (v * (1.0 / R_GROUND + d.g) + d.i_off) }
+
+/// The amplifier's rails.
+@inline pub fn rail(x: f64) -> f64 { std.f64.clamp(x, -RAIL, RAIL) }
+
+/// The gain of the second inverter in its inverting half cycles: +1 at SYMMETRY 0 (the saw),
+/// -0.04 at 0.5, -0.875 at 1 (the M wave).
+pub fn mirror(symmetry: f64) -> f64 {
+    let n1 = -6.01 - 0.294 * SYMMETRY_VOLTS * symmetry          // [D] the servo's node
+    let g = -((15.0 + n1) / 30.1e3 + n1 / 20.0e3) / n1          // [D] the conductance the servo sets
+    3.0 / (18.0e3 * std.f64.max(g, 1.0e-9) + 1.0) - 2.0
+}
+
+/// Intervals of the dead zone's table, over 0 to `TRIANGLE` volts.
+pub const DEAD_ZONE_STEPS: u64 = 1024
+
+/// The triangle through two anti-parallel diodes into `R_DEAD_ZONE`: the voltage `X` across the
+/// load for a triangle voltage `T`, where `T = X + n Vt asinh(X / (2 R Is))`. Odd, so only
+/// `T >= 0` is kept, with the slope dX/dT, and read as a cubic between the entries.
+@repr(C)
+@derive(Copy)
+pub struct DeadZone {
+    x: [f64; 1025]
+    slope: [f64; 1025]      // per interval of the table
+}
+
+fn asinh(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    let y = std.f64.ln(a + std.f64.sqrt(a * a + 1.0))
+    if x < 0.0 { -y } else { y }
+}
+
+/// The triangle voltage that leaves `x` volts across the dead zone's load.
+pub fn dead_zone_volts(x: f64) -> f64 { x + DIODE_NVT * asinh(x / (R_DEAD_ZONE * 2.0 * DIODE_IS)) }
+
+/// Solve the table. Once, when the engine is made: it is not for the audio thread.
+pub fn dead_zone() -> DeadZone {
+    let z = DeadZone { x: [0.0; 1025], slope: [0.0; 1025] }
+    let scale = R_DEAD_ZONE * 2.0 * DIODE_IS
+    let h = TRIANGLE / DEAD_ZONE_STEPS.to_f64()
+    let x: f64 = 0.0
+    for i in 0..(DEAD_ZONE_STEPS + 1) {
+        let t = h * i.to_f64()
+        // Newton from the last entry, which lies below the root: the curve bends downwards for
+        // x > 0, so every step lands below the root again and the steps only grow smaller.
+        for it in 0..200u64 {
+            let step = (t - dead_zone_volts(x)) / (1.0 + DIODE_NVT / std.f64.sqrt(x * x + scale * scale))
+            x = x + step
+            if std.f64.abs(step) <= 1.0e-16 * (1.0 + x) { break }
+        }
+        z.x[i] = x
+        z.slope[i] = h / (1.0 + DIODE_NVT / std.f64.sqrt(x * x + scale * scale))
+    }
+    z
+}
+
+/// `X` for a triangle of `tri`, -1 to 1 (2.27 V peak).
+@inline pub fn DeadZone.at(z: DeadZone, tri: f64) -> f64 {
+    let a = std.f64.min(std.f64.abs(tri), 1.0) * DEAD_ZONE_STEPS.to_f64()
+    let i = std.f64.min(std.f64.floor(a), (DEAD_ZONE_STEPS - 1).to_f64()).to_u64()
+    let s = a - i.to_f64()
+    let x0 = z.x[i]
+    let x1 = z.x[i + 1]
+    let m0 = z.slope[i]
+    let m1 = z.slope[i + 1]
+    // the cubic through the two entries and their slopes
+    let dx = x1 - x0
+    let x = x0 + s * (m0 + s * ((3.0 * dx - 2.0 * m0 - m1) + s * (m0 + m1 - 2.0 * dx)))
+    if tri < 0.0 { -x } else { x }
+}
+
+/// The harmonics wave, volts: a saw an octave up with `mirror` +1, the M wave with -1. Made from
+/// the triangle, not from the sine. It jumps where the core turns round, and its slope where the
+/// triangle crosses zero.
+@inline pub fn harmonics(z: DeadZone, c: Core, mirror: f64) -> f64 {
+    let x = z.at(c.tri)
+    let saw = (if c.rising { SAW_RISING } else { SAW_FALLING }) * x
+    HARMONICS_SIGN * (if c.tri >= 0.0 { saw } else { mirror * saw })
+}
+
+/// The share of the sine that stays in the harmonics path for a (slow) effective timbre: 1 at 0,
+/// a fifth at 1.
+@inline pub fn stay(te: f64) -> f64 { 1.0 / (1.0 + FADE * std.f64.pow(std.f64.max(te, 1.0e-6), VACTROL_GAMMA)) }
+
+/// The harmonics path behind its fade: sine `s` and harmonics wave `h`, volts.
+@inline pub fn harm(s: f64, h: f64, stay: f64) -> f64 {
+    let vb = stay * s + (1.0 - stay) * h
+    (1.0 + FADE_GAIN) * vb - FADE_GAIN * s
+}
+
+/// The two ORDER vactrols' conductances for HIGH ORDER 0 to 1: `ge` passes the folder, `gf` the
+/// harmonics path. They are driven against each other.
+@inline pub fn order_folder(order: f64) -> f64 { vactrol(ORDER_MA * (1.0 - std.f64.clamp(order, 0.0, 1.0))) }
+@inline pub fn order_harmonics(order: f64) -> f64 { vactrol(ORDER_MA * std.f64.clamp(order, 0.0, 1.0)) }
+
+/// HIGH ORDER: the folder path `y` and the harmonics path `h`, mixed by the two vactrols.
+@inline pub fn order_mix(y: f64, h: f64, ge: f64, gf: f64) -> f64 { ORDER_GAIN * (y * ge + h * gf) / (ge + gf) }
+
+/// The balanced modulator's gain for a modulation wave of `m` volts, 0 to 5: 0.447 at 0 V,
+/// -0.111 at 5 V.
+@inline pub fn am_gain(m: f64) -> f64 {
+    let n2 = 4.0 - 0.4008 * m                                   // [D] the servo's node
+    let g = ((15.0 - n2) / 30.1e3 - n2 / 20.0e3) / n2           // [D] the conductance the servo sets
+    (5.0 / 3.0) / (1.0 + 12.0e3 * std.f64.max(g, 1.0e-9)) - 2.0 / 3.0
+}
+
+/// How much of the balanced modulator the index vactrol, of conductance `gi`, lets through.
+@inline pub fn am_share(gi: f64) -> f64 {
+    let rh = 1.0 / gi
+    let m2 = 1.0 / (1.0 / 22.0e3 + 1.0 / (rh + 22.0e3))
+    m2 / (rh + m2) * 22.0e3 / (rh + 22.0e3)
+}
+
+/// AM: what the balanced modulator adds beside the straight path, from the mix, the modulation
+/// wave `m` (0 to 5 V) and `am_share` of the index vactrol. 0 with TO AMPLITUDE off.
+@inline pub fn am(mixed: f64, m: f64, share: f64) -> f64 { mixed * am_gain(m) * share }
+
+/// What the output stage settles to: the `z` of the voice follows this through the 10.26 kHz pole.
+@inline pub fn output_target(mixed: f64, am: f64) -> f64 { OUT_MIX * mixed + OUT_AM * am }
+
+/// FINAL, volts, from the output stage's state `z` and the balanced modulator's `am`.
+@inline pub fn final_out(z: f64, am: f64) -> f64 { MAKEUP * (z + am) }
