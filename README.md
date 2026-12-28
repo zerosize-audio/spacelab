@@ -8,7 +8,7 @@ them, four voices. CLAP first; VST3 through a wrapper. It builds for Apple Silic
 Linux, the two targets Blood has; Blood does not build for Windows, so there is no Windows
 version.
 
-![The SpaceLab panel with a patch, cables and their shadows ray traced by the plugin's shader](docs/editor.jpg)
+![The SpaceLab panel with a patch: the panel and knobs path traced once, the cables and their shadows ray traced by the plugin's shader](docs/editor.jpg)
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
@@ -181,24 +181,26 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
   hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
   second ray toward the key light gives cables and plugs soft shadows on the panel and on each
-  other, four samples a pixel. The knobs are in the scene as geometry. Where the unlit pictures are missing, theirs are the
+  other, four samples a pixel. The knobs are in the scene as geometry. Their pictures are the
   path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
   are cast by the shader: a ray from the panel toward the light against every knob nearby, plus
   the dimming of the sky close under a knob's edge. A cable's shadow falls on a knob's cap at
   the cap's height, and a knob shades a cable that passes it. The lamps that are lit, the
   buttons and the route and activity lamps, are lights in the scene: each lights the panel, the
   knobs' sides and the cables near it in its own colour, and what stands between a lamp and a
-  surface shades it. The panel's surfaces are shaded by the same shader, every frame: the plate
-  and each knob come as unlit pictures of what they are (`assets/plate_albedo.png`,
-  `plate_shape.png`, `knob_*_g.png`, `knob_*_s.png`: colour, which way the surface faces, how
-  rough and how metallic, rendered once by `tools/render_panel.py` and put together by
-  `tools/assemble_unlit.py`), and the shader lights them with the key light, a soft room and
-  the lamps, under the traced shadows of knobs, sockets, cables and plugs. Legends, displays
-  and the levers are drawn flat over that. The brightness of the aluminium is one constant in
-  the shader (`BRIGHT`). This look is plainer than the path-traced picture it replaces, which
-  the software frame still shows: a shader's room light is one soft dome, and the sockets and
-  levers have less depth. Without Metal the window falls back to that path-traced picture with
-  the software cables. CI runs the
+  surface shades it. The panel and the knobs themselves are not shaded in the window: they are
+  shown as they were path traced once, offline (`assets/plate.png` and `knob_*_a.png`, rendered
+  by `tools/render_panel.py` at 160 samples and put together by `tools/assemble_lit.py`):
+  brushed aluminium as real metal under a small hard sun and a large soft box, matte black
+  plastics, spun and dished caps on the big knobs, moulded plastic small knobs. The shader adds
+  only what moves. Run on a CPU, the same frame takes 10.8 s this way against 17.4 s with the
+  panel shaded live, so about 38% less work a frame; that has not been timed on a GPU, and
+  the cables are still traced at four samples a pixel. The shader can still shade the panel
+  from unlit pictures (`assets/plate_albedo.png`, `plate_shape.png`, `knob_*_g.png`,
+  `knob_*_s.png`, put together by `tools/assemble_unlit.py`; those still show the earlier
+  look); `SHADE_LIVE` in `src/ui.blood` turns that on, and the window does not use it.
+  Legends, displays and the levers are drawn flat over the pictures. Without Metal the window
+  shows the same path-traced pictures with the software cables. CI runs the
   shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
   frame without a window and checks it against the software frame.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
@@ -297,8 +299,10 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
   filters, two chains), and two lanes can be used once. Putting voices in those lanes instead
   would move the work, not halve it; four voices at once needs four-lane vectors, which on
   Apple Silicon are two two-lane ones.
-- Light bouncing between the panel's parts. The live shading has a key light, a room and the
-  lamps; a knob does not pick up the plate's colour, and the levers are not shaded at all.
+- A knob's own look changing with what is around it. Each knob is a picture rendered alone:
+  it does not darken under a cable's plug beyond the traced shadow, and the levers are drawn flat.
+- The window at more than 2232 by 1512 pixels: the pictures are rendered at that size and
+  are stretched beyond it.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.
 - **CB-SPMP's analog core, sampled input and control laws** (its update of December 2026) are
   ported and in use; its low-latency output chain is not.
@@ -410,6 +414,7 @@ On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/C
 | `panel.json`, `panel_geometry.json`, `panel_roles.json` | The panel definition, the position of every part and each knob's function, exported from the design |
 | `assets/` | The rendered panel, knob film strips (with their shadows for the software compositor, alone for the traced renderer) and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
+| `tools/assemble_lit.py`, `tools/assemble_unlit.py` | Put the renders together into `assets/`: the path-traced pictures the window shows, and the unlit ones for live shading |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
 | `host/` | Test host and render checks (not shipped) |
 | `scripts/` | Build, packaging and code generation |

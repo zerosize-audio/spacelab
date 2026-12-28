@@ -71,6 +71,17 @@ pub struct Editor {
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
 }
 
+/// Whether the window shades the panel itself, every frame. Off: the window shows the panel and
+/// the knobs as they were path traced once (`plate`, `big_a`, `small_a`), and the renderer adds
+/// only what moves: cables, their shadows, the knobs' shadows and the lamps' light. Shading the
+/// panel live costs several times more a frame and looks plainer.
+pub const SHADE_LIVE: bool = false
+
+/// Whether the window's renderer is to shade the panel itself.
+pub fn Editor.shades(ed: Editor) -> bool {
+    SHADE_LIVE && ed.can_shade()
+}
+
 /// Whether everything a renderer that shades the panel needs is there.
 pub fn Editor.can_shade(ed: Editor) -> bool {
     ed.plate_albedo != 0 && ed.plate_shape != 0 && ed.big_g != 0 && ed.big_s != 0 && ed.small_g != 0 && ed.small_s != 0 && ed.shape != 0
@@ -934,9 +945,9 @@ pub fn posts_into(buf: std.ffi.MutPtr<f32>, cast: bool, sockets: bool) needs { s
     buf.write_at(1, casting.to_f32())
 }
 
-pub const LIGHT_X: f64 = -0.36
-pub const LIGHT_Y: f64 = -0.52
-pub const LIGHT_Z: f64 = 0.78
+pub const LIGHT_X: f64 = -0.41
+pub const LIGHT_Y: f64 = -0.56
+pub const LIGHT_Z: f64 = 0.72
 
 /// Everything that is neither plate nor knob nor cable: switch legends, displays, lamps, meters.
 fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {

@@ -10,6 +10,13 @@ PCT = int(sys.argv[2]) if len(sys.argv) > 2 else 50
 SAMPLES = int(sys.argv[3]) if len(sys.argv) > 3 else 32
 CROP = [float(v) for v in sys.argv[4:8]] if len(sys.argv) > 7 else None
 import os
+# The look: bright brushed aluminium that is real metal, lit by a small hard sun and a large
+# soft box; black plastics matte enough to stay black beside it; spun, dished caps on the big
+# knobs and moulded plastic small knobs. Each value can be overridden from the environment.
+for _k, _v in dict(VIEW='Standard', LOOK='None', EXPO='-0.1', PCOL='#F4F5F7', PMET='1.0', GRAIN='1.5', BUMP='0.35', WEAR='0.35',
+                   SOFT='160', SUN='2.4', SUNANG='5', SUNX='-34', SUNY='-30', SBOX='30', WORLD='0.03',
+                   SPEC='0.16', DEEP='0.6', CAPC='#A9ABAF', CAPR='0.42', CAPA='0.85', SPUN='0.25', DISH='1.6').items():
+    os.environ.setdefault(_k, _v)
 SOFT = float(os.environ.get('SOFT', 210)); SUN = float(os.environ.get('SUN', 1.6))
 
 import json, glob
@@ -361,13 +368,19 @@ _bp = _nt.nodes.new('ShaderNodeBump'); _bp.inputs['Strength'].default_value = 1.
 _nt.links.new(_tc.outputs['Object'], _sx.inputs[0]); _nt.links.new(_sx.outputs['Y'], _at.inputs[0]); _nt.links.new(_sx.outputs['X'], _at.inputs[1])
 _nt.links.new(_at.outputs[0], _mu.inputs[0]); _nt.links.new(_mu.outputs[0], _sn.inputs[0]); _nt.links.new(_sn.outputs[0], _bp.inputs['Height']); _nt.links.new(_bp.outputs[0], _b.inputs['Normal'])
 def knob_std(R, h, cap='cap'):
+    # the small knobs are moulded plastic all through: cap and body
+    if 'pl_silver' not in M:
+        M['pl_silver'] = mat('pl_silver', '#C4C6CA', 0.45, 0.0, coat=0.0)
+        M['pl_black'] = mat('pl_black', '#0E0F11', 0.45, 0.0, coat=0.0)
+    capm = M['pl_black'] if cap == 'cap_amount' else M['pl_silver']
     def build(bm):
         k = R / 30.0
         lathe(bm, [(R, 0), (R, 4 * k), (R - 0.8 * k, 5.2 * k), (R - 3.6 * k, 6.2 * k), (R - 4.4 * k, 6.6 * k), (R - 5.6 * k, h - 2.2 * k), (R - 6.4 * k, h - 0.7 * k), (R - 7.6 * k, h), (R - 9.5 * k, h)], 0)
-        lathe(bm, [(R - 9.5 * k, h), (R - 9.9 * k, h - 0.5 * k), (R - 10.4 * k, h - 0.5 * k), (0, h - 0.5 * k)], 1)
+        _d = 0.0
+        lathe(bm, [(R - 9.5 * k, h), (R - 9.9 * k, h - 0.5 * k), (R - 10.4 * k, h - 0.5 * k), ((R - 10.4 * k) * 0.66, h - 0.5 * k - 0.45 * _d), ((R - 10.4 * k) * 0.33, h - 0.5 * k - 0.85 * _d), (0, h - 0.5 * k - _d)], 1)
         box(bm, 0, (R - 10.4 * k) * 0.56, h - 0.3 * k, 2.6 * k, (R - 10.4 * k) * 0.8, 0.6 * k, 2)
         box(bm, 0, R - 2.2 * k, 5.5 * k, 2.6 * k, 3.6 * k, 1.2 * k, 2)
-    return mesh('knob%d%s' % (R, cap), build, [M['body'], M[cap], M['ink' if cap == 'cap_level' else 'ivory']])
+    return mesh('knob%d%s' % (R, cap), build, [M['body'], capm, M['ink' if cap == 'cap_level' else 'ivory']])
 
 
 def knob_mesh(R, h, cap='cap'):
@@ -376,7 +389,8 @@ def knob_mesh(R, h, cap='cap'):
     def build(bm):         # C: wide indexed skirt, slim pointer cap
         lathe(bm, [(R, 0), (R, 2.2 * k), (R - 1 * k, 3.2 * k), (R - 11 * k, 4.6 * k)], 0)
         lathe(bm, [(R - 11 * k, 4.6 * k), (R - 11.6 * k, h - 2 * k), (R - 13 * k, h)], 0)
-        lathe(bm, [(R - 13 * k, h), (R - 13.6 * k, h - 0.4 * k), (0, h - 0.4 * k)], 1)
+        _d = float(os.environ.get('DISH', 0.0)) * k
+        lathe(bm, [(R - 13 * k, h), (R - 13.3 * k, h - 0.15 * k), (R - 13.9 * k, h - 0.4 * k), ((R - 13.9 * k) * 0.66, h - 0.4 * k - 0.45 * _d), ((R - 13.9 * k) * 0.33, h - 0.4 * k - 0.85 * _d), (0, h - 0.4 * k - _d)], 1)
         box(bm, 0, (R - 13 * k) * 0.5, h - 0.1 * k, 2.6 * k, (R - 13 * k) * 0.95, 0.6 * k, 2)
         for q in range(9):
             a = math.radians(-120 + 30 * q)
@@ -456,13 +470,14 @@ def ban_plug_mesh(i):
 # colour code by function: SpaceLab's own palette and mapping
 # Knob caps say what a knob is for: slate blue for pitch and rate, ochre for timbre and shape,
 # graphite for the small amount knobs beside a control input, and plain metal for levels and the rest.
-CODE = [('rate', 'PITCH / RATE', '#2F5F8F'), ('timbre', 'TIMBRE', '#BF8A2C'), ('amount', 'AMOUNT', '#2B2E34')]
+CODE = [('rate', 'PITCH / RATE', os.environ.get('CAPC', '#C9CBCF')), ('timbre', 'TIMBRE', os.environ.get('CAPC', '#C9CBCF')), ('amount', 'AMOUNT', '#101114')]
 for cid, _n, _hx in CODE:
     if cid == 'amount':
-        M['cap_' + cid] = mat('cap_' + cid, _hx, 0.30, 1.0, aniso=0.85); brushed(M['cap_' + cid], 0.3, 40.0, 0.12, radial=True)
+        M['cap_' + cid] = mat('cap_' + cid, _hx, float(os.environ.get('CAPR', 0.55)), 0.0, coat=0.0)
     else:
-        # The coloured caps are matte, like the skirts: no metal, no brushing, no clear coat.
-        M['cap_' + cid] = mat('cap_' + cid, _hx, 0.62, 0.0, coat=0.0)
+        # bead-blasted aluminium: matte, but metal
+        M['cap_' + cid] = mat('cap_' + cid, _hx, float(os.environ.get('CAPR', 0.55)), float(os.environ.get('CAPM', 1.0)), coat=0.0, aniso=float(os.environ.get('CAPA', 0.0)))
+        if os.environ.get('SPUN'): brushed(M['cap_' + cid], 0.3, 55.0, float(os.environ.get('SPUN')), radial=True)
 import re as _re
 def code_of(mid, lb):
     lb = lb.upper()
@@ -473,7 +488,7 @@ def code_of(mid, lb):
     if _re.search(r'LEVEL|PAN|MONITOR|GAIN|MIX|BLEND', lb): return None
     if _re.search(r'TIMBRE|SYMMETRY|ORDER|SHAPE|INDEX|MORPH|WARP|WIDTH|DEPTH|RANDOM|SPREAD|SKEW|Q', lb): return 'timbre'
     return None
-KNOB = {76: knob_mesh(38, 30), 52: knob_mesh(26, 23)}
+KNOB = {76: knob_mesh(38, 30, 'cap_rate'), 52: knob_mesh(26, 23)}      # every big silver cap is the same spun one
 KNOBC = {(sz, cid): knob_mesh(sz // 2, 30 if sz == 76 else 23, 'cap_' + cid) for sz in (76, 52) for cid, _n, _c in CODE}
 CODED = []
 JACK = {t: jack_mesh(t) for t in 'acg'}
@@ -546,7 +561,7 @@ text('INTERNAL ROUTES', W - 540, 17, 8, M['mute'], 'LEFT', FB, z=-1.0, spacing=1
 text('SHOWN', W - 520, 30, 8, M['val'], 'LEFT', FB, z=-1.0, spacing=1.1)
 add('tog', TOG[2], W - 400, 23, -1.2).scale = (1.3, 1.3, 1.3)
 HOSTSRC = (W - 400, 23)
-PLATE = bool(os.environ.get('PLATE')); KOBJ = {}
+PLATE = bool(os.environ.get('PLATE')); KOBJ = {}; KALL = []      # two knobs of a module can share a label: KALL has every one
 jl = {}; bpos = {}; dpos = {}; kpos = {}; MODX = {}
 SUB = {'helix': 'COMPLEX OSCILLATOR', 'prism': 'WAVETABLE OSCILLATOR', 'flux': 'NOISE / RANDOM / FILTERS', 'sideband': 'SHIFTER / RING MOD', 'aperture': 'GATES', 'relay': 'MIDI / PRESETS', 'cadence': 'SEQUENCER', 'arc': 'ENVELOPES', 'dock': 'MIXER / OUTPUTS', 'vector': 'EXPRESSION / ARP / VOICES'}
 for ri, row in enumerate(ROWS):
@@ -578,7 +593,7 @@ for ri, row in enumerate(ROWS):
             kpos[(d['id'], k['label'])] = (cx, cy, s)
             v = float(k.get('value', 0.5))
             _c = code_of(d['id'], k['label']); CODED.append((d['id'], k['label'], _c))
-            KOBJ[(d['id'], k['label'])] = add('knob', KNOBC[(s, _c)] if _c else KNOB[s], cx, cy, 0, -math.radians(-135 + 270 * v))
+            KALL.append(None); KOBJ[(d['id'], k['label'])] = KALL[-1] = add('knob', KNOBC[(s, _c)] if _c else KNOB[s], cx, cy, 0, -math.radians(-135 + 270 * v))
             for q_ in (range(11) if s < 76 else ()):
                 a = math.radians(-135 + 27 * q_)
                 rr = s / 2 + (6.6 if q_ % 5 == 0 else 5.6)
@@ -763,6 +778,15 @@ SB = float(os.environ.get('SBOX', 5.0))
 softbox('sb_l', (-1.7 * K, 0.2 * K, 2.2 * K), 0.28 * K, 1.5 * K, SB, (0, math.radians(38), 0))
 softbox('sb_r', (1.7 * K, 0.2 * K, 2.2 * K), 0.22 * K, 1.5 * K, SB * 0.6, (0, math.radians(-38), 0))
 softbox('sb_t', (0, 1.5 * K, 2.4 * K), 1.8 * K, 0.18 * K, SB * 0.8, (math.radians(35), 0, 0))
+# black plastics are matte: they give back less of the light than a polished plastic would
+for _nm in ('body', 'k_skirt', 'pl_black', 'black', 'cap_amount', 'aud_plug', 'ban_in', 'mute', 'recess', 'col_n', 'aud_cab'):
+    if _nm in M:
+        _b = M[_nm].node_tree.nodes['Principled BSDF']
+        _b.inputs['Specular IOR Level'].default_value = float(os.environ.get('SPEC', 0.5))
+        if os.environ.get('DEEP'):
+            _c = _b.inputs['Base Color'].default_value; _k = float(os.environ['DEEP'])
+            _b.inputs['Base Color'].default_value = (_c[0] * _k, _c[1] * _k, _c[2] * _k, 1)
+            _b.inputs['Coat Weight'].default_value = 0.0
 world = bpy.data.worlds.new('w'); scene.world = world; world.use_nodes = True
 world.node_tree.nodes['Background'].inputs[0].default_value = (float(os.environ.get('WORLD', 0.05)),) * 3 + (1,)
 r = scene.render
@@ -772,12 +796,12 @@ c = scene.cycles
 c.samples = SAMPLES; c.use_adaptive_sampling = True; c.adaptive_threshold = 0.03
 c.max_bounces = 5; c.diffuse_bounces = 2; c.glossy_bounces = 3; c.caustics_reflective = False; c.caustics_refractive = False
 c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'
-scene.view_settings.view_transform = 'AgX'
-try: scene.view_settings.look = 'AgX - Medium High Contrast'
+scene.view_settings.view_transform = os.environ.get('VIEW', 'AgX'); scene.view_settings.exposure = float(os.environ.get('EXPO', 0.0))
+try: scene.view_settings.look = os.environ.get('LOOK', 'AgX - Medium High Contrast')
 except Exception: pass
 if os.environ.get('NOKNOBS'):
     # the plate by itself: the knobs are drawn over it from their own frames
-    for ko_ in KOBJ.values(): ko_.hide_render = True
+    for ko_ in KALL: ko_.hide_render = True
 GPASS = os.environ.get('GPASS')
 if GPASS:
     # What the real-time renderer shades from: every surface gives out, unlit, its colour
