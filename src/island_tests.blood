@@ -1,0 +1,118 @@
+namespace spacelab.engine
+
+// The islands of a patch: found at jack level (island.blood).
+
+/// An engine with no cable at all.
+fn bare() -> Engine {
+    let e = blank()
+    fresh(mut e)
+    e.clear_cables()
+    e
+}
+
+test "islands: the modulation oscillator's sine into MAIN FM is not a loop" {
+    let e = bare()
+    assert e.connect(O_HELIX_MOD_SINE, I_HELIX_MAIN_FM)
+    assert e.shared.isl.count == 0
+    assert e.shared.isl.inner[0] == 0
+    assert !depends(O_HELIX_MOD_SINE, I_HELIX_MAIN_FM)
+}
+
+test "islands: MAIN WAVE into MAIN FM is a loop, and its cable is inner" {
+    let e = bare()
+    assert e.connect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+    assert e.shared.isl.count == 1
+    assert e.shared.isl.comp[0] == 1 && e.shared.isl.comp[1] == 0
+    assert e.shared.isl.inner[0] == 1
+    assert e.shared.isl.unit[0] == 1 && e.shared.isl.member[0] == 1
+    assert e.disconnect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+    assert e.shared.isl.count == 0 && e.shared.isl.unit[0] == 0
+}
+
+test "islands: a module patched to itself is found, where its output depends on that input" {
+    let e = bare()
+    // the sine does not depend on TIMBRE: no loop
+    assert e.connect(O_HELIX_MAIN_SINE, I_HELIX_TIMBRE_CV)
+    assert e.shared.isl.count == 0
+    // it does depend on the FM jack
+    assert e.connect(O_HELIX_MAIN_SINE, I_HELIX_MAIN_FM)
+    assert e.shared.isl.count == 1 && e.shared.isl.comp[1] == 1 && e.shared.isl.comp[0] == 0
+    assert e.shared.isl.inner[0] == 0 && e.shared.isl.inner[1] == 1
+    // a gate into its own level, a filter into its own input, PRISM into its own MORPH
+    assert e.connect(O_APERTURE_OUT_C, I_APERTURE_CV_C)
+    assert e.connect(O_FLUX_OUT_B, I_FLUX_IN_B)
+    assert e.connect(O_PRISM_OUT_2, I_PRISM_MORPH_IN)
+    assert e.connect(O_SIDEBAND_RING_1, I_SIDEBAND_MOD_IN)
+    assert e.shared.isl.count == 5
+    assert e.shared.isl.comp[5] != 0 && e.shared.isl.comp[8] != 0 && e.shared.isl.comp[2] != 0 && e.shared.isl.comp[9] != 0
+    // one that waits a tick as before: ARC into its own trigger, the shifter into itself
+    assert e.connect(O_ARC_OUT_A, I_ARC_TRIG_A)
+    assert e.connect(O_SIDEBAND_UP_1, I_SIDEBAND_SIG_IN)
+    assert e.shared.isl.count == 5
+}
+
+test "islands: the document's three loops" {
+    let e = bare()
+    assert e.connect(O_HELIX_MAIN_WAVE, I_HELIX_TIMBRE_CV)
+    assert e.shared.isl.count == 1 && e.shared.isl.comp[0] == 1
+    e.clear_cables()
+    // through a gate
+    assert e.connect(O_HELIX_MAIN_WAVE, I_APERTURE_IN_A)
+    assert e.connect(O_APERTURE_OUT_A, I_HELIX_MAIN_FM)
+    assert e.connect(O_APERTURE_OUT_A, I_DOCK_IN_1)
+    assert e.connect(O_ARC_OUT_A, I_APERTURE_CV_A)
+    assert e.shared.isl.count == 1
+    assert e.shared.isl.comp[0] == 1 && e.shared.isl.comp[3] == 1
+    assert e.shared.isl.inner[0] == 1 && e.shared.isl.inner[1] == 1 && e.shared.isl.inner[2] == 0 && e.shared.isl.inner[3] == 0
+    assert e.shared.isl.member[0] == 1 && e.shared.isl.member[4] == 1 && e.shared.isl.member[7] == 0
+    e.clear_cables()
+    // HELIX and PRISM into each other's FM
+    assert e.connect(O_HELIX_MAIN_WAVE, I_PRISM_FM_IN)
+    assert e.connect(O_PRISM_OUT_1, I_HELIX_MAIN_FM)
+    assert e.shared.isl.count == 1
+    assert e.shared.isl.comp[0] == 1 && e.shared.isl.comp[2] == 1 && e.shared.isl.comp[1] == 0
+}
+
+test "islands: slots 86 and 87" {
+    let e = blank()
+    fresh(mut e)
+    // 86 CROSSTALK: PRISM OUT 1 into HELIX MAIN FM, HELIX MAIN SINE into PRISM FM
+    assert e.recall_slot(85)
+    assert e.shared.isl.count == 1
+    assert e.shared.isl.comp[1] == 1 && e.shared.isl.comp[2] == 1 && e.shared.isl.comp[0] == 0
+    let inner: u64 = 0
+    for c in 0..e.shared.ncab { if e.shared.isl.inner[c] == 1 { inner += 1 } }
+    assert inner == 2
+    // 87 FEEDBACK BLOOM: HELIX, gate A, PRISM and gate B in one ring
+    assert e.recall_slot(86)
+    assert e.shared.isl.count == 1
+    assert e.shared.isl.comp[0] == 1 && e.shared.isl.comp[3] == 1 && e.shared.isl.comp[2] == 1 && e.shared.isl.comp[4] == 1
+    assert e.shared.isl.comp[1] == 0 && e.shared.isl.comp[5] == 0
+    inner = 0
+    for c in 0..e.shared.ncab { if e.shared.isl.inner[c] == 1 { inner += 1 } }
+    assert inner == 4
+}
+
+@budget(max_heap_allocs: 0)
+fn close_and_open(mut e: Engine) -> bool {
+    let a = e.connect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+    let b = e.connect(O_PRISM_OUT_1, I_APERTURE_IN_B)
+    let c = e.connect(O_APERTURE_OUT_B, I_PRISM_FM_IN)
+    let d = e.disconnect(O_HELIX_MAIN_WAVE, I_HELIX_MAIN_FM)
+    a && b && c && d && e.shared.isl.count == 1
+}
+
+test "islands: planning allocates nothing" {
+    let e = bare()
+    assert close_and_open(mut e)
+}
+
+test "islands: without a loop the order of the modules is as it was" {
+    let e = blank()
+    fresh(mut e)
+    // the starting patch: HELIX, then APERTURE after ARC, DOCK after APERTURE
+    let at: [u64; 10] = [0; 10]
+    for k in 0..10u64 { at[e.shared.order[k].to_u64()] = k }
+    assert at[0] < at[4] && at[7] < at[4] && at[4] < at[8]
+    assert e.shared.isl.on == 0
+}

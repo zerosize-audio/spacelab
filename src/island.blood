@@ -1,0 +1,190 @@
+namespace spacelab.engine
+
+// Islands: cables that form a loop, found at jack level and solved inside the tick.
+//
+// A cable is a wire, and a ring of wires has no "first": every voltage on it is settled at
+// once. The engine runs its modules one after another, so a ring used to be cut somewhere and
+// the cut carried the last tick's value (and through an oscillator far more: its output is
+// heard sixteen ticks late). Here the ring is found, and what is on it is stepped as one
+// system of equations (`Voice.island_tick` in island_solve.blood).
+//
+// What can be on a ring is a *unit*: a part of a module that has `outputs(state)` and
+// `slopes(state, jacks)`. There are nine, and each voice has one of each:
+//
+//   unit 0      HELIX's principal oscillator        MAIN WAVE, MAIN SINE
+//   unit 1      PRISM's oscillator                  OUT 1, OUT 2
+//   units 2-5   APERTURE's gates A to D             OUT A to OUT D
+//   units 6-7   FLUX's filters A and B              OUT A, OUT B
+//   unit 8      SIDEBAND's balanced modulator       RING 1, RING 2, BLEND 1, BLEND 2
+//
+// `slot_reads` is the table that says which inputs each of their outputs depends on. Every other
+// output (the modulation oscillators, FLUX's noise and random voltages, SIDEBAND's shifter,
+// APERTURE's MIX, RELAY, CADENCE, ARC, DOCK, VECTOR) depends on nothing as far as this table
+// goes: a ring through one of those keeps the cable that waits a tick. So does a ring through
+// an input that is not in the table: a pitch CV jack, HELIX's ORDER and INDEX CV (both go
+// through vactrols), or anything on a modulation oscillator.
+//
+// The graph has the outputs and the inputs as nodes, a cable from an output to an input, and a
+// dependence from an input to an output. Its strongly connected components with more than one
+// node are the islands; a cable with both ends in one is an *inner* cable. Since only the
+// eleven output groups below have dependences, the components are found among those: a group
+// leads to another when a cable runs from it to an input the other reads, and two groups are
+// in one component when each leads to the other.
+//
+// Planning runs where the patch changes (`Engine.connect`, `disconnect`, `clear_cables`, and so
+// a preset recall), in fixed storage inside `Shared`: nothing is allocated.
+
+/// Output groups that can be on a ring.
+pub const GROUPS: u64 = 11
+/// Units.
+pub const UNITS: u64 = 9
+/// Unit jacks: the inputs the units read, unit by unit.
+pub const UJACKS: u64 = 33
+/// Inner cables a patch may have; with more, nothing is solved and `Isles.over` says so.
+pub const INNER_MOST: u64 = 64
+
+/// The unit each group belongs to.
+pub const GROUP_UNIT: [u64; 11] = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8]
+/// The module each unit belongs to.
+pub const UNIT_MODULE: [u64; 9] = [0, 1, 4, 4, 4, 4, 2, 2, 3]
+/// Where each unit's jacks start in `UJ`.
+pub const UJ_AT: [u64; 10] = [0, 3, 6, 9, 12, 15, 18, 23, 28, 33]
+/// The units' jacks. HELIX: MAIN FM, TIMBRE CV, SYM CV. PRISM: FM, MORPH, WARP. A gate: IN, CV,
+/// VEL. A filter: IN, MOD, FRQ CV, WID CV, DEP CV. The modulator: MOD, CAR, BLEND CV, CAR CV, CAR FM.
+pub const UJ: [u64; 33] = [I_HELIX_MAIN_FM, I_HELIX_TIMBRE_CV, I_HELIX_SYM_CV,
+    I_PRISM_FM_IN, I_PRISM_MORPH_IN, I_PRISM_WARP_IN,
+    I_APERTURE_IN_A, I_APERTURE_CV_A, I_APERTURE_VEL_A, I_APERTURE_IN_B, I_APERTURE_CV_B, I_APERTURE_VEL_B,
+    I_APERTURE_IN_C, I_APERTURE_CV_C, I_APERTURE_VEL_C, I_APERTURE_IN_D, I_APERTURE_CV_D, I_APERTURE_VEL_D,
+    I_FLUX_IN_A, I_FLUX_MOD_A, I_FLUX_FRQ_CV_A, I_FLUX_WID_CV_A, I_FLUX_DEP_CV_A,
+    I_FLUX_IN_B, I_FLUX_MOD_B, I_FLUX_FRQ_CV_B, I_FLUX_WID_CV_B, I_FLUX_DEP_CV_B,
+    I_SIDEBAND_MOD_IN, I_SIDEBAND_CAR_IN, I_SIDEBAND_BLEND_CV, I_SIDEBAND_CAR_CV, I_SIDEBAND_CAR_FM]
+
+/// The group an output belongs to: 0 MAIN WAVE, 1 MAIN SINE, 2 PRISM's two, 3 to 6 the gates,
+/// 7 and 8 the filters, 9 RING, 10 BLEND; 255 for an output that depends on no input.
+pub fn group_of(o: u64) -> u64 {
+    if o == O_HELIX_MAIN_WAVE { 0 } else if o == O_HELIX_MAIN_SINE { 1 }
+    else if o == O_PRISM_OUT_1 || o == O_PRISM_OUT_2 { 2 }
+    else if o >= O_APERTURE_OUT_A && o <= O_APERTURE_OUT_D { 3 + o - O_APERTURE_OUT_A }
+    else if o == O_FLUX_OUT_A || o == O_FLUX_OUT_B { 7 + o - O_FLUX_OUT_A }
+    else if o == O_SIDEBAND_RING_1 || o == O_SIDEBAND_RING_2 { 9 }
+    else if o == O_SIDEBAND_BLEND_1 || o == O_SIDEBAND_BLEND_2 { 10 }
+    else { 255 }
+}
+
+/// The place of an input in `UJ`, or 255.
+pub fn ujack_of(i: u64) -> u64 {
+    for j in 0..UJACKS { if UJ[j] == i { return j } }
+    255
+}
+
+/// Whether the outputs of group `g` depend on unit jack `j`. A group reads all of its unit's
+/// jacks, but: the sine depends on the FM jack only (TIMBRE and SYMMETRY do not reach it), and
+/// RING does not depend on BLEND CV.
+pub fn slot_reads(g: u64, j: u64) -> bool {
+    let u = GROUP_UNIT[g]
+    if j < UJ_AT[u] || j >= UJ_AT[u + 1] { return false }
+    if g == 1 { return j == 0 }
+    if g == 9 { return j != 30 }
+    true
+}
+
+/// Whether output `o` depends on input `i`: the table, by sockets.
+pub fn depends(o: u64, i: u64) -> bool {
+    let g = group_of(o)
+    let j = ujack_of(i)
+    g != 255 && j != 255 && slot_reads(g, j)
+}
+
+/// The islands of the patch as it stands.
+@repr(C)
+@derive(Copy)
+pub struct Isles {
+    solve: u8               // 1: islands are solved inside the tick. 0: every loop waits a tick, as before
+    on: u8                  // 1 when the patch has an island and it is solved
+    count: u8               // how many islands
+    comp: [u8; 11]          // the island each group is in, 1 and up; 0 for none
+    unit: [u8; 9]           // 1 for a unit that is in an island
+    jack: [u8; 89]          // 1 for an input that is a jack of such a unit: the island gathers it
+    inner: [u8; 256]        // 1 for an inner cable
+    ic_at: [u8; 34]         // where each unit jack's inner cables start in `ic_src`
+    ic_src: [u8; 64]        // the group each comes from
+    member: [u8; 10]        // 1 for a module with a unit in an island
+    first: u8               // the first such module: the islands are stepped where it comes in the order
+    over: u64               // plans that found more inner cables than fit
+}
+
+pub fn no_isles() -> Isles {
+    Isles { solve: 0, on: 0, count: 0, comp: [0; 11], unit: [0; 9], jack: [0; 89], inner: [0; 256], ic_at: [0; 34], ic_src: [0; 64], member: [0; 10], first: 255, over: 0 }
+}
+
+/// Find the islands among `ncab` cables. Returns true when any unit entered or left an island
+/// or an inner cable came or went.
+pub fn Isles.find(mut p: Isles, src: [u8; 256], dst: [u8; 256], ncab: u64) -> bool {
+    let was = p
+    // a group leads to another when a cable runs from it to an input the other reads
+    let leads: [u8; 121] = [0; 121]
+    for c in 0..ncab {
+        let a = group_of(src[c].to_u64())
+        let j = ujack_of(dst[c].to_u64())
+        if a == 255 || j == 255 { continue }
+        for b in 0..GROUPS { if slot_reads(b, j) { leads[a * 11 + b] = 1 } }
+    }
+    for k in 0..GROUPS {
+        for a in 0..GROUPS {
+            if leads[a * 11 + k] == 1 {
+                for b in 0..GROUPS { if leads[k * 11 + b] == 1 { leads[a * 11 + b] = 1 } }
+            }
+        }
+    }
+    p.count = 0
+    for g in 0..GROUPS { p.comp[g] = 0 }
+    for g in 0..GROUPS {
+        if leads[g * 11 + g] == 1 && p.comp[g] == 0 {
+            p.count = p.count + 1
+            for b in g..GROUPS { if leads[g * 11 + b] == 1 && leads[b * 11 + g] == 1 { p.comp[b] = p.count } }
+        }
+    }
+    for u in 0..UNITS { p.unit[u] = 0 }
+    for m in 0..10u64 { p.member[m] = 0 }
+    for i in 0..NIN { p.jack[i] = 0 }
+    p.first = 255
+    for g in 0..GROUPS { if p.comp[g] != 0 { p.unit[GROUP_UNIT[g]] = 1 } }
+    for u in 0..UNITS {
+        if p.unit[u] == 1 {
+            let m = UNIT_MODULE[u]
+            p.member[m] = 1
+            if p.first == 255 || m < p.first.to_u64() { p.first = m.to_u8() }
+            for j in UJ_AT[u]..UJ_AT[u + 1] { p.jack[UJ[j]] = 1 }
+        }
+    }
+    // inner cables: both ends in one island; listed by the jack they arrive at
+    let n: u64 = 0
+    let fits = true
+    for c in 0..256u64 { p.inner[c] = 0 }
+    for j in 0..UJACKS {
+        p.ic_at[j] = n.to_u8()
+        for c in 0..ncab {
+            if dst[c].to_u64() != UJ[j] { continue }
+            let a = group_of(src[c].to_u64())
+            if a == 255 || p.comp[a] == 0 { continue }
+            let inside = false
+            for b in 0..GROUPS { if p.comp[b] == p.comp[a] && slot_reads(b, j) { inside = true } }
+            if !inside { continue }
+            if n < INNER_MOST {
+                p.inner[c] = 1
+                p.ic_src[n] = a.to_u8()
+                n += 1
+            } else {
+                fits = false
+            }
+        }
+    }
+    p.ic_at[UJACKS] = n.to_u8()
+    if !fits { p.over += 1 }
+    p.on = if p.count > 0 && p.solve == 1 && fits { 1 } else { 0 }
+    let changed = p.on != was.on
+    for u in 0..UNITS { if p.unit[u] != was.unit[u] { changed = true } }
+    for c in 0..256u64 { if p.inner[c] != was.inner[c] { changed = true } }
+    for j in 0..(UJACKS + 1) { if p.ic_at[j] != was.ic_at[j] { changed = true } }
+    changed
+}

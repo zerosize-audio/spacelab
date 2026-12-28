@@ -111,6 +111,7 @@ pub struct Shared {
     ext: f64                // host audio input this tick, volts
     pre: f64                // DOCK preamp output this tick
     env: f64                // DOCK envelope follower
+    isl: Isles              // the islands of the patch: loops solved inside the tick (island.blood)
 }
 
 @repr(C)
@@ -201,6 +202,7 @@ fn next_noise(mut v: Voice) -> f64 {
 pub fn Engine.init(mut e: Engine, sr: f64) {
     e.sr = sr
     e.shared.sr2 = 2.0 * sr
+    e.shared.isl = no_isles()
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
     e.shared.fade_k = spacelab.dsp.exp(-1.0 / (0.003 * 2.0 * sr))
     e.shared.fade_left = 0
@@ -436,22 +438,42 @@ pub fn Engine.init_patch(mut e: Engine) {
 }
 
 /// Order the modules so that each runs after the modules that feed it (Kahn's algorithm over
-/// the cables). Where cables form a loop there is no such order: the lowest-numbered module
-/// left goes next, and the cables into it from modules still to come carry the last tick.
+/// the cables). Where cables form a loop there is no such order. The loops that can be solved
+/// inside the tick are found first (`Isles.find`): the modules with a unit in an island then
+/// count as one, and are stepped together where that one comes in the order. For any other
+/// loop the lowest-numbered module left goes next, and the cables into it from modules still
+/// to come carry the last tick.
 /// RELAY also computes VECTOR's outputs, so the two count as one. CADENCE, the arpeggiator and
 /// DOCK's preamp run once for all voices before them and read the last tick's inputs.
 fn Engine.plan(mut e: Engine) {
+    let before = e.shared.isl
+    let changed = e.shared.isl.find(e.shared.src, e.shared.dst, e.shared.ncab)
+    if changed && (before.on == 1 || e.shared.isl.on == 1) {
+        // a unit that enters or leaves an island changes how its outputs are made and how its
+        // jacks are fed: every input that hears one, and every jack of one, is spliced
+        for i in 0..NIN { if before.jack[i] == 1 || e.shared.isl.jack[i] == 1 { e.splice(i) } }
+        for c in 0..e.shared.ncab {
+            let g = group_of(e.shared.src[c].to_u64())
+            if g != 255 && (before.unit[GROUP_UNIT[g]] == 1 || e.shared.isl.unit[GROUP_UNIT[g]] == 1) { e.splice(e.shared.dst[c].to_u64()) }
+        }
+    }
+    let merged = e.shared.isl.on == 1
+    let lead = e.shared.isl.first.to_u64()
     let feeds: [u8; 100] = [0; 100]         // feeds[a * 10 + b] = 1: a cable runs from a to b
     for c in 0..e.shared.ncab {
         let a0 = OUT_MODULE[e.shared.src[c].to_u64()].to_u64()
         let b0 = IN_MODULE[e.shared.dst[c].to_u64()].to_u64()
-        let a = if a0 == 9 { 5 } else { a0 }
-        let b = if b0 == 9 { 5 } else { b0 }
+        let a = if a0 == 9 { 5 } else if merged && e.shared.isl.member[a0] == 1 { lead } else { a0 }
+        let b = if b0 == 9 { 5 } else if merged && e.shared.isl.member[b0] == 1 { lead } else { b0 }
         // CADENCE's outputs come from before the voices run, so it never waits for anything.
         if a != b && b != 6 { feeds[a * 10 + b] = 1 }
     }
     let done: [u8; 10] = [0; 10]
-    for k in 0..10 {
+    // the modules of the islands follow their first at once
+    if merged { for m in 0..10 { if e.shared.isl.member[m] == 1 && m != lead { done[m] = 1 } } }
+    let k: u64 = 0
+    loop {
+        if k >= 10 { break }
         let pick: u64 = 99
         for m in 0..10 {
             if pick == 99 && done[m] == 0 {
@@ -469,6 +491,15 @@ fn Engine.plan(mut e: Engine) {
         }
         done[pick] = 1
         e.shared.order[k] = pick.to_u8()
+        k += 1
+        if merged && pick == lead {
+            for m in 0..10 {
+                if e.shared.isl.member[m] == 1 && m != lead {
+                    e.shared.order[k] = m.to_u8()
+                    k += 1
+                }
+            }
+        }
     }
     // Cables grouped by the module they arrive at.
     let at: u64 = 0
