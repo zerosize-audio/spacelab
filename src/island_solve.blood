@@ -365,29 +365,27 @@ pub fn Voice.island_tick(mut v: Voice, s: Shared) { v.island_tick_in(s, s.isl.st
 
 /// The same in `count` steps where no corner cuts one short: more for a reference.
 pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
-    let p = s.isl
-    let b = s.b259
     // ---- what runs before the islands: the oscillators' pitches and modulation oscillators,
     // FLUX's noise
     let hd = idle_helix()
     let pd = PrismDrive { f: 0.0, f_mod: 0.0, m: 0.0, depth: 0.0 }
-    if p.member[0] == 1 {
+    if s.isl.member[0] == 1 {
         v.gather_some(s, 0, MOD_IN_FIRST[0], MOD_IN_FIRST[1])
         hd = helix_drive(mut v, s)
     }
-    if p.member[1] == 1 {
+    if s.isl.member[1] == 1 {
         v.gather_some(s, 1, MOD_IN_FIRST[1], MOD_IN_FIRST[2])
         pd = prism_drive(mut v, s)
     }
-    if p.member[2] == 1 {
+    if s.isl.member[2] == 1 {
         v.gather_some(s, 2, I_FLUX_RATE_CV_A, I_FLUX_IN_A)
         flux_noise(mut v, s)
     }
 
     // ---- a new plan: the states are taken from where the modules keep them
-    let fresh = v.isle.gen != p.gen
+    let fresh = v.isle.gen != s.isl.gen
     if fresh {
-        v.isle.gen = p.gen
+        v.isle.gen = s.isl.gen
         v.isle.stg = 0
         v.isle.run = 0
         v.isle.x = [0.0; 32]
@@ -404,18 +402,18 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
     }
 
     // ---- the tick's settings
-    let wk = Work { unit: p.unit, ic_at: p.ic_at, ic_src: p.ic_src, ext0: [0.0; 33], ext1: [0.0; 33], k40: TAU * STAGE_HZ / s.sr2,
+    let wk = Work { unit: s.isl.unit, ic_at: s.isl.ic_at, ic_src: s.isl.ic_src, ext0: [0.0; 33], ext1: [0.0; 33], k40: TAU * STAGE_HZ / s.sr2,
         pr: prism_par(v, s, pd, v.isle.m_prism), gate: [gate_par(v, s, 0), gate_par(v, s, 1), gate_par(v, s, 2), gate_par(v, s, 3)],
         fx: [flux_par(s, 0), flux_par(s, 1)], fx_own: [true; 2], fx_x0: [0.0; 2], fx_x1: [0.0; 2], fx_fixed: [false; 2], fx_c0: [0.0; 6], fx_c1: [0.0; 6],
         ring: ring_par(s), slow: v.hx.slow, w0: 0.0, w1: 0.0, tk: s.params[K_HELIX_TIMBRE], tg: bip(s.params[K_HELIX_TIMBRE_AMT]) / 10.0,
-        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am: false, sine: p.comp[1] != 0 || p.heard[1] == 1, still: false, feed: spacelab.b259.feed(v.hx.slow, v.hx.last), ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
+        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am: false, sine: s.isl.comp[1] != 0 || s.isl.heard[1] == 1, still: false, feed: spacelab.b259.feed(v.hx.slow, v.hx.last), ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
     // what arrives from outside: every cable into a unit jack that is not inner
     for m in 0..5u64 {
-        if p.member[m] == 0 { continue }
+        if s.isl.member[m] == 0 { continue }
         for q in s.cab_at[m]..s.cab_at[m + 1] {
             let c = s.cab_idx[q].to_u64()
             let i = s.dst[c].to_u64()
-            if p.jack[i] == 1 && p.inner[c] == 0 {
+            if s.isl.jack[i] == 1 && s.isl.inner[c] == 0 {
                 let j = ujack_of(i)
                 wk.ext1[j] = wk.ext1[j] + v.out[s.src[c].to_u64()]
             }
@@ -475,7 +473,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         k.fm = wk.fa * wk.ext0[0]
         let was_live = v.hx.live
         let w_was = v.hx.last.w
-        let _ = v.hx.begin(b, k, wave.start, wave.end)
+        let _ = v.hx.begin(s.b259, k, wave.start, wave.end)
         wk.slow = v.hx.slow
         wk.w1 = k.w
         wk.w0 = if was_live { w_was } else { k.w }
@@ -496,7 +494,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         bare.fx[1].staged = false
         let ev = island_eval(s, bare, st, rg, x, 0.0, false)
         if wk.am && (fresh || v.isle.stg & 1 == 0) {
-            let e = spacelab.b259.eval(b, wk.slow, st, rg, spacelab.b259.feed(wk.slow, bare.helix_jacks(ev.jv, [0.0; 33], 0.0)), false)
+            let e = spacelab.b259.eval(s.b259, wk.slow, st, rg, spacelab.b259.feed(wk.slow, bare.helix_jacks(ev.jv, [0.0; 33], 0.0)), false)
             x[X_AM] = e.fin - spacelab.b259.MAKEUP * st.z
         }
         if fresh || v.isle.stg & 2 == 0 { x[X_PRISM + 2] = ev.out[2] }
@@ -518,7 +516,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
     let ended: [f64; 44] = [0.0; 44]
     let here: [f64; 64] = [0.0; 64]
     let want: [bool; 11] = [false; 11]
-    for g in 0..GROUPS { want[g] = wk.unit[GROUP_UNIT[g]] == 1 && (p.heard[g] == 1 || g == 0) }
+    for g in 0..GROUPS { want[g] = wk.unit[GROUP_UNIT[g]] == 1 && (s.isl.heard[g] == 1 || g == 0) }
     let lo: [f64; 8] = [0.0; 8]
     let hi: [f64; 8] = [0.0; 8]
     let up: [bool; 4] = [false; 4]
@@ -551,7 +549,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         if stretch > 0 && wave.after[stretch - 1] != wave.before[stretch - 1] {
             // the wave jumped: what it bends may have landed past a corner
             let ev = island_eval(s, wk, st, rg, x, t, false)
-            rg = spacelab.b259.rejoin(b, wk.slow, st, rg, spacelab.b259.feed(wk.slow, wk.helix_jacks(ev.jv, [0.0; 33], t)))
+            rg = spacelab.b259.rejoin(s.b259, wk.slow, st, rg, spacelab.b259.feed(wk.slow, wk.helix_jacks(ev.jv, [0.0; 33], t)))
         }
         island_bounds(s, wk, rg, up, mut lo, mut hi)
         if stretch > 0 { n0 = island_node(s, wk, st, rg, x, t) }
@@ -624,12 +622,12 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
                 for g in 0..GROUPS {
                     if !want[g] { continue }
                     let pf = spacelab.b259.piece(n0.ev.out[g], n0.outr[g], n1.ev.out[g], n1.outr[g], h)
-                    add_at(mut mom, 16 * g, b, here, place, [ended[4 * g] - pf.a[0], ended[4 * g + 1] - pf.a[1], ended[4 * g + 2] - pf.a[2], ended[4 * g + 3] - pf.a[3]])
+                    add_at(mut mom, 16 * g, s.b259, here, place, [ended[4 * g] - pf.a[0], ended[4 * g + 1] - pf.a[1], ended[4 * g + 2] - pf.a[2], ended[4 * g + 3] - pf.a[3]])
                     for i in 0..4u64 { ended[4 * g + i] = pf.b[i] }
                 }
                 t = if cut { t + h } else { goal }
                 place = goal_place
-                if place > spacelab.b259.STEPS { spacelab.b259.antiderivatives(b.odd, 2.0 * t - 1.0, mut here) }
+                if place > spacelab.b259.STEPS { spacelab.b259.antiderivatives(s.b259.odd, 2.0 * t - 1.0, mut here) }
             }
             turned = turned + (n1.st.phi - st.phi)
             st = n1.st
@@ -673,7 +671,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
             }
             if hurry && wk.unit[0] == 1 {
                 st.phi = st.phi - std.f64.floor(st.phi)
-                rg = spacelab.b259.locate(b, wk.slow, st, wk.helix_jacks(n1.ev.jv, [0.0; 33], t))
+                rg = spacelab.b259.locate(s.b259, wk.slow, st, wk.helix_jacks(n1.ev.jv, [0.0; 33], t))
             }
             if crossed || hurry {
                 island_bounds(s, wk, rg, up, mut lo, mut hi)
@@ -684,7 +682,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         }
     }
     for g in 0..GROUPS {
-        if want[g] { add_at(mut mom, 16 * g, b, here, spacelab.b259.STEPS, [ended[4 * g], ended[4 * g + 1], ended[4 * g + 2], ended[4 * g + 3]]) }
+        if want[g] { add_at(mut mom, 16 * g, s.b259, here, spacelab.b259.STEPS, [ended[4 * g], ended[4 * g + 1], ended[4 * g + 2], ended[4 * g + 3]]) }
     }
 
     // ---- stay safe: a state that is not finite or has run away puts the island back where
@@ -705,7 +703,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
             st.phi = if phase == phase && std.f64.abs(phase) < 1.0e12 { phase - std.f64.floor(phase) } else { 0.0 }
             x = [0.0; 32]
             v.isle.run = 0
-            if wk.unit[0] == 1 { rg = spacelab.b259.locate(b, wk.slow, st, wk.helix_jacks([0.0; 33], [0.0; 33], 1.0)) }
+            if wk.unit[0] == 1 { rg = spacelab.b259.locate(s.b259, wk.slow, st, wk.helix_jacks([0.0; 33], [0.0; 33], 1.0)) }
         }
         now = v.isle.now
         for g in 0..GROUPS { if !(now[g] == now[g]) || std.f64.abs(now[g]) > GUARD_VOLTS { now[g] = 0.0 } }
@@ -811,15 +809,15 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
 
     // ---- what runs after the islands: the rest of FLUX, SIDEBAND and APERTURE, which may
     // listen to them
-    if p.member[2] == 1 {
+    if s.isl.member[2] == 1 {
         v.gather_some(s, 2, I_FLUX_IN_A, MOD_IN_FIRST[3])
         flux_filters(mut v, s, wk.unit[6] == 1, wk.unit[7] == 1)
     }
-    if p.member[3] == 1 {
+    if s.isl.member[3] == 1 {
         v.gather_some(s, 3, MOD_IN_FIRST[3], MOD_IN_FIRST[4])
         sideband_shift(mut v, s)
     }
-    if p.member[4] == 1 {
+    if s.isl.member[4] == 1 {
         v.gather_some(s, 4, MOD_IN_FIRST[4], MOD_IN_FIRST[5])
         v.out[O_APERTURE_MIX] = 0.0
         for c in 0..4u64 {
