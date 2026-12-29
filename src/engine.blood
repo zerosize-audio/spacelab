@@ -412,8 +412,7 @@ fn Voice.reset(mut v: Voice, index: u64) {
 }
 
 /// Whether loops of cables are solved inside the tick (island.blood) or carry the last tick, as
-/// they did before there was a solver. Solving costs about as much again as the rest of a
-/// patch that has loops, so the plugin does it in offline renders and, live, only when asked.
+/// they did before there was a solver. The plugin solves them unless it is asked not to.
 /// A change is planned and spliced like a moved cable; asking for what is already so costs a
 /// comparison.
 pub fn Engine.set_loops(mut e: Engine, solved: bool) {
