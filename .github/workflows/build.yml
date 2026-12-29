@@ -118,11 +118,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # Each build's archive into a folder of its own. The two macOS builds make a file of the
+      # same name: downloaded into one folder they were written over each other at the same
+      # time, and whenever both had run the published zip could not be unpacked (0.1.10, 0.1.12).
       - uses: actions/download-artifact@v4
         with:
-          path: dist
+          path: got
           pattern: SpaceLab-*
-          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,6 +135,19 @@ jobs:
             refs/tags/v*) TAG="$GITHUB_REF_NAME" ;;
             *) TAG="${GIVEN:-v$(sed -n 's/^ *version: "\(.*\)"/\1/p' package.blood)}" ;;
           esac
+          mkdir -p dist
+          ls -lR got || true
+          if [ -f got/SpaceLab-linux-x86_64/SpaceLab-linux-x86_64.tar.gz ]; then cp got/SpaceLab-linux-x86_64/SpaceLab-linux-x86_64.tar.gz dist/; fi
+          # one macOS archive: the first of the two builds that made one that unpacks
+          for from in SpaceLab-macos-arm64 SpaceLab-macos-arm64-b; do
+            if [ ! -f dist/SpaceLab-macos-arm64.zip ] && [ -f "got/$from/SpaceLab-macos-arm64.zip" ] && unzip -tq "got/$from/SpaceLab-macos-arm64.zip" > /dev/null; then
+              cp "got/$from/SpaceLab-macos-arm64.zip" dist/
+              echo "::notice::The macOS archive is the one from $from."
+            fi
+          done
+          # nothing goes out that does not unpack
+          for f in dist/*.zip; do if [ -f "$f" ]; then unzip -tq "$f" > /dev/null; fi; done
+          for f in dist/*.tar.gz; do if [ -f "$f" ]; then tar -tzf "$f" > /dev/null; fi; done
           ls -l dist || true
           if ! ls dist/SpaceLab-macos-* > /dev/null 2>&1; then
             echo "::notice::No macOS archive was built for this commit, so pre-release $TAG is left as it is."
@@ -164,6 +179,7 @@ jobs:
             --title "SpaceLab ${TAG#v} (pre-release)" --notes-file notes.md
           # 0.1.10 was withdrawn: its archives were replaced under the same tag by a later push,
           # and an installer that had seen the first ones could no longer unpack them
-          if [ "$TAG" != "v0.1.10" ]; then
-            gh release delete v0.1.10 --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" 2> /dev/null || true
-          fi
+          # and so was 0.1.12, whose macOS zip was the two builds' written over each other
+          for old in v0.1.10 v0.1.12; do
+            if [ "$TAG" != "$old" ]; then gh release delete "$old" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" 2> /dev/null || true; fi
+          done
