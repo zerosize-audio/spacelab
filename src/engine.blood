@@ -423,6 +423,10 @@ pub fn Engine.set_loops(mut e: Engine, solved: bool) {
     e.plan()
 }
 
+/// Runge-Kutta steps a tick for the islands: `spacelab.b259.STEPS` as an engine starts,
+/// `LIVE_STEPS` when the plugin plays live.
+pub fn Engine.set_loop_steps(mut e: Engine, steps: u64) { e.shared.isl.steps = steps }
+
 /// How far the principal oscillators' pitch moves by itself, cents rms: 0 for none, which is
 /// how an engine starts; `spacelab.wander.CENTS` is the real unit's.
 pub fn Engine.set_wander(mut e: Engine, cents: f64) {

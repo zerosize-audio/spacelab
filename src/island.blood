@@ -112,9 +112,17 @@ pub struct Isles {
     first: u8               // the first such module: the islands are stepped where it comes in the order
     over: u64               // plans that found more inner cables than fit
     heard: [u8; 11]         // 1 for a group that a cable which is not inner listens to
-    steps: u64              // Runge-Kutta steps a tick: `spacelab.b259.STEPS`, or more for a reference
+    steps: u64              // Runge-Kutta steps a tick: `spacelab.b259.STEPS`, `LIVE_STEPS` live, or more for a reference
     gen: u64                // counts the plans that changed an island: a voice starts afresh on a new one
 }
+
+/// Runge-Kutta steps a tick for an island played live; a render and the tests take
+/// `spacelab.b259.STEPS`. Two give what thirty-two give to 0.003 dB in every
+/// harmonic within 40 dB of the strongest and to 0.001 cents, on the four plain loops at 110,
+/// 880 and 1760 Hz; one step does not hold a loop through a gate (27 dB and an octave off).
+/// A loop left a tick late is 6 to 59 dB off on the same cases. HELIX's corners are met
+/// wherever they fall, so its folds do not depend on this.
+pub const LIVE_STEPS: u64 = 2
 
 pub fn no_isles() -> Isles {
     Isles { solve: 1, on: 0, count: 0, comp: [0; 11], unit: [0; 9], jack: [0; 89], inner: [0; 256], ic_at: [0; 34], ic_src: [0; 64], member: [0; 10], first: 255, over: 0, heard: [0; 11], steps: spacelab.b259.STEPS, gen: 0 }
