@@ -411,6 +411,18 @@ fn Voice.reset(mut v: Voice, index: u64) {
     }
 }
 
+/// Whether loops of cables are solved inside the tick (island.blood) or carry the last tick, as
+/// they did before there was a solver. Solving costs about as much again as the rest of a
+/// patch that has loops, so the plugin does it in offline renders and, live, only when asked.
+/// A change is planned and spliced like a moved cable; asking for what is already so costs a
+/// comparison.
+pub fn Engine.set_loops(mut e: Engine, solved: bool) {
+    let want: u8 = if solved { 1 } else { 0 }
+    if e.shared.isl.solve == want { return }
+    e.shared.isl.solve = want
+    e.plan()
+}
+
 /// How far the principal oscillators' pitch moves by itself, cents rms: 0 for none, which is
 /// how an engine starts; `spacelab.wander.CENTS` is the real unit's.
 pub fn Engine.set_wander(mut e: Engine, cents: f64) {

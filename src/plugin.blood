@@ -53,6 +53,7 @@ pub struct State {
     engine: spacelab.engine.Engine
     offline: u32        // 1 while the host says it is rendering offline (clap.render)
     bounce: u64         // the setting: oversampling of an offline render, 2, 4, 8 or 16
+    loops_live: u32     // 1: loops are solved live too, not only in offline renders
     host_rate: f64      // the rate the host runs at
     down: spacelab.bounce.Decimator     // brings the engine's output down when it runs above that rate
     dice: u64           // where RANDOM's seeds come from; main thread only
@@ -329,6 +330,7 @@ pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_fra
     // set it: they compare with a perfectly periodic reference).
     let steady = provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_STEADY") != 0 } }
     st.engine.set_wander(if steady { 0.0 } else { spacelab.wander.CENTS })
+    st.loops_live = if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_LOOPS") != 0 } } { 1 } else { 0 }
     st.engine.set_rate(sample_rate)
     st.active = true
     true
@@ -527,6 +529,10 @@ fn queue_edit(p: std.ffi.MutPtr<State>, kind: u64, a: u64, b: u64) -> bool needs
 pub fn plugin_process(mut st: State, p: Process) -> i32 {
     provide { std.Unsafe } { provide { HostCall } {
         drain_edits(mut st, p.out_events)
+        // Loops of cables are solved inside the tick in an offline render. Live they carry the
+        // last tick, unless SPACELAB_LOOPS was set when the plugin was activated: solving them
+        // takes about as much time again as the patch, and a dense patch then misses its blocks.
+        st.engine.set_loops(st.offline == 1 || st.loops_live == 1)
         // An offline render runs the engine above the host's rate, by the setting; live it does not.
         let want = if st.offline == 1 { spacelab.bounce.factor_for(st.bounce) } else { 1 }
         if want != st.down.factor {

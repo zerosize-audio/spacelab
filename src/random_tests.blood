@@ -185,3 +185,25 @@ test "a roll allocates nothing" {
     roll_and_back(mut e)
     assert e.roll_level == 4
 }
+
+test "loops can be solved or left a tick late, and the patch sounds either way" {
+    let e = started()
+    e.randomize(5, 3)                   // a patch with a loop in it
+    for v in 0..4 { e.voices[v].reset(v) }
+    assert e.shared.isl.on == 1
+    let (rms_solved, peak_solved) = listen(mut e, 200)
+    for turn in 0..6 {
+        e.set_loops(turn % 2 == 1)
+        assert e.shared.isl.on == (if turn % 2 == 1 { 1 } else { 0 })
+        let (_, peak) = listen(mut e, 40)
+        assert peak <= 1.0
+    }
+    // asking for what is already so plans nothing
+    let gen = e.shared.isl.gen
+    e.set_loops(true)
+    assert e.shared.isl.gen == gen
+    e.set_loops(false)
+    assert e.shared.isl.gen == gen + 1
+    let (rms_late, peak_late) = listen(mut e, 200)
+    assert rms_solved > 0.003 && rms_late > 0.003 && peak_solved <= 1.0 && peak_late <= 1.0
+}
