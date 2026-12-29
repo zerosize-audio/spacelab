@@ -49,11 +49,9 @@ jobs:
         run: python3 scripts/make_assets.py
 
       - name: Unit tests
-        run: |
-          mkdir -p build     # the editor tests leave their frames here
-          # a test has 30 s by default; the hosted macOS machines are sometimes several times
-          # slower than that allows for, and a preset test then times out without being wrong
-          BLOOD_TEST_TIMEOUT_MS=600000 blood test
+        # all of them on Linux; on macOS the fastest way the runner can build them, timed first
+        # (scripts/ci_tests.sh says why)
+        run: sh scripts/ci_tests.sh
 
       - name: Build SpaceLab.clap
         run: sh scripts/build.sh
