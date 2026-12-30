@@ -474,6 +474,7 @@ Reference for function: 292e. Panel width: one unit.
 - Any jack accepts audio or DC. In LPF mode DC passes the filter; keep the path DC-coupled in every mode.
 - Panel columns run A, B, C, D from left to right on every four-item row. Default LEVEL 0 keeps an unpatched module silent.
 - MEASURED IN A PUBLISHED REVIEW (Sound On Sound, 200e part 2) - the gate opens fast and closes with a slow tail: after the driving contour reached zero in about 15 ms, the audio took about 140 ms more to settle. Version 1 default: attack time constant 1 ms; release time constant 30 ms (about 140 ms to settle within 1%), applied to gain in AMP, to gain and cutoff together in BOTH, and to cutoff in LPF. Named constants APERTURE_ATTACK_TC and APERTURE_RELEASE_TC.
+- PROPOSED 2026-12-30 - BOTH steps one pole, LPF two. The maker says the 292e works as the original 292. In the 292C circuit (Parker and D'Angelo, DAFx-13: C1 1 nF, C2 220 pF, C3 4.7 nF in the low-pass mode only) BOTH has two poles a factor of twenty apart, 75.2e6 / R and 1.53e9 / R hertz, so within the audio band it falls by 6 dB an octave. The upper pole and the low-pass mode's small resonance are not modelled.
 - SETTLED 2026-12-23 - Per voice. Teal lamps at the four outputs show gate opening. One output jack per channel, because plugs stack.
 
 ### Open questions

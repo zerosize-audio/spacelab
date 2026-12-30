@@ -827,8 +827,8 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
                 v.out[O_APERTURE_MIX] = v.out[O_APERTURE_MIX] + v.out[O_APERTURE_OUT_A + c]
             } else {
                 let work = gate_open(mut v, s, c)
-                if work.kind == 1 {
-                    let lp = v.ap_f[c].step_open(s.circuit, 2, work.x, work.w)
+                if work.kind != 0 {
+                    let lp = v.ap_f[c].step_open(s.circuit, work.kind.to_u64(), work.x, work.w)
                     gate_close(mut v, s, c, lp)
                 }
             }

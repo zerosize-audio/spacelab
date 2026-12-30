@@ -1724,14 +1724,23 @@ fn sideband_ring(mut v: Voice, s: Shared) {
 
 // ---- APERTURE: four gates. Fast to open, slow to close (1 ms and 30 ms time constants). ----
 
-/// What a gate needs done this tick. `kind` 0: nothing, its output is already written. `kind` 1:
-/// its filter is to be stepped with input `x` at angle `w`, and `gate_close` finishes it.
+/// What a gate needs done this tick. `kind` 0: nothing, its output is already written. `kind` 1
+/// or 2: its filter is to be stepped, that many poles of it, with input `x` at angle `w`, and
+/// `gate_close` finishes it.
 @derive(Copy)
 struct GateWork {
     kind: u8
     x: f64
     w: f64
 }
+
+/// Poles of a gate's filter. In the combined mode the published 292C circuit (Parker and D'Angelo,
+/// "A digital model of the Buchla lowpass-gate", DAFx-13) has its third capacitor switched out:
+/// with 1 nF, 220 pF and one vactrol resistance on both sides its two poles then lie a factor of
+/// twenty apart, so it falls by 6 dB an octave through the audio band. The upper pole is left
+/// out here; it matters only where the lower one is under about 1 kHz. The low-pass mode, with
+/// the capacitor in, falls faster and keeps two.
+@inline pub fn gate_poles(mode: u64) -> u8 { if mode == 1 { 1 } else { 2 } }
 
 /// Everything about gate `c` that is decided for a voice by itself: its level's attack and
 /// release, and, where no filter is involved, its output.
@@ -1768,14 +1777,18 @@ fn gate_open(mut v: Voice, s: Shared, c: u64) -> GateWork {
     // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
     let root = std.f64.sqrt(std.f64.max(v.ap_g[c], 0.0))
     let hz = std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * s.sr2)
-    // EXCO, two low-pass poles and no resonance. Twenty volts is one unit of the circuit,
-    // so a full-level signal sits well inside the cells' range.
-    GateWork { kind: 1, x: x / 20.0, w: TAU * hz / s.sr2 }
+    // EXCO, low-pass poles and no resonance: one where the gate moves loudness and tone
+    // together, two where it moves tone alone (`gate_poles`). Twenty volts is one unit of the
+    // circuit, so a full-level signal sits well inside the cells' range.
+    GateWork { kind: gate_poles(mode), x: x / 20.0, w: TAU * hz / s.sr2 }
 }
 
 /// Gate `c`'s output from its filter's, `lp` in the circuit's units.
 fn gate_close(mut v: Voice, s: Shared, c: u64, lp: f64) {
-    let y = if s.params[S_APERTURE_MODE_A + c].to_u64() == 1 { 20.0 * lp * v.ap_g[c] } else { 20.0 * lp }
+    let mode = s.params[S_APERTURE_MODE_A + c].to_u64()
+    // a pole that is not in use follows the one that is, so that a turn of MODE makes no jump
+    if gate_poles(mode) == 1 { v.ap_f[c].v[1] = v.ap_f[c].v[0] }
+    let y = if mode == 1 { 20.0 * lp * v.ap_g[c] } else { 20.0 * lp }
     v.out[O_APERTURE_OUT_A + c] = y
     v.out[O_APERTURE_MIX] = v.out[O_APERTURE_MIX] + y
 }
@@ -1784,8 +1797,8 @@ fn aperture(mut v: Voice, s: Shared) {
     v.out[O_APERTURE_MIX] = 0.0
     for c in 0..4 {
         let work = gate_open(mut v, s, c)
-        if work.kind == 1 {
-            let lp = v.ap_f[c].step_open(s.circuit, 2, work.x, work.w)
+        if work.kind != 0 {
+            let lp = v.ap_f[c].step_open(s.circuit, work.kind.to_u64(), work.x, work.w)
             gate_close(mut v, s, c, lp)
         }
     }
@@ -1799,21 +1812,21 @@ fn Engine.aperture_pair(mut e: Engine, a: u64, b: u64) {
     for c in 0..4 {
         let wa = gate_open(mut e.voices[a], e.shared, c)
         let wb = gate_open(mut e.voices[b], e.shared, c)
-        if wa.kind == 1 && wb.kind == 1 {
+        if wa.kind != 0 && wa.kind == wb.kind {
             let la = e.voices[a].ap_f[c]
             let lb = e.voices[b].ap_f[c]
-            let both = spacelab.exco.step_open2(mut la, mut lb, e.shared.circuit, 2, wa.x, wb.x, wa.w, wb.w)
+            let both = spacelab.exco.step_open2(mut la, mut lb, e.shared.circuit, wa.kind.to_u64(), wa.x, wb.x, wa.w, wb.w)
             e.voices[a].ap_f[c] = la
             e.voices[b].ap_f[c] = lb
             gate_close(mut e.voices[a], e.shared, c, std.simd.f64x2.lane(both, 0))
             gate_close(mut e.voices[b], e.shared, c, std.simd.f64x2.lane(both, 1))
         } else {
-            if wa.kind == 1 {
-                let lp = e.voices[a].ap_f[c].step_open(e.shared.circuit, 2, wa.x, wa.w)
+            if wa.kind != 0 {
+                let lp = e.voices[a].ap_f[c].step_open(e.shared.circuit, wa.kind.to_u64(), wa.x, wa.w)
                 gate_close(mut e.voices[a], e.shared, c, lp)
             }
-            if wb.kind == 1 {
-                let lp = e.voices[b].ap_f[c].step_open(e.shared.circuit, 2, wb.x, wb.w)
+            if wb.kind != 0 {
+                let lp = e.voices[b].ap_f[c].step_open(e.shared.circuit, wb.kind.to_u64(), wb.x, wb.w)
                 gate_close(mut e.voices[b], e.shared, c, lp)
             }
         }
