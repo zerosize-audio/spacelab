@@ -9,6 +9,7 @@ fn drone(hz: f64) -> Engine {
     e.shared.params[K_HELIX_MAIN_PITCH] = std.f64.ln(hz / 27.5) / (8.0 * std.f64.ln(2.0))
     e.shared.params[K_HELIX_MAIN_FINE] = 0.5
     e.shared.params[K_HELIX_TIMBRE] = 0.35
+    e.shared.params[K_HELIX_HIGH_ORDER] = 0.0      // what the tests below compare with; the starting patch no longer leaves it there
     e
 }
 
