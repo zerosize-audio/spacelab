@@ -9,7 +9,7 @@ namespace spacelab.engine
 //
 //   PRISM's oscillator       phi' = w + FM;  dc' = kdc (raw - dc);  out = 5 (raw - dc)
 //                            raw = table A and table B at sin(phi), faded by MORPH
-//   a gate of APERTURE       g' = (target - g) / 1 ms or 30 ms;  the ladder's two poles,
+//   a gate of APERTURE       g' = (target - g) / 1 ms or 30 ms;  the ladder's poles (one or two),
 //                            v0' = w h tanh((u - v0) / h),  v1' = w h tanh((v0 - v1) / h),
 //                            u = the saturating input stage, w from g;  out = 20 sat(v1) [g]
 //   a filter of FLUX         band' = w (x - k band - low);  low' = w band;  out = knee(k am band)
@@ -133,7 +133,8 @@ pub fn gate_par(v: Voice, s: Shared, c: u64) -> GatePar {
 /// A gate's output, volts, from its state at `x[at..]`.
 pub fn gate_output(c: spacelab.exco.Circuit, p: GatePar, x: [f64; 32], at: u64) -> f64 {
     if p.mode == 0 { return x[at + 3] }
-    let lp = 20.0 * c.output_ceiling * spacelab.exco.tanh(x[at + 1] / c.output_ceiling)
+    let last = x[at + gate_poles(p.mode).to_u64() - 1]
+    let lp = 20.0 * c.output_ceiling * spacelab.exco.tanh(last / c.output_ceiling)
     if p.mode == 1 { lp * x[at + 2] } else { lp }
 }
 
