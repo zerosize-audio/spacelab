@@ -145,9 +145,12 @@ fn Engine.roll_helix(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
     let p = e.shared.params
     p[B_HELIX_NOTES] = yes(follow)
     p[K_HELIX_MAIN_PITCH] = pitch
-    p[K_HELIX_TIMBRE] = r.range(0.0, 0.7)
+    // Below about 0.13 the folder is shut and its harmonics path all sine; in the recordings of a
+    // real 259 (tools/real259_harmonics.json) the settings played run from 0.36 to the end, and
+    // ORDER stands at either end of its travel about as often as not.
+    p[K_HELIX_TIMBRE] = r.range(0.15, 1.0)
     p[K_HELIX_SYMMETRY] = if r.chance(0.5) { r.low(0.0, 0.8) } else { 0.0 }
-    p[K_HELIX_HIGH_ORDER] = if r.chance(0.5) { r.low(0.0, 1.0) } else { 0.0 }
+    p[K_HELIX_HIGH_ORDER] = if r.chance(0.5) { r.unit() } else { 0.0 }
     p[K_HELIX_SHAPE] = if r.chance(0.5) { 0.0 } else { r.unit() }
     p[B_HELIX_TO_PITCH] = 0.0
     p[B_HELIX_TO_TIMBRE] = 0.0
