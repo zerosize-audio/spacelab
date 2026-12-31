@@ -187,6 +187,7 @@ pub struct Engine {
     undo_own: [u8; 2]
     roll_level: u8          // the level of the random patch on the panel, 0 when it is not one
     roll_own: u8            // 1 when that patch plays by itself
+    tone: spacelab.tone.Tone    // the output's balance and ceiling, at the tick rate (tone.blood); at rest until aimed
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -213,6 +214,7 @@ fn next_noise(mut v: Voice) -> f64 {
 
 pub fn Engine.init(mut e: Engine, sr: f64) {
     e.sr = sr
+    e.tone = spacelab.tone.tone(2.0 * sr)
     e.shared.sr2 = 2.0 * sr
     e.shared.isl = no_isles()
     e.shared.gate_up = 1.0 - spacelab.dsp.exp(-1.0 / (0.001 * 2.0 * sr))
@@ -446,6 +448,7 @@ pub fn Engine.set_rate(mut e: Engine, sr: f64) {
     e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.shared.b259.set_rate(2.0 * sr)
+    e.tone.set_rate(2.0 * sr)
     e.reset_voices()
 }
 
@@ -2466,8 +2469,10 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
             // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter
             // works here, before the decimator, so that what its knee adds above the band is
             // filtered out with everything else up there instead of folding into the output.
-            e.ring_lr[2 * e.ring_pos] = limit(l * 0.1)
-            e.ring_lr[2 * e.ring_pos + 1] = limit(r * 0.1)
+            // the patch's balance and ceiling (tone.blood) come first; at rest they change nothing
+            let (tl, tr) = e.tone.tick(l * 0.1, r * 0.1)
+            e.ring_lr[2 * e.ring_pos] = limit(tl)
+            e.ring_lr[2 * e.ring_pos + 1] = limit(tr)
             e.ring_pos = (e.ring_pos + 1) % 128
             if half == 1 {
                 // Only the centre tap and the even-indexed taps are non-zero. Left and right are

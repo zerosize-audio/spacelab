@@ -65,6 +65,7 @@ int main(int argc, char **argv) {
     /* the checks compare with exact pitches and a perfectly periodic reference, so HELIX's
        pitch movement (src/wander.blood) is off here unless SPACELAB_STEADY is already set */
     setenv("SPACELAB_STEADY", "1", 0);
+    setenv("SPACELAB_FLAT", "1", 0);        /* the render checks compare with the engine alone, without the tone match */
     const char *path = argc > 1 ? argv[1] : "build/SpaceLab.clap";
     const char *wav = argc > 2 ? argv[2] : "build/render.wav";
     /* settings are a file under the home folder: give the test a home of its own */

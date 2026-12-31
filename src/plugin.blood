@@ -57,6 +57,21 @@ pub struct State {
     host_rate: f64      // the rate the host runs at
     down: spacelab.bounce.Decimator     // brings the engine's output down when it runs above that rate
     dice: u64           // where RANDOM's seeds come from; main thread only
+    // The patch's tone (tone.blood). The audio thread copies the engine when the patch has
+    // stood still, the main thread hears the copy a little at a time, the audio thread takes
+    // the curve. Each hand-over is the one word `probe_state`.
+    probe: spacelab.engine.Engine   // the copy being heard, away from the output
+    probe_state: u64    // 0 nothing to do, 1 copied: start, 2 being heard, 3 the curve is ready
+    probe_frames: u64   // frames heard so far
+    probe_stage: u64    // 0 the first second, 1 the patch plays by itself, 2 it needs keys
+    ear: spacelab.tone.Listener
+    curve: spacelab.tone.Curve      // what the last hearing found
+    fitted: spacelab.tone.Curve     // the filters for it at the engine's tick rate
+    seen_hash: u64      // the patch as the audio thread last saw it
+    still: u64          // frames it has stood still
+    heard_hash: u64     // the patch the copy was made of
+    tone_amount: u64    // the setting: 0 (off) to 100
+    tone_used: u64      // the amount the engine's stage was last aimed with
 }
 
 @repr(C)
@@ -238,6 +253,7 @@ extern service HostCall {
     @indirect fn stream_read(fp: u64, stream: u64, mut data: [u8]) -> i64;
     @indirect fn push_value(fp: u64, list: u64, ev: ParamValueEvent) -> bool;
     @indirect fn push_gesture(fp: u64, list: u64, ev: GestureEvent) -> bool;
+    @indirect fn host_ask(fp: u64, host: u64);
 }
 
 // ---- Helpers ------------------------------------------------------------------------------
@@ -278,6 +294,15 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     st.engine.init(48000.0)
     st.offline = 0
     st.bounce = 16
+    st.tone_amount = 100
+    st.tone_used = 0
+    st.probe_state = 0
+    st.seen_hash = 0
+    st.heard_hash = 0
+    st.still = 0
+    st.curve = spacelab.tone.flat()
+    st.fitted = spacelab.tone.flat()
+    st.ear = spacelab.tone.listener(48000.0)
     st.host_rate = 48000.0
     st.down = spacelab.bounce.decimator(1)
     provide { std.Unsafe } { provide { Files } {
@@ -332,6 +357,11 @@ pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_fra
     st.engine.set_wander(if steady { 0.0 } else { spacelab.wander.CENTS })
     // loops are solved live, in two steps a tick, unless SPACELAB_LOOPS_LATE is set
     st.loops_live = if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_LOOPS_LATE") != 0 } } { 0 } else { 1 }
+    // the patch's tone is matched unless SPACELAB_FLAT is set (the render checks set it)
+    if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_FLAT") != 0 } } { st.tone_amount = 0 }
+    st.probe_state = 0
+    st.heard_hash = 0
+    st.still = 0
     st.engine.set_rate(sample_rate)
     st.active = true
     true
@@ -352,7 +382,146 @@ pub fn plugin_reset(mut st: State) {
 }
 
 @export("spl_plugin_main_thread")
-pub fn plugin_main_thread(mut st: State) {}
+pub fn plugin_main_thread(mut st: State) {
+    provide { std.Unsafe } { provide { HostCall } { probe_pump(mut st) } }
+}
+
+// ---- The patch's tone ---------------------------------------------------------------------
+
+/// Frames of the copy heard in one visit of the main thread: about a twelfth of a second of
+/// sound, so the host's window stays live while a patch is heard.
+const PROBE_VISIT: u64 = 4096
+/// How long the patch is heard, seconds, after the first second when that was silent.
+const PROBE_SECONDS: f64 = 3.0
+/// A patch quieter than this in its first second does not play by itself: it is given keys.
+const PROBE_SILENT: f64 = 0.0003
+/// The keys: twelve notes over four octaves, a quarter of a second each. They are the same for
+/// every patch, so the curve depends on the patch alone.
+const PROBE_KEYS: [f64; 12] = [45.0, 69.0, 33.0, 57.0, 81.0, 40.0, 64.0, 52.0, 76.0, 36.0, 60.0, 72.0]
+/// How long the patch must stand still before it is heard, seconds.
+const PROBE_STILL: f64 = 0.35
+
+/// Everything about the patch that shapes its sound: the controls and the cables.
+fn patch_hash(e: spacelab.engine.Engine) -> u64 {
+    let sig: u64 = 1469598103934665603
+    for i in 0..spacelab.engine.NP { sig = fold(sig, std.f64.to_bits(e.shared.params[i])) }
+    for i in 0..e.shared.ncab { sig = fold(sig, e.shared.src[i].to_u64() * 256 + e.shared.dst[i].to_u64()) }
+    fold(sig, e.shared.ncab + 1)
+}
+
+/// Ask the host to call the main thread.
+fn ask_main(st: State) needs { std.Unsafe, HostCall } {
+    if st.host == 0 { return }
+    let fp = std.ffi.Ptr<u64>.from_raw(st.host + 80).read()     // clap_host_t.request_callback
+    if fp != 0 { HostCall.host_ask(fp, st.host) }
+}
+
+/// Hear up to `budget` frames of the copy. When the hearing is over the curve and its filters
+/// are left in `curve` and `fitted`, and `probe_state` becomes 3.
+fn probe_work(mut st: State, budget: u64) {
+    let rate = st.host_rate
+    if st.probe_state == 1 {
+        st.probe.tone.rest()
+        if st.probe.sr != rate { st.probe.set_rate(rate) }
+        st.probe.reset_voices()
+        st.probe.down = 0
+        st.probe.nheld = 0
+        st.probe.hold_stale = 0
+        st.probe.set_loops(st.loops_live == 1)
+        st.probe.set_loop_steps(spacelab.engine.LIVE_STEPS)
+        st.ear = spacelab.tone.listener(rate)
+        st.probe_frames = 0
+        st.probe_stage = 0
+        st.probe_state = 2
+    }
+    if st.probe_state != 2 { return }
+    let left: [f32; 256] = [0.0; 256]
+    let right: [f32; 256] = [0.0; 256]
+    let first = rate.to_u64()
+    let span = (PROBE_SECONDS * rate).to_u64()
+    let step = (0.25 * rate).to_u64()
+    let gate = (0.18 * rate).to_u64()
+    loop (spent: u64 = 0) {
+        let total = if st.probe_stage == 2 { first + span } else { span }
+        if st.probe_frames >= total {
+            st.curve = st.ear.curve()
+            st.fitted = spacelab.tone.fit(st.curve, st.tone_amount.to_f64() / 100.0, 2.0 * st.engine.sr)
+            st.probe_state = 3
+            break
+        }
+        if spent >= budget { break }
+        let n = std.num.min(std.num.min(256, budget - spent), total - st.probe_frames)
+        if st.probe_stage == 0 { n = std.num.min(n, first - st.probe_frames) }
+        if st.probe_stage == 2 {
+            let t = st.probe_frames - first
+            let at = t % step
+            if at == 0 { st.probe.note_on(PROBE_KEYS[(t / step) % 12], 0.8) }
+            if at == gate { st.probe.note_off(PROBE_KEYS[(t / step) % 12], 0.0) }
+            n = std.num.min(n, if at < gate { gate - at } else { step - at })
+        }
+        st.probe.render(mut left[0..n], mut right[0..n], [])
+        for i in 0..n { st.ear.hear(0.5 * (left[i].to_f64() + right[i].to_f64())) }
+        st.probe_frames = st.probe_frames + n
+        if st.probe_stage == 0 && st.probe_frames >= first {
+            if st.ear.rms() < PROBE_SILENT {
+                st.probe_stage = 2
+                st.ear.clear()
+            } else {
+                st.probe_stage = 1
+            }
+        }
+        continue(spent + n)
+    }
+}
+
+/// Main thread: one visit's worth of hearing, and another visit asked for while there is more.
+fn probe_pump(mut st: State) needs { std.Unsafe, HostCall } {
+    if st.probe_state != 1 && st.probe_state != 2 { return }
+    probe_work(mut st, PROBE_VISIT)
+    if st.probe_state == 2 { ask_main(st) }
+}
+
+/// Audio thread, once a block: take a finished curve, and when the patch has stood still for a
+/// moment and has not been heard yet, copy the engine and ask for it to be heard. An offline
+/// render hears it here and now.
+fn tone_watch(mut st: State, frames: u64) needs { std.Unsafe, HostCall } {
+    let amount = st.tone_amount.to_f64() / 100.0
+    if st.tone_amount == 0 {
+        if st.tone_used != 0 {
+            st.engine.tone.aim(spacelab.tone.flat(), 0.0)
+            st.tone_used = 0
+        }
+        if st.probe_state == 3 { st.probe_state = 0 }
+        st.heard_hash = 0
+        return
+    }
+    if st.probe_state == 3 {
+        st.engine.tone.aim(st.fitted, if st.fitted.heard == 1 { amount } else { 0.0 })
+        st.tone_used = st.tone_amount
+        st.probe_state = 0
+    }
+    let h = patch_hash(st.engine)
+    if h != st.seen_hash {
+        st.seen_hash = h
+        st.still = 0
+    } else {
+        st.still = st.still + frames
+    }
+    let wait = if st.offline == 1 { 0 } else { (PROBE_STILL * st.host_rate).to_u64() }
+    if st.probe_state == 0 && h != st.heard_hash && st.still >= wait {
+        st.probe = st.engine.clone()
+        st.heard_hash = h
+        st.probe_state = 1
+        if st.offline == 1 {
+            probe_work(mut st, 1 << 40)
+            st.engine.tone.aim(st.fitted, if st.fitted.heard == 1 { amount } else { 0.0 })
+            st.tone_used = st.tone_amount
+            st.probe_state = 0
+        } else {
+            ask_main(st)
+        }
+    }
+}
 
 @export("spl_plugin_extension")
 pub fn plugin_extension(st: State, id: std.ffi.CStr) -> u64 {
@@ -540,7 +709,9 @@ pub fn plugin_process(mut st: State, p: Process) -> i32 {
         if want != st.down.factor {
             st.down = spacelab.bounce.decimator(want)
             st.engine.set_rate(st.host_rate * want.to_f64())
+            st.heard_hash = 0       // the filters are fitted to the tick rate: hear the patch again
         }
+        tone_watch(mut st, p.frames_count.to_u64())
         if p.transport != 0 {
             let t = std.ffi.Ptr<Transport>.from_raw(p.transport).read()
             if t.flags & 1 == 1 { st.engine.set_tempo(t.tempo) }
@@ -1029,7 +1200,43 @@ fn settings_path(mut path: [u8; 1280], which: u64, dir: bool) -> bool needs { st
     true
 }
 
-/// Read the settings file, if there is one, over the defaults.
+/// The number after `key` in the first `got` bytes of a settings file, and whether it is there.
+fn setting_in(text: [u8; 256], got: u64, key: [u8]) -> (bool, u64) {
+    if got <= key.len() { return (false, 0) }
+    for at in 0..(got - key.len()) {
+        let same = at == 0 || text[at - 1] == 10
+        for i in 0..key.len() { if text[at + i] != key[i] { same = false } }
+        if !same { continue }
+        let v: u64 = 0
+        for i in 0..3 {
+            let c = text[at + key.len() + i]
+            if c < '0' || c > '9' { break }
+            v = v * 10 + (c - '0').to_u64()
+        }
+        return (true, v)
+    }
+    (false, 0)
+}
+
+/// Write `key` and `v` (under 1000) and a line end at `n`; where the text then ends.
+fn put_setting(mut text: [u8; 32], n: u64, key: [u8], v: u64) -> u64 {
+    for i in 0..key.len() { text[n + i] = key[i] }
+    let at = n + key.len()
+    if v >= 100 {
+        text[at] = '0' + (v / 100).to_u8()
+        at = at + 1
+    }
+    if v >= 10 {
+        text[at] = '0' + ((v / 10) % 10).to_u8()
+        at = at + 1
+    }
+    text[at] = '0' + (v % 10).to_u8()
+    text[at + 1] = 10
+    at + 2
+}
+
+/// Read the settings file, if there is one, over the defaults: `bounce=` (2, 4, 8 or 16) and
+/// `tone=` (0 to 100: how much of the tone match, 0 for none).
 fn load_settings(mut st: State) needs { std.Unsafe, Files } {
     for which in 0..2 {
         let path: [u8; 1280] = [0; 1280]
@@ -1039,22 +1246,10 @@ fn load_settings(mut st: State) needs { std.Unsafe, Files } {
         let text: [u8; 256] = [0; 256]
         let got = Files.fread_into(mut text, std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(255), f).to_u64()
         let _ = Files.fclose(f)
-        let key: [u8] = "bounce="
-        if got > key.len() {
-            for at in 0..(got - key.len()) {
-                let same = true
-                for i in 0..key.len() { if text[at + i] != key[i] { same = false } }
-                if !same { continue }
-                let v: u64 = 0
-                for i in 0..3 {
-                    let c = text[at + key.len() + i]
-                    if c < '0' || c > '9' { break }
-                    v = v * 10 + (c - '0').to_u64()
-                }
-                st.bounce = spacelab.bounce.setting(v)
-                break
-            }
-        }
+        let (has_bounce, bounce) = setting_in(text, got, "bounce=")
+        if has_bounce { st.bounce = spacelab.bounce.setting(bounce) }
+        let (has_tone, tone) = setting_in(text, got, "tone=")
+        if has_tone { st.tone_amount = std.num.min(tone, 100) }
         return
     }
 }
@@ -1062,17 +1257,9 @@ fn load_settings(mut st: State) needs { std.Unsafe, Files } {
 /// Write the settings file. False when it could not be written; the setting then lasts for
 /// this session only.
 fn save_settings(st: State) -> bool needs { std.Unsafe, Files } {
-    let text: [u8; 16] = [0; 16]
-    let key: [u8] = "bounce="
-    for i in 0..key.len() { text[i] = key[i] }
-    let n: u64 = key.len()
-    if st.bounce >= 10 {
-        text[n] = '0' + (st.bounce / 10).to_u8()
-        n = n + 1
-    }
-    text[n] = '0' + (st.bounce % 10).to_u8()
-    text[n + 1] = 10
-    n = n + 2
+    let text: [u8; 32] = [0; 32]
+    let n = put_setting(mut text, 0, "bounce=", st.bounce)
+    n = put_setting(mut text, n, "tone=", st.tone_amount)
     for which in 0..2 {
         let dir: [u8; 1280] = [0; 1280]
         let path: [u8; 1280] = [0; 1280]
