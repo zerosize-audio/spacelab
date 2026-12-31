@@ -1352,7 +1352,8 @@ fn helix_drive(mut v: Voice, s: Shared) -> HelixDrive {
         s.params[K_HELIX_TIMBRE] + v.inp[I_HELIX_TIMBRE_CV] / 10.0 * bip(s.params[K_HELIX_TIMBRE_AMT]),
         clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0),
         clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0))
-    k.index = index
+    // the knob is graded (b259.index_grade); the voice takes the LED current
+    k.index = spacelab.b259.index_grade(index)
     k.fm = if s.patched[I_HELIX_MAIN_FM] > 0 { s.params[K_HELIX_MAIN_FM_AMT] * v.inp[I_HELIX_MAIN_FM] } else { 0.0 }
     k.to_pitch = s.params[B_HELIX_TO_PITCH] > 0.5
     k.to_timbre = s.params[B_HELIX_TO_TIMBRE] > 0.5

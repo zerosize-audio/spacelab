@@ -49,6 +49,12 @@ pub const BYPASS: f64 = 0.53
 pub const FADE: f64 = 4.0
 /// [M] The harmonics path is opposite in sign to the folder path.
 pub const HARMONICS_SIGN: f64 = -1.0
+/// [M] Deviation over pitch that the modulation oscillator gives, per unit of `am_share`. One
+/// setting of the real unit, with TO PITCH and TO AMPLITUDE both on, pins the two against each
+/// other: the pitch swung by 0.92 to 0.96 of itself while the level's curve over the cycle put the
+/// index vactrols at 18 to 20 kilohms, a share of 0.22 to 0.24 (tools/real_modulation.json,
+/// tools/b259_index_fit.py). That the depth follows the share at other settings is assumed.
+pub const FM_INDEX: f64 = 4.0
 
 // ---------------------------------------------------------------------------------------------
 // [C] Guesses, to calibrate against a real unit.
@@ -67,10 +73,12 @@ pub const INDEX_MA: f64 = 8.0
 /// [C] A vactrol's LED current is smoothed: seconds to rise, seconds to fall.
 pub const VACTROL_UP_S: f64 = 0.003
 pub const VACTROL_DOWN_S: f64 = 0.035
-/// [C] Deviation over pitch that the modulation oscillator gives at full INDEX,
-pub const FM_INDEX: f64 = 5.0
-/// [C] and the corner, Hz, of its AC coupling in HIGH and TRACK.
+/// [C] The corner, Hz, of the modulation oscillator's AC coupling into the pitch in HIGH and TRACK.
 pub const FM_COUPLING_HZ: f64 = 20.0
+/// [C] How the INDEX knob is graded: the share its vactrols pass (`am_share`) rises as the knob
+/// to this power. The knob's own law is not on the drawings; this one keeps the pitch depth's
+/// grading and spreads AM and TO TIMBRE over the whole travel.
+pub const INDEX_TAPER: f64 = 0.9
 
 // ---------------------------------------------------------------------------------------------
 // [D] and [P]: the circuit.
@@ -201,8 +209,26 @@ pub struct Core {
 /// A vactrol's conductance, siemens, for an LED current in mA.
 @inline pub fn vactrol(milliamps: f64) -> f64 { std.f64.pow(std.f64.max(milliamps, 1.0e-6), VACTROL_GAMMA) / VACTROL_R1 }
 
-/// The index vactrol's conductance for an INDEX of 0 to 1.
+/// The index vactrol's conductance for an LED current of 0 to 1 of `INDEX_MA`.
 @inline pub fn index_vactrol(index: f64) -> f64 { vactrol(INDEX_MA * index) }
+
+/// The share of `am_share` at full LED current.
+pub const SHARE_FULL: f64 = 0.9854995877425244
+
+/// The INDEX knob's grading [C]: the LED current, 0 to 1 of `INDEX_MA`, for a knob at 0 to 1, such
+/// that `am_share` comes to `SHARE_FULL` times the knob to the power `INDEX_TAPER`.
+pub fn index_grade(knob: f64) -> f64 {
+    if knob <= 0.0 { return 0.0 }
+    if knob >= 1.0 { return 1.0 }
+    let share = SHARE_FULL * std.f64.pow(knob, INDEX_TAPER)
+    // am_share = 1 / (r^2 + 3 r + 1) with r the vactrol over 22k
+    let r = 0.5 * (std.f64.sqrt(5.0 + 4.0 / share) - 3.0)
+    std.f64.pow(VACTROL_R1 / (22.0e3 * r), 1.0 / VACTROL_GAMMA) / INDEX_MA
+}
+
+/// Deviation over pitch that the modulation wave's full swing gives through an index vactrol of
+/// conductance `gi`.
+@inline pub fn fm_depth(gi: f64) -> f64 { if gi <= 0.0 { 0.0 } else { FM_INDEX * am_share(gi) } }
 
 /// The effective timbre, 0 to 1. `t` is the knob plus its CV, `m` the modulation wave, 0 to 5 V,
 /// and `gi` the index vactrol's conductance: 0 with TO TIMBRE off. The modulator does not add to

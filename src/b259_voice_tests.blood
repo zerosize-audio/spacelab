@@ -158,11 +158,11 @@ test "accept: with index = -2 the phase stands still and never runs backwards" {
     let proj = spacelab.exco.projector()
     let v = voice()
     v.reset(0.3)
-    // LOW passes the modulator's DC: at 0 V and INDEX 0.4^(1/0.9), index = 5 * 0.4 * (0 - 2.5) / 2.5 = -2
+    // LOW passes the modulator's DC: at 0 V, with the knob where the depth is 2, index = 2 * (0 - 2.5) / 2.5 = -2
     let k = knobs(440.0 / RATE, 0.6, 0.0, 0.0)
     k.to_pitch = true
     k.low = true
-    k.index = std.f64.pow(0.4, 1.0 / 0.9)
+    k.index = index_grade(std.f64.pow(2.0 / (FM_INDEX * SHARE_FULL), 1.0 / INDEX_TAPER))
     for n in 0..2000u64 {
         let _ = v.tick(b, proj, k, steady(0.0))
         assert v.st.phi == 0.3
@@ -201,7 +201,7 @@ test "FM: the index adds to the pitch linearly, the jack's DC is taken off, and 
     let b = board(RATE)
     let proj = spacelab.exco.projector()
     let w = 220.0 / RATE
-    // LOW, the wave at 5 V, INDEX 1: index = +5, six times the pitch
+    // LOW, the wave at 5 V, full LED current: index = FM_INDEX times the vactrols' share, 3.94, so 4.94 times the pitch
     let v = voice()
     let k = knobs(w, 0.0, 0.0, 0.0)
     k.to_pitch = true
@@ -215,7 +215,7 @@ test "FM: the index adds to the pitch linearly, the jack's DC is taken off, and 
         turns = turns + (if step < -0.5 { step + 1.0 } else { step })
         last = v.st.phi
     }
-    assert std.f64.abs(turns / (4000.0 * w) - 6.0) < 1.0e-9
+    assert std.f64.abs(turns / (4000.0 * w) - (1.0 + FM_INDEX * SHARE_FULL)) < 1.0e-9
     // in HIGH the same 5 V is DC and is coupled away near 20 Hz: an eighth of a second on it is gone
     let h = voice()
     k.low = false
@@ -667,4 +667,38 @@ test "a tick with the loop closed does not allocate" {
     let v = voice()
     let sum = closed_ticks(mut v, b, proj)
     assert sum == sum
+}
+
+// ---- the INDEX knob and what the real unit showed ---------------------------------------------
+
+test "INDEX: the knob's grading gives the share it is cut for, end to end" {
+    assert index_grade(0.0) == 0.0
+    assert index_grade(1.0) == 1.0
+    assert std.f64.abs(am_share(index_vactrol(1.0)) - SHARE_FULL) < 1.0e-15
+    let last: f64 = 0.0
+    for i in 1..100u64 {
+        let knob = i.to_f64() / 100.0
+        let led = index_grade(knob)
+        assert led > last && led < 1.0
+        assert std.f64.abs(am_share(index_vactrol(led)) - SHARE_FULL * std.f64.pow(knob, INDEX_TAPER)) < 1.0e-12
+        last = led
+    }
+}
+
+test "INDEX: with the vactrols where the real unit's level put them, the pitch swings as the real unit's did" {
+    // tools/real_modulation.json: 18 to 20 kilohms, and a swing of 0.92 to 0.96 of the pitch
+    let low = fm_depth(1.0 / 20.0e3)
+    let high = fm_depth(1.0 / 18.0e3)
+    assert low > 0.84 && low < 0.96
+    assert high > 0.92 && high < 1.0
+    // and the voice holds that depth: per volt of the wave, a 2.5th of it
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let k = knobs(110.0 / RATE, 0.0, 0.0, 0.0)
+    k.to_pitch = true
+    k.low = true
+    k.index = std.f64.pow(VACTROL_R1 / 19.0e3, 1.0 / VACTROL_GAMMA) / INDEX_MA
+    let _ = v.tick(b, proj, k, steady(2.5))
+    assert std.f64.abs(v.slow.depth * 2.5 - fm_depth(1.0 / 19.0e3)) < 1.0e-12
 }

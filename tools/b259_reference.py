@@ -41,7 +41,7 @@ POLE_AMP = 1 / (TAU * 33e3 * 470e-12)       # [D] 10.26 kHz: R215/C22 before the
 POLE_FOLD = 1 / (TAU * 1.2e6 * 100e-12)     # [D][P] 1.326 kHz: R245/C24
 POLE_COUPLING = 1.45                        # [D] Hz: 10 uF into the mixer's resistors
 FM_JACK = 5 / 47e3 / 43.3e-6                # [D] 2.46: deviation over pitch for 5 V at full amount
-FM_INDEX = 5.0                              # [C] the same for the modulation oscillator at full INDEX
+FM_INDEX = 4.0                              # [M] the same for the modulation oscillator, per unit of the index vactrols' share
 MAKEUP = 1.92                               # SpaceLab's level: 2.5 V rms at TIMBRE 0
 
 
@@ -142,6 +142,25 @@ def final(theta, t, s, o, timbre_mod=None, index=0.0, am_mod=None, lean=0.0):
         rh = 1 / vactrol_conductance(8.0 * index); m2 = 1 / (1 / 22e3 + 1 / (rh + 22e3))
         v3 = mixed * gain * m2 / (rh + m2) * 22e3 / (rh + 22e3)
     return MAKEUP * (lowpass(-mixed * 33 / 82 + v3 * 33 / 6.28, POLE_AMP) + v3)
+
+
+def index_share(index):
+    """What the index vactrols pass at an LED current of `index` of 8 mA. [D]"""
+    rh = 1 / vactrol_conductance(8.0 * index); m2 = 1 / (1 / 22e3 + 1 / (rh + 22e3))
+    return m2 / (rh + m2) * 22e3 / (rh + 22e3)
+
+
+def index_grade(knob):
+    """The INDEX knob's grading [C]: the LED current, 0..1 of 8 mA, at which the share is its full value times knob ** 0.9."""
+    if knob <= 0: return 0.0
+    if knob >= 1: return 1.0
+    share = index_share(1.0) * knob ** 0.9; r = 0.5 * (np.sqrt(5 + 4 / share) - 3)
+    return float((VACTROL_R1 / (22e3 * r)) ** (1 / VACTROL_GAMMA) / 8.0)
+
+
+def fm_depth(index):
+    """Deviation over pitch for the modulation wave's full swing, at an LED current of `index` of 8 mA. [M] at one setting."""
+    return FM_INDEX * index_share(index) if index > 0 else 0.0
 
 
 def frequency(f0, fm):

@@ -296,12 +296,12 @@ def test_mod():
     m = np.interp(k, ticks / TICK, np.where(ticks % 1200 <= 600, ticks % 1200, 1200 - ticks % 1200) / 120.0)
     lean = ref.lean_at(110.0)
     both = ref.final(ref.TAU * 110.0 * k, 0.3, 0.3, 0.0, timbre_mod=m, index=0.7, am_mod=m, lean=lean)
-    # the reference's FM: the frequency stops at zero; INDEX 1 is 5 times the pitch for 2.5 V
-    theta = ref.TAU * np.cumsum(ref.frequency(110.0, ref.FM_INDEX * (m - 2.5) / 2.5)) / ref.RATE
+    # the reference's FM: the frequency stops at zero; full LED current is 3.94 times the pitch for 2.5 V
+    theta = ref.TAU * np.cumsum(ref.frequency(110.0, ref.fm_depth(1.0) * (m - 2.5) / 2.5)) / ref.RATE
     theta = np.concatenate(([0.0], theta[:-1]))
     fm = ref.final(theta, 0.3, 0.3, 0.0, lean=lean)
     print("more: the modulation oscillator, a triangle of 80 Hz, on 110 Hz: voice less reference below 20 kHz, against the reference:")
-    for i, (r, name) in enumerate(((both, "into TIMBRE and AM, INDEX 0.7"), (fm, "into the pitch in LOW, INDEX 1 (the frequency stops for 40% of the time)"))):
+    for i, (r, name) in enumerate(((both, "into TIMBRE and AM, INDEX 0.7"), (fm, "into the pitch in LOW, full LED current (the frequency stops for 37% of the time)"))):
         got = y[i][LATE - 1:][TICK:TICK + TICK // 2]
         g = np.fft.rfft(got)[:10000] / len(got)
         r = r[ref.RATE:ref.RATE + ref.RATE // 2]
