@@ -70,8 +70,22 @@ knob through the editor, round-trips the state and writes `build/render.wav`.
 `host/check_render.py` measures pitch, onset, release, harmonics and aliasing in that file.
 The host sets `SPACELAB_STEADY`, which turns off the small pitch movement HELIX has in the plugin
 (`src/wander.blood`), because these checks compare with exact pitches.
+It also sets `SPACELAB_FLAT`, which turns off the tone match, so the checks measure the engine alone.
 On macOS, pass the binary inside the bundle: `./build/host build/SpaceLab.clap/Contents/MacOS/SpaceLab`
 (and replace `-ldl` with `-framework Cocoa`).
+
+## Tone match
+
+When a patch has stood still for a third of a second, the plugin renders three seconds of it on
+a copy of the engine, away from the output, and measures how its sound is spread over 26
+third-octave bands. A patch that is silent by itself is played with the same twelve notes over
+four octaves, so the result depends on the patch (modules, cables, control settings) and not on
+what is played. The measurement is compared with the same one averaged over recordings of a
+Buchla 200e, and the difference, up to 12 dB a band, is applied at the output as 26 peaking
+filters, followed by a soft ceiling set from the patch's own peak and a gain that keeps the
+loudness. Bands in which the patch has almost nothing are left alone. An offline render does
+this before its first sample. TONE MATCH on the settings page sets how much: off, half or full
+(`tone=` in the settings file, 0 to 100). The code is `src/tone.blood`.
 
 ## What works and what does not
 
