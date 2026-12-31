@@ -311,6 +311,7 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
         st.dice = fold(fold(1469598103934665603, Files.time(0).to_u64()), self_addr >> 4)
     } }
     st.editor.bounce = st.bounce
+    st.editor.tone = st.tone_amount
     provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
 
@@ -358,7 +359,10 @@ pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_fra
     // loops are solved live, in two steps a tick, unless SPACELAB_LOOPS_LATE is set
     st.loops_live = if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_LOOPS_LATE") != 0 } } { 0 } else { 1 }
     // the patch's tone is matched unless SPACELAB_FLAT is set (the render checks set it)
-    if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_FLAT") != 0 } } { st.tone_amount = 0 }
+    if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_FLAT") != 0 } } {
+        st.tone_amount = 0
+        st.editor.tone = 0
+    }
     st.probe_state = 0
     st.heard_hash = 0
     st.still = 0
@@ -877,6 +881,7 @@ pub fn render_set(mut st: State, mode: u32) -> bool {
     if mode == 1 {
         provide { std.Unsafe } { provide { Files } { load_settings(mut st) } }
         st.editor.bounce = st.bounce
+        st.editor.tone = st.tone_amount
     }
     st.offline = mode
     true
@@ -1452,10 +1457,16 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
             } else if k == spacelab.ui.ACT_UNDO {
                 let _ = queue_word(st.queue, EDIT_UNDO, 0, 0)
             } else if k == spacelab.ui.ACT_SETTING {
-                // a = which setting (0: offline bounce oversampling), v = its new value
+                // a = which setting (0: offline bounce oversampling, 1: tone match), v = its new value
                 if a == 0 {
                     st.bounce = spacelab.bounce.setting(st.editor.act_v[i].to_u64())
                     st.editor.bounce = st.bounce
+                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                } else if a == 1 {
+                    // 1: how much of the tone match. The patch is heard again with the new amount.
+                    st.tone_amount = std.num.min(st.editor.act_v[i].to_u64(), 100)
+                    st.editor.tone = st.tone_amount
+                    st.heard_hash = 0
                     provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
                 }
             }
@@ -1468,6 +1479,8 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
 /// has no images). The buffer belongs to the instance and is reused by the next call.
 @export("spl_editor_frame")
 pub fn editor_frame(mut st: State) -> u64 {
+    // the editor's timer is on the main thread too: it also moves a hearing along
+    provide { std.Unsafe } { provide { HostCall } { probe_pump(mut st) } }
     let v = st.engine.voices[0]
     let stage = (std.f64.clamp(st.engine.param(spacelab.engine.K_CADENCE_STAGE), 0.0, 1.0) * 15.0 + 0.5).to_u64()
     let slot = st.engine.slot_index()
@@ -1508,7 +1521,7 @@ pub fn editor_frame(mut st: State) -> u64 {
     let sig: u64 = 1469598103934665603
     for i in 0..spacelab.engine.NP { sig = fold(sig, (st.engine.shared.params[i] * 100000.0 + 0.5).to_u64()) }
     sig = fold(sig, st.engine.shared.ncab)
-    sig = fold(sig, st.editor.settings.to_u64() * 64 + st.editor.bounce * 2 + st.editor.unsaved.to_u64())
+    sig = fold(sig, st.editor.settings.to_u64() * 64 + st.editor.bounce * 2 + st.editor.unsaved.to_u64() + st.editor.tone * 4096)
     for c in 0..st.engine.shared.ncab { sig = fold(sig, st.engine.shared.src[c].to_u64() * 256 + st.engine.shared.dst[c].to_u64()) }
     for q in 0..2 { sig = fold(sig, (std.f64.clamp(live.meter[q], 0.0, 2.0) * 64.0).to_u64()) }
     for q in 0..4 {
