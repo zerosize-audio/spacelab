@@ -1,0 +1,126 @@
+namespace spacelab.tone
+
+fn sine(mut h: Listener, hz: f64, rate: f64, amp: f64, seconds: f64) {
+    let n = (seconds * rate).to_u64()
+    for i in 0..n { h.hear(amp * std.f64.sin(spacelab.dsp.TAU * hz * i.to_f64() / rate)) }
+}
+
+test "nothing heard gives a flat curve that asks for nothing" {
+    let h = listener(48000.0)
+    for i in 0..4800 { h.hear(0.0) }
+    let c = h.curve()
+    assert c.heard == 0 && c.push == 1.0 && c.lift == 1.0
+    for j in 0..BANDS { assert c.db[j] == 0.0 }
+}
+
+test "a tone lands in its own band, and bands with nothing in them are left alone" {
+    let h = listener(48000.0)
+    sine(mut h, centre(14), 48000.0, 0.5, 1.0)      // about 1 kHz
+    let best: u64 = 0
+    for j in 0..BANDS { if h.sum[j] > h.sum[best] { best = j } }
+    assert best == 14
+    assert std.f64.abs(h.peak - 0.5) < 0.01 && std.f64.abs(h.rms() - 0.3536) < 0.01
+    let c = h.curve()
+    assert c.heard == 1
+    for j in 0..BANDS { assert std.f64.abs(c.db[j]) <= LIMIT }
+    // two octaves and more away the band-pass has let almost nothing through
+    assert c.db[0] == 0.0 && c.db[25] == 0.0
+}
+
+test "a patch already balanced like the recordings is hardly touched" {
+    // tones at every centre with the target's own levels
+    let rate = 48000.0
+    let h = listener(rate)
+    let n: u64 = 96000
+    for i in 0..n {
+        let x = 0.0
+        for j in 0..BANDS {
+            x = x + 0.02 * std.f64.pow(10.0, TARGET[j] / 20.0) * std.f64.sin(spacelab.dsp.TAU * centre(j) * i.to_f64() / rate + j.to_f64())
+        }
+        h.hear(x)
+    }
+    let c = h.curve()
+    let worst = 0.0
+    for j in 0..BANDS { worst = std.f64.max(worst, std.f64.abs(c.db[j])) }
+    assert worst < 1.5
+    // the lift undoes what the ceiling adds to a signal this far under its peak
+    let g = fit(c, 1.0, 96000.0)
+    assert g.lift < 1.0 && g.lift > 0.5
+    let none = fit(c, 0.0, 96000.0)
+    assert std.f64.abs(none.lift - 1.0) < 1.0e-9
+    for j in 0..BANDS { assert none.db[j] == 0.0 }
+}
+
+test "the fitted filters give the asked correction at every band's centre" {
+    let c = flat()
+    for j in 0..BANDS { c.db[j] = if j % 5 == 0 { 9.0 } else if j % 3 == 0 { -7.0 } else { 2.0 } }
+    c.db[10] = 12.0
+    c.db[11] = -12.0
+    let rates: [f64; 3] = [88200.0, 96000.0, 192000.0]
+    for r in 0..3 {
+        let g = fit(c, 1.0, rates[r])
+        for k in 0..BANDS { assert std.f64.abs(response(g, k, rates[r]) - c.db[k]) < 0.6 }
+        let half = fit(c, 0.5, rates[r])
+        for k in 0..BANDS { assert std.f64.abs(response(half, k, rates[r]) - 0.5 * c.db[k]) < 0.3 }
+    }
+}
+
+test "at rest the stage passes every sample exactly, and comes back to rest after a flat aim" {
+    let t = tone(96000.0)
+    for i in 0..1000 {
+        let x = std.f64.sin(0.01 * i.to_f64())
+        let (l, r) = t.tick(x, -x)
+        assert l == x && r == -x
+    }
+    let c = flat()
+    c.db[12] = 6.0
+    t.aim(fit(c, 1.0, 96000.0), 0.0)
+    for i in 0..48000 { let _ = t.tick(0.1, 0.1) }
+    assert t.on == 1 && t.moving == 0
+    t.aim(flat(), 0.0)
+    for i in 0..48000 { let _ = t.tick(0.1, 0.1) }
+    assert t.on == 0
+    let (l, r) = t.tick(0.25, 0.5)
+    assert l == 0.25 && r == 0.5
+}
+
+test "once the change is over a tone comes out with its band's correction and the lift" {
+    let rate = 96000.0
+    let c = flat()
+    c.db[14] = 6.0
+    c.db[20] = -9.0
+    let g = fit(c, 1.0, rate)
+    g.lift = 0.5
+    let t = tone(rate)
+    t.aim(g, 0.0)
+    let bands: [u64; 3] = [14, 20, 5]
+    let want: [f64; 3] = [6.0, -9.0, 0.0]
+    for b in 0..3 {
+        let hz = centre(bands[b])
+        let peak = 0.0
+        for i in 0..96000 {
+            let (l, r) = t.tick(0.1 * std.f64.sin(spacelab.dsp.TAU * hz * i.to_f64() / rate), 0.0)
+            if i > 72000 { peak = std.f64.max(peak, std.f64.abs(l)) }
+        }
+        let db = 20.0 * std.f64.log10(peak / 0.1)
+        assert std.f64.abs(db - (want[b] - 6.02)) < 0.7
+    }
+}
+
+test "the ceiling holds a peak at the knee near where it was and bends what is above it" {
+    let rate = 96000.0
+    let c = flat()
+    c.push = 0.9 / 0.5      // the patch peaked at 0.5
+    c.lift = 1.0
+    let t = tone(rate)
+    t.aim(c, 1.0)
+    for i in 0..48000 { let _ = t.tick(0.0, 0.0) }
+    let (at_peak, a) = t.tick(0.5, 0.0)
+    let (small, b) = t.tick(0.005, 0.0)
+    let (over, d) = t.tick(1.0, 0.0)
+    // the peak, at the knee, goes from 0.9 to tanh(1.62) / tanh(1.8) = 0.976 of the ceiling
+    assert std.f64.abs(at_peak / 0.5 - 0.976 / 0.9) < 0.01
+    // small signals are raised by the curve's slope at zero: 1.8 / tanh(1.8)
+    assert std.f64.abs(small / 0.005 - 1.901) < 0.01
+    assert over < 0.6 && over > at_peak
+}
