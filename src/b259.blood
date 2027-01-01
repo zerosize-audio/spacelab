@@ -243,6 +243,11 @@ pub fn index_grade(knob: f64) -> f64 {
     std.f64.pow(VACTROL_R1 / index_ohms(knob), 1.0 / VACTROL_GAMMA) / INDEX_MA
 }
 
+/// How much of that depth the modulation oscillator has at audio rates. No recording of a real
+/// unit there is to hand; with the full depth the result was heard as noise, and half was chosen
+/// by ear.
+pub const FM_AUDIO: f64 = 0.5                    // [C] by ear
+
 /// Deviation over pitch that the modulation wave's full swing gives through an index vactrol of
 /// conductance `gi`.
 @inline pub fn fm_depth(gi: f64) -> f64 { if gi <= 0.0 { 0.0 } else { FM_INDEX * am_share(gi) } }
