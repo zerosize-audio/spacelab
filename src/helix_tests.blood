@@ -83,8 +83,9 @@ test "the wave that bends the principal oscillator has its corners and jumps whe
     let saw = spacelab.b259.steady(0.0)
     helix_stretch(mut saw, 1.0, 0.0, 0.25, 0.9, 1.0, true)
     helix_stretch(mut saw, 1.0, 0.25, 1.0, 0.0, 0.3, false)
-    assert std.f64.abs(saw.start - 4.5) < 1.0e-12 && std.f64.abs(saw.end - 1.5) < 1.0e-12
-    assert saw.n == 1 && saw.at[0] == 0.25 && std.f64.abs(saw.before[0] - 5.0) < 1.0e-12 && saw.after[0] == 0.0
+    // it falls and jumps back up, as the real unit's does
+    assert std.f64.abs(saw.start - 0.5) < 1.0e-12 && std.f64.abs(saw.end - 3.5) < 1.0e-12
+    assert saw.n == 1 && saw.at[0] == 0.25 && std.f64.abs(saw.before[0]) < 1.0e-12 && saw.after[0] == 5.0
     // always 0 to 5 V
     for i in 0..101u64 {
         for j in 0..101u64 {
