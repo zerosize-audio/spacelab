@@ -167,13 +167,13 @@ fn Engine.roll_helix(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
         p[S_HELIX_RANGE] = if r.level >= 3 && r.chance(0.2) { 1.0 } else { 2.0 }
         p[K_HELIX_MOD_PITCH] = r.ratio()
         p[K_HELIX_MOD_FINE] = if r.chance(0.5) { 0.5 } else { r.range(0.46, 0.54) }
-        // Full modulation is about a quarter of the way round (b259.INDEX_TRIMMED). A player mostly
-        // stays under it; past it the AM turns into ring modulation and the pitch stops each cycle.
-        let full = spacelab.b259.INDEX_TRIMMED
+        // At audio rates the knob is deep very early: as built, 0.1 swings the pitch by a sixth and the
+        // level by a fifth, 0.15 by a third and a half, and from 0.19 the amplitude modulation is
+        // past full (its gain changes sign) with the pitch swinging by more than half. A player
+        // stays under 0.15 and goes just past full now and then.
         let top = 0.8 * r.reach()
-        let under = std.f64.min(std.f64.max(top, 0.14), full)
         let u = r.unit()
-        p[K_HELIX_INDEX] = if top <= full { 0.1 + (under - 0.1) * u } else if u < 0.85 { 0.1 + (under - 0.1) * u / 0.85 } else { full + (top - full) * (u - 0.85) / 0.15 }
+        p[K_HELIX_INDEX] = if top <= 0.15 || u < 0.85 { 0.05 + (std.f64.min(std.f64.max(top, 0.1), 0.15) - 0.05) * (if top <= 0.15 { u } else { u / 0.85 }) } else { 0.15 + (std.f64.min(top, 0.22) - 0.15) * (u - 0.85) / 0.15 }
         p[B_HELIX_TO_PITCH] = yes(r.chance(0.85))
         p[B_HELIX_TO_TIMBRE] = yes(p[B_HELIX_TO_PITCH] < 0.5 || r.chance(0.3))
         p[B_HELIX_TO_AMP] = yes(r.level >= 3 && r.chance(0.25))
@@ -465,7 +465,8 @@ fn Engine.roll_modulation(mut e: Engine, mut r: Roll) -> bool {
     if !r.own && jack >= I_ARC_TRIG_A && jack <= I_ARC_DEC_D { return false }
     if CV_KNOB[at] != NO_KNOB {
         let deep = if jack == I_CADENCE_CLOCK_CV { r.range(0.05, 0.3) } else { r.range(0.15, 0.25 + 0.75 * r.reach()) }
-        e.shared.params[CV_KNOB[at]] = r.either(deep)
+        // INDEX takes a quarter of that: a volt there is a tenth of the knob, and the knob is deep early
+        e.shared.params[CV_KNOB[at]] = r.either(if jack == I_HELIX_INDEX_CV { 0.25 * deep } else { deep })
     }
     // now and then a control jack is swung at audio rates
     let swung = r.level >= 4 && !CV_SMALL[at] && m <= 1 && r.chance(0.25)
@@ -575,7 +576,7 @@ pub fn Engine.randomize(mut e: Engine, level: u64, seed: u64) {
         let _ = e.lay(O_APERTURE_OUT_A, I_DOCK_EXT_IN)
         let _ = e.lay(O_DOCK_ENV, I_FLUX_RATE_CV_B)
         let _ = e.lay(O_VECTOR_PRESSURE, I_HELIX_INDEX_CV)
-        e.shared.params[K_HELIX_INDEX_AMT] = 0.8
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.6      // full pressure adds a fifth of the knob
         let _ = e.lay(O_VECTOR_SLIDE, I_PRISM_WARP_IN)
         e.shared.params[K_PRISM_WARP_CV] = 0.2
         if r.running[3] {
