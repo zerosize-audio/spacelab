@@ -78,7 +78,7 @@ test "render: TIMBRE swung at 82, 440 and 1760 Hz" {
                 let v = voice()
                 // the line into the first tick starts where the swing does
                 let k0 = knobs(110.0 / 96000.0, 0.5, 0.0, 0.0)
-                v.last = Jacks { w: k0.w, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+                v.last = Jacks { w: k0.w, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0, ma: 0.0, mar: 0.0 }
                 for n in 0..ticks {
                     let at = (n + 1).to_f64() / 96000.0
                     let k = knobs(110.0 / 96000.0, 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * hz * at), 0.0, 0.0)
@@ -203,7 +203,7 @@ test "render: lanes, TIMBRE swung at 82, 440 and 1760 Hz" {
             for f in 0..3u64 {
                 let v0 = voice()
                 let v1 = voice()
-                v0.last = Jacks { w: 110.0 / 96000.0, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+                v0.last = Jacks { w: 110.0 / 96000.0, t: 0.5, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0, ma: 0.0, mar: 0.0 }
                 v1.last = v0.last
                 for n in 0..ticks {
                     let at = (n + 1).to_f64() / 96000.0

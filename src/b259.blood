@@ -71,6 +71,10 @@ pub const VACTROL_GAMMA: f64 = 0.9
 /// [C] LED current of the index vactrols at full INDEX, mA.
 pub const INDEX_MA: f64 = 8.0
 /// [C] A vactrol's LED current is smoothed: seconds to rise, seconds to fall.
+/// The balanced modulator's gain is set by a servo, which takes time to follow the modulation
+/// wave. On the real unit (259_Amp_n_Pitch_Mod, a slow falling saw into pitch and amplitude) the
+/// jump in level at the saw's reset carries 7 to 20 dB less above 800 Hz than an instant one.
+pub const AM_LAG_S: f64 = 0.0003                 // [M] fitted to that clip's spectrum
 pub const VACTROL_UP_S: f64 = 0.003
 pub const VACTROL_DOWN_S: f64 = 0.035
 /// [C] The corner, Hz, of the modulation oscillator's AC coupling into the pitch in HIGH and TRACK.

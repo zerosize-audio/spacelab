@@ -84,6 +84,8 @@ pub struct Jacks {
     sr: f64
     fmr: f64
     mr: f64
+    ma: f64         // the modulation wave as the balanced modulator's servo has followed it, volts
+    mar: f64
 }
 
 /// What changes slowly and is held for a tick: the vactrols, and the switches.
@@ -142,6 +144,7 @@ pub struct Board {
     kfm: f64
     up: f64                 // a vactrol's LED per tick, rising and falling
     down: f64
+    kam: f64                // how far the balanced modulator's servo closes on the wave in a tick
     index_full: f64         // the index vactrol's conductance at full INDEX
     odd: [f64; 20]          // 1 / (2 d + 1)
     grid: [f64; 320]        // `antiderivatives` at the ends of the steps of a tick with no event
@@ -182,11 +185,12 @@ pub fn Board.set_rate(mut b: Board, rate: f64) {
     b.kfm = 2.0 * std.f64.PI * FM_COUPLING_HZ / rate
     b.up = 1.0 - std.f64.exp(-1.0 / (VACTROL_UP_S * rate))
     b.down = 1.0 - std.f64.exp(-1.0 / (VACTROL_DOWN_S * rate))
+    b.kam = if AM_LAG_S > 0.0 { 1.0 - std.f64.exp(-1.0 / (AM_LAG_S * rate)) } else { 1.0 }
 }
 
 pub fn board(rate: f64) -> Board {
     let b = Board { dz: dead_zone(), edge: [0.0; 12], piece: [0.0; 13], lift: [0.0; 13], rate: rate,
-        ka: 0.0, kf: 0.0, kc: 0.0, kfm: 0.0, up: 0.0, down: 0.0,
+        ka: 0.0, kf: 0.0, kc: 0.0, kfm: 0.0, up: 0.0, down: 0.0, kam: 1.0,
         index_full: vactrol(INDEX_MA), odd: [0.0; 20], grid: [0.0; 320] }
     b.set_rate(rate)
     b.edge[0] = -RAIL
@@ -272,10 +276,10 @@ pub fn feed(k: Slow, j: Jacks) -> Feed {
     Feed { w: j.w, jack: JACK_GAIN * j.fm, index: k.depth * (j.m - 2.5),
         amp: R_FEEDBACK * (PER_GROUND + g), off: R_FEEDBACK * v_off * g * den,
         h2: SINE_H2 + JFET_H2 * half, h3: JFET_H3 * half,
-        mirrored: mirror(j.s), am: if k.share != 0.0 { am_gain(j.m) * k.share } else { 0.0 }, te: te,
+        mirrored: mirror(j.s), am: if k.share != 0.0 { am_gain(j.ma) * k.share } else { 0.0 }, te: te,
         jack_r: JACK_GAIN * j.fmr, index_r: k.depth * j.mr, half_r: c1_r * c2 + c1 * c2_r,
         mirrored_r: if j.sr != 0.0 { mirror_slope(j.s) * j.sr } else { 0.0 },
-        am_r: if k.share != 0.0 && j.mr != 0.0 { am_gain_slope(j.m) * j.mr * k.share } else { 0.0 } }
+        am_r: if k.share != 0.0 && j.mar != 0.0 { am_gain_slope(j.ma) * j.mar * k.share } else { 0.0 } }
 }
 
 /// The voice at one instant. `rg` says on which side of each corner to work: at a corner or a
@@ -590,14 +594,15 @@ pub struct Voice {
     steps: u64              // steps the last tick took
     events: u64             // corners and jumps it met
     hurried: u64            // ticks that ran out of steps
+    am_m: f64               // where the balanced modulator's servo stands, as volts of the wave
 }
 
 pub fn voice() -> Voice {
     Voice { st: rest(), rg: Regime { seg: 0, zone: 6, limit: 1, run: true },
         slow: Slow { d: 0.5, climb: 4.0, drop: -4.0, node: 1.0 / (1.0 / R_TIMBRE + 1.0 / R_TIMBRE_GROUND), gi: 0.0, cs: 1.0, ch: 0.0, ay: ORDER_GAIN, ah: 0.0, share: 0.0, depth: 0.0, low: false },
-        last: Jacks { w: 0.0, t: 0.0, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 },
+        last: Jacks { w: 0.0, t: 0.0, s: 0.0, fm: 0.0, m: 0.0, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0, ma: 0.0, mar: 0.0 },
         led_index: 0.0, led_fold: 0.0, led_harm: 0.0, te_slow: 0.0, te: 0.0, held: [-1.0; 6], slow_w: -1.0, was: [-1.0; 4], gave: [0.0; 4], live: false,
-        fin_ring: spacelab.exco.ring(), sine_ring: spacelab.exco.ring(), phase_was: 0.0, turned: 0.0, speed_was: 0.0, speed: 0.0, steps: 0, events: 0, hurried: 0 }
+        fin_ring: spacelab.exco.ring(), sine_ring: spacelab.exco.ring(), phase_was: 0.0, turned: 0.0, speed_was: 0.0, speed: 0.0, steps: 0, events: 0, hurried: 0, am_m: 0.0 }
 }
 
 /// Start again at `phase`, with every pole at rest; the next tick takes its controls as settled.
@@ -710,7 +715,7 @@ pub struct Ends {
 @inline fn jacks_at(from: Jacks, to: Jacks, t: f64, ta: f64, tb: f64, ma: f64, mb: f64) -> Jacks {
     let mr = if tb > ta { (mb - ma) / (tb - ta) } else { 0.0 }
     Jacks { w: from.w + (to.w - from.w) * t, t: from.t + (to.t - from.t) * t, s: from.s + (to.s - from.s) * t, fm: from.fm + (to.fm - from.fm) * t,
-        m: ma + mr * (t - ta), tr: to.t - from.t, sr: to.s - from.s, fmr: to.fm - from.fm, mr: mr }
+        m: ma + mr * (t - ta), tr: to.t - from.t, sr: to.s - from.s, fmr: to.fm - from.fm, mr: mr, ma: from.ma + (to.ma - from.ma) * t, mar: to.ma - from.ma }
 }
 
 /// The phase over the last tick, for an oscillator synced to this one: the cubic through where
@@ -725,13 +730,16 @@ pub fn Voice.course(v: Voice) -> [f64; 8] {
 /// tick are worked out; a voice that starts takes its controls as settled. Returns where the
 /// lines end this tick. `wave_start` and `wave_end` are the modulation wave's ends.
 pub fn Voice.begin(mut v: Voice, b: Board, k: Knobs, wave_start: f64, wave_end: f64) -> Jacks {
-    let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave_end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 }
+    let j1 = Jacks { w: k.w, t: k.timbre, s: k.symmetry, fm: k.fm, m: wave_end, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0, ma: wave_end, mar: 0.0 }
     let led_index = INDEX_MA * std.f64.clamp(k.index, 0.0, 1.0)
     let order = std.f64.clamp(k.order, 0.0, 1.0)
     if !v.live {
         // a voice that starts takes its controls as having stood for ever
+        v.am_m = wave_start
+        j1.ma = wave_end
         v.last = j1
         v.last.m = wave_start
+        v.last.ma = wave_start
         v.led_index = led_index
         v.led_fold = ORDER_MA * (1.0 - order)
         v.led_harm = ORDER_MA * order
@@ -740,6 +748,9 @@ pub fn Voice.begin(mut v: Voice, b: Board, k: Knobs, wave_start: f64, wave_end: 
         v.rg = locate(b, v.slow, v.st, v.last)
         v.live = true
     } else {
+        // the servo closes on the wave: a jump in the wave reaches the amplitude over AM_LAG_S
+        v.am_m = v.am_m + (wave_end - v.am_m) * b.kam
+        j1.ma = v.am_m
         v.led_index = led(v.led_index, led_index, b.up, b.down)
         v.led_fold = led(v.led_fold, ORDER_MA * (1.0 - order), b.up, b.down)
         v.led_harm = led(v.led_harm, ORDER_MA * order, b.up, b.down)
