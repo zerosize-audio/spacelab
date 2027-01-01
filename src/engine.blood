@@ -1159,7 +1159,9 @@ const HELIX_SINE_GAIN: f64 = 2.0
         let triangle = if late { 3.0 - 4.0 * at } else { 4.0 * at - 1.0 }
         triangle + (square - triangle) * 2.0 * shape
     } else {
-        square + (2.0 * at - 1.0 - square) * (2.0 * shape - 1.0)
+        // the saw falls and jumps back up, as the real unit's does (259_Amp_n_Pitch_Mod: the pitch
+        // and the level fall through the cycle and jump up at its reset)
+        square + (1.0 - 2.0 * at - square) * (2.0 * shape - 1.0)
     }
 }
 
