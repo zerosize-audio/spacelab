@@ -70,6 +70,7 @@ pub struct Editor {
     unsaved: u8         // 1 when the settings file could not be written
     bounce: u64         // the offline bounce oversampling setting, as the page shows it
     tone: u64           // the tone match setting, as the page shows it: 0, 50 or 100
+    index: u64          // HELIX's INDEX knob: 0 as built, 1 trimmed to end at full modulation
     seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
     level: u8           // the level RANDOM makes a patch of, 1 to 5, or 0 for any
@@ -128,6 +129,7 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.unsaved = 0
     ed.bounce = 16
     ed.tone = 100
+    ed.index = 0
     ed.level = 0
     ed.mx = 0.0
     ed.my = 0.0
@@ -164,7 +166,7 @@ pub const LIST_Y1: f64 = 46.0 + 12.0 + 16.0 * 27.0 + 12.0
 pub const SET_X0: f64 = 1500.0
 pub const SET_X1: f64 = 1624.0
 pub const PAGE_X0: f64 = 1462.0
-pub const PAGE_Y1: f64 = 214.0
+pub const PAGE_Y1: f64 = 252.0
 pub const CHOICE_X0: f64 = 1870.0
 pub const CHOICE_W: f64 = 78.0
 pub const CHOICE_Y0: f64 = 90.0
@@ -172,6 +174,10 @@ pub const CHOICE_Y1: f64 = 120.0
 /// The second row of choices: how much of the tone match.
 pub const TONE_Y0: f64 = 128.0
 pub const TONE_Y1: f64 = 158.0
+/// The third row: HELIX's INDEX knob as built, or as on a unit trimmed to end at full modulation.
+pub const INDEX_Y0: f64 = 166.0
+pub const INDEX_Y1: f64 = 196.0
+pub const INDEX_W: f64 = 117.0
 
 /// RANDOM on the case strip: the button, the choice of a level (ANY, then 1 to 5), BACK, and
 /// what the last roll made.
@@ -207,6 +213,12 @@ pub fn bounce_choice(x: f64, y: f64) -> u64 {
 pub fn tone_choice(x: f64, y: f64) -> u64 {
     if y < TONE_Y0 || y > TONE_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 3.0 * CHOICE_W { return 999 }
     50 * ((x - CHOICE_X0) / CHOICE_W).to_u64()
+}
+
+/// The INDEX choice at (x, y) on the settings page: 0 (as built) or 1 (trimmed), or 999 for none.
+pub fn index_choice(x: f64, y: f64) -> u64 {
+    if y < INDEX_Y0 || y > INDEX_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 2.0 * INDEX_W { return 999 }
+    ((x - CHOICE_X0) / INDEX_W).to_u64()
 }
 
 fn in_display(x: f64, y: f64) -> bool { x >= BROWSER_X0 && x <= BROWSER_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
@@ -255,7 +267,11 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
     if ed.settings == 1 {
         let pick = bounce_choice(x, y)
         let tone = tone_choice(x, y)
-        if pick != 0 {
+        let index = index_choice(x, y)
+        if index != 999 {
+            ed.index = index
+            ed.push(ACT_SETTING, 2, 0, index.to_f64())
+        } else if pick != 0 {
             ed.bounce = pick
             ed.push(ACT_SETTING, 0, 0, pick.to_f64())
         } else if tone != 999 {
@@ -791,6 +807,21 @@ fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
         let w = text_width(name).to_f64()
         let lit: f64 = if chosen { 255.0 } else { 170.0 }
         draw_text(fb, ed.font, x0 + 0.5 * (CHOICE_W - w), tmid, name, false, lit, lit, lit)
+    }
+    let imid = 0.5 * (INDEX_Y0 + INDEX_Y1)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, imid, "HELIX INDEX", false, 243.0, 237.0, 220.0)
+    for q in 0..2u64 {
+        let x0 = CHOICE_X0 + q.to_f64() * INDEX_W
+        let chosen = ed.index == q
+        let over = index_choice(ed.mx, ed.my) == q
+        let fill: f64 = if chosen { 0.42 } else if over { 0.16 } else { 0.06 }
+        for py in INDEX_Y0.to_u64()..INDEX_Y1.to_u64() {
+            for px in (x0 + 3.0).to_u64()..(x0 + INDEX_W - 3.0).to_u64() { blend(fb, px, py, 69.0, 224.0, 216.0, fill) }
+        }
+        let name: [u8] = if q == 0 { "AS BUILT" } else { "TRIMMED" }
+        let w = text_width(name).to_f64()
+        let lit: f64 = if chosen { 255.0 } else { 170.0 }
+        draw_text(fb, ed.font, x0 + 0.5 * (INDEX_W - w), imid, name, false, lit, lit, lit)
     }
     draw_text(fb, ed.font, PAGE_X0 + 20.0, PAGE_Y1 - 26.0, if ed.unsaved == 1 { "COULD NOT WRITE THE SETTINGS FILE: KEPT FOR THIS SESSION ONLY" } else { "USED WHEN THE HOST RENDERS OFFLINE. LIVE PLAYING STAYS AT 2X" }, false, 150.0, 154.0, 160.0)
 }

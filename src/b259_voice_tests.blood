@@ -158,11 +158,13 @@ test "accept: with index = -2 the phase stands still and never runs backwards" {
     let proj = spacelab.exco.projector()
     let v = voice()
     v.reset(0.3)
-    // LOW passes the modulator's DC: at 0 V and INDEX 0.4^(1/0.9), index = 5 * 0.4 * (0 - 2.5) / 2.5 = -2
+    // LOW passes the modulator's DC: at 0 V, with the LED where the depth is 2, index = 2 * (0 - 2.5) / 2.5 = -2.
+    // The panel's knob stops short of this (INDEX_FULL_SHARE); the voice is driven past it here.
     let k = knobs(440.0 / RATE, 0.6, 0.0, 0.0)
     k.to_pitch = true
     k.low = true
-    k.index = std.f64.pow(0.4, 1.0 / 0.9)
+    let r = 0.5 * (std.f64.sqrt(5.0 + 4.0 * FM_INDEX / 2.0) - 3.0)    // am_share = 2 / FM_INDEX, the vactrol over 22k
+    k.index = std.f64.pow(VACTROL_R1 / (22.0e3 * r), 1.0 / VACTROL_GAMMA) / INDEX_MA
     for n in 0..2000u64 {
         let _ = v.tick(b, proj, k, steady(0.0))
         assert v.st.phi == 0.3
@@ -201,7 +203,7 @@ test "FM: the index adds to the pitch linearly, the jack's DC is taken off, and 
     let b = board(RATE)
     let proj = spacelab.exco.projector()
     let w = 220.0 / RATE
-    // LOW, the wave at 5 V, INDEX 1: index = +5, six times the pitch
+    // LOW, the wave at 5 V, full LED current: index = FM_INDEX times the vactrols' share, 3.94, so 4.94 times the pitch
     let v = voice()
     let k = knobs(w, 0.0, 0.0, 0.0)
     k.to_pitch = true
@@ -215,7 +217,7 @@ test "FM: the index adds to the pitch linearly, the jack's DC is taken off, and 
         turns = turns + (if step < -0.5 { step + 1.0 } else { step })
         last = v.st.phi
     }
-    assert std.f64.abs(turns / (4000.0 * w) - 6.0) < 1.0e-9
+    assert std.f64.abs(turns / (4000.0 * w) - (1.0 + FM_INDEX * SHARE_FULL)) < 1.0e-9
     // in HIGH the same 5 V is DC and is coupled away near 20 Hz: an eighth of a second on it is gone
     let h = voice()
     k.low = false
@@ -667,4 +669,49 @@ test "a tick with the loop closed does not allocate" {
     let v = voice()
     let sum = closed_ticks(mut v, b, proj)
     assert sum == sum
+}
+
+// ---- the INDEX knob and what the real unit showed ---------------------------------------------
+
+test "INDEX: the knob follows the published vactrol curve, and full AM falls a quarter of the way round" {
+    assert index_grade(0.0) == 0.0
+    // the curve itself: 4.1 kilohms at the knob's end (8 mA), 56 kilohms at 1 mA
+    assert std.f64.abs(index_ohms(1.0) - 4123.3) < 0.1
+    assert std.f64.abs(index_ohms(0.125) - 56036.9) < 0.1
+    // the voice's vactrol comes to the curve's resistance all the way round, and only ever falls
+    let last: f64 = 1.0e12
+    for i in 1..101u64 {
+        let knob = i.to_f64() / 100.0
+        let ohms = 1.0 / index_vactrol(index_grade(knob))
+        assert std.f64.abs(ohms / index_ohms(knob) - 1.0) < 1.0e-12
+        assert ohms < last
+        last = ohms
+    }
+    // the setting measured on the real unit (18 to 20 kilohms, the pitch swung by 0.92 to 0.96)
+    // is where builders report full AM: about a quarter turn
+    let gi = index_vactrol(index_grade(INDEX_TRIMMED))
+    assert 1.0 / gi > 18.0e3 && 1.0 / gi < 20.0e3
+    assert std.f64.abs(am_share(gi) - 0.235) < 1.0e-9
+    assert fm_depth(gi) > 0.92 && fm_depth(gi) < 0.96
+    assert INDEX_TRIMMED > 0.2 && INDEX_TRIMMED < 0.35
+    // as built the knob goes on past it: the pitch is swung by more than itself, and stops
+    assert fm_depth(index_vactrol(index_grade(1.0))) > 2.0
+}
+
+test "INDEX: with the vactrols where the real unit's level put them, the pitch swings as the real unit's did" {
+    // tools/real_modulation.json: 18 to 20 kilohms, and a swing of 0.92 to 0.96 of the pitch
+    let low = fm_depth(1.0 / 20.0e3)
+    let high = fm_depth(1.0 / 18.0e3)
+    assert low > 0.84 && low < 0.96
+    assert high > 0.92 && high < 1.0
+    // and the voice holds that depth: per volt of the wave, a 2.5th of it
+    let b = board(RATE)
+    let proj = spacelab.exco.projector()
+    let v = voice()
+    let k = knobs(110.0 / RATE, 0.0, 0.0, 0.0)
+    k.to_pitch = true
+    k.low = true
+    k.index = std.f64.pow(VACTROL_R1 / 19.0e3, 1.0 / VACTROL_GAMMA) / INDEX_MA
+    let _ = v.tick(b, proj, k, steady(2.5))
+    assert std.f64.abs(v.slow.depth * 2.5 - fm_depth(1.0 / 19.0e3)) < 1.0e-12
 }

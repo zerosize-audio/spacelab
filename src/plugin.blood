@@ -71,6 +71,7 @@ pub struct State {
     still: u64          // frames it has stood still
     heard_hash: u64     // the patch the copy was made of
     tone_amount: u64    // the setting: 0 (off) to 100
+    index_trimmed: u64  // the setting: HELIX's INDEX knob as built (0) or trimmed (1)
     tone_used: u64      // the amount the engine's stage was last aimed with
 }
 
@@ -295,6 +296,7 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     st.offline = 0
     st.bounce = 16
     st.tone_amount = 100
+    st.index_trimmed = 0
     st.tone_used = 0
     st.probe_state = 0
     st.seen_hash = 0
@@ -312,6 +314,7 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     } }
     st.editor.bounce = st.bounce
     st.editor.tone = st.tone_amount
+    st.editor.index = st.index_trimmed
     provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
 
@@ -356,6 +359,7 @@ pub fn plugin_activate(mut st: State, sample_rate: f64, min_frames: u32, max_fra
     // set it: they compare with a perfectly periodic reference).
     let steady = provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_STEADY") != 0 } }
     st.engine.set_wander(if steady { 0.0 } else { spacelab.wander.CENTS })
+    st.engine.set_index_trimmed(st.index_trimmed == 1)
     // loops are solved live, in two steps a tick, unless SPACELAB_LOOPS_LATE is set
     st.loops_live = if provide { std.Unsafe } { provide { Files } { Files.getenv(c"SPACELAB_LOOPS_LATE") != 0 } } { 0 } else { 1 }
     // the patch's tone is matched unless SPACELAB_FLAT is set (the render checks set it)
@@ -882,6 +886,7 @@ pub fn render_set(mut st: State, mode: u32) -> bool {
         provide { std.Unsafe } { provide { Files } { load_settings(mut st) } }
         st.editor.bounce = st.bounce
         st.editor.tone = st.tone_amount
+        st.editor.index = st.index_trimmed
     }
     st.offline = mode
     true
@@ -1241,7 +1246,8 @@ fn put_setting(mut text: [u8; 32], n: u64, key: [u8], v: u64) -> u64 {
 }
 
 /// Read the settings file, if there is one, over the defaults: `bounce=` (2, 4, 8 or 16) and
-/// `tone=` (0 to 100: how much of the tone match, 0 for none).
+/// `tone=` (0 to 100: how much of the tone match, 0 for none) and `index=` (0: HELIX's INDEX knob as
+/// built, 1: trimmed to end at full modulation).
 fn load_settings(mut st: State) needs { std.Unsafe, Files } {
     for which in 0..2 {
         let path: [u8; 1280] = [0; 1280]
@@ -1255,6 +1261,8 @@ fn load_settings(mut st: State) needs { std.Unsafe, Files } {
         if has_bounce { st.bounce = spacelab.bounce.setting(bounce) }
         let (has_tone, tone) = setting_in(text, got, "tone=")
         if has_tone { st.tone_amount = std.num.min(tone, 100) }
+        let (has_index, index) = setting_in(text, got, "index=")
+        if has_index { st.index_trimmed = std.num.min(index, 1) }
         return
     }
 }
@@ -1265,6 +1273,7 @@ fn save_settings(st: State) -> bool needs { std.Unsafe, Files } {
     let text: [u8; 32] = [0; 32]
     let n = put_setting(mut text, 0, "bounce=", st.bounce)
     n = put_setting(mut text, n, "tone=", st.tone_amount)
+    n = put_setting(mut text, n, "index=", st.index_trimmed)
     for which in 0..2 {
         let dir: [u8; 1280] = [0; 1280]
         let path: [u8; 1280] = [0; 1280]
@@ -1466,6 +1475,13 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
                     // 1: how much of the tone match. The patch is heard again with the new amount.
                     st.tone_amount = std.num.min(st.editor.act_v[i].to_u64(), 100)
                     st.editor.tone = st.tone_amount
+                    st.heard_hash = 0
+                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                } else if a == 2 {
+                    // 2: HELIX's INDEX knob as built or trimmed. The patch is heard again.
+                    st.index_trimmed = std.num.min(st.editor.act_v[i].to_u64(), 1)
+                    st.editor.index = st.index_trimmed
+                    st.engine.set_index_trimmed(st.index_trimmed == 1)
                     st.heard_hash = 0
                     provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
                 }

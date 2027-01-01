@@ -7,11 +7,11 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, seen: 0, fresh: 0, level: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, seen: 0, fresh: 0, level: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
-    let s = spacelab.engine.Shared { sr2: 96000.0, fade_left: 0, fade_k: 0.0, centre_slow: 0.0, centre_mean: 0.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], b259: spacelab.b259.board(96000.0), wander: spacelab.wander.law(0.0, 96000.0), bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(),
+    let s = spacelab.engine.Shared { sr2: 96000.0, fade_left: 0, fade_k: 0.0, centre_slow: 0.0, centre_mean: 0.0, index_reach: 1.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], b259: spacelab.b259.board(96000.0), wander: spacelab.wander.law(0.0, 96000.0), bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(),
         cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0, isl: spacelab.engine.no_isles() }
     for i in 0..spacelab.engine.NP { s.params[i] = spacelab.engine.PARAM_DEFAULT[i] }
     s
@@ -423,4 +423,12 @@ test "the settings page's second row sets the tone match: off, half or full" {
     assert ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 1 && ed.act_v[0] == 50.0
     ed.mouse_down(CHOICE_X0 + 5.0, TONE_Y0 + 5.0, s)
     assert ed.tone == 0 && ed.nact == 2 && ed.act_a[1] == 1 && ed.act_v[1] == 0.0
+}
+
+test "the settings page's third row picks HELIX's INDEX knob as built or trimmed" {
+    assert index_choice(CHOICE_X0 + 5.0, INDEX_Y0 + 5.0) == 0
+    assert index_choice(CHOICE_X0 + INDEX_W + 5.0, INDEX_Y0 + 5.0) == 1
+    assert index_choice(CHOICE_X0 + 2.0 * INDEX_W + 5.0, INDEX_Y0 + 5.0) == 999
+    assert index_choice(CHOICE_X0 + 5.0, TONE_Y0 + 5.0) == 999
+    assert INDEX_Y1 < PAGE_Y1 - 30.0
 }

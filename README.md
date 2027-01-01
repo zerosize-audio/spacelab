@@ -87,6 +87,20 @@ loudness. Bands in which the patch has almost nothing are left alone. An offline
 this before its first sample. TONE MATCH on the settings page sets how much: off, half or full
 (`tone=` in the settings file, 0 to 100). The code is `src/tone.blood`.
 
+## HELIX's INDEX knob
+
+One knob sets how far HELIX's modulation oscillator reaches the pitch, the amplitude and the
+timbre, through a pair of vactrols. Their resistance follows the curve published for the vactrol
+of the 292 gate (Parker and D'Angelo, DAFx-13), with the LED current in step with the knob. One
+setting of a real 259 was measured from a recording: the pitch swung by 0.92 to 0.96 of itself
+with the amplitude just reaching its null, at 18 to 20 kilohms. On that curve it falls 0.28 of
+the way round, where builders report full amplitude modulation on many units. Past it the
+amplitude modulation turns into ring modulation and the pitch stops for part of each cycle, as
+the circuit does. HELIX INDEX on the settings page chooses AS BUILT or TRIMMED, a unit adjusted
+so that the knob ends at full modulation (`index=` in the settings file, 0 or 1). The measured
+numbers are in `tools/real_modulation.json`; `tools/b259_index_fit.py` holds the model to them.
+That the pitch's depth follows the vactrols past the measured setting is an assumption.
+
 ## What works and what does not
 
 **Works, and is tested in CI**
