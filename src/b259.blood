@@ -75,6 +75,8 @@ pub const INDEX_MA: f64 = 8.0
 /// wave. On the real unit (259_Amp_n_Pitch_Mod, a slow falling saw into pitch and amplitude) the
 /// jump in level at the saw's reset carries 7 to 20 dB less above 800 Hz than an instant one.
 pub const AM_LAG_S: f64 = 0.0003                 // [M] fitted to that clip's spectrum
+/// The servo's light going out is as slow as its cell lets go. Trial value.
+pub const AM_RELEASE_S: f64 = 0.005               // [C]
 pub const VACTROL_UP_S: f64 = 0.003
 pub const VACTROL_DOWN_S: f64 = 0.035
 /// [C] The corner, Hz, of the modulation oscillator's AC coupling into the pitch in HIGH and TRACK.
