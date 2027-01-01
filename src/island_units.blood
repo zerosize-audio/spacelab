@@ -123,19 +123,35 @@ pub fn gate_par(v: Voice, s: Shared, c: u64) -> GatePar {
     clamp01(p.level + cv / 10.0) * (if p.vel_jack { clamp01(vel / 10.0) } else { p.vel })
 }
 
-/// The filter's angle a tick at level `g`: eleven octaves from 20 Hz along the three-quarter
-/// power of the level, as `gate_open` has it.
-@inline pub fn gate_angle(g: f64, sr2: f64) -> f64 {
-    let root = std.f64.sqrt(std.f64.max(g, 0.0))
-    TAU * std.f64.min(20.0 * spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)), 0.45 * sr2) / sr2
+/// Where the published circuit's level starts to fall: in COMBINATION its gain at DC is
+/// Ra / (Ra + 2 Rf) and its pole sits at 7.5e7 / Rf hertz, so the gain is hz / (hz + 30) for a
+/// pole at `hz`. (Parker and D'Angelo, DAFx-13; D'Angelo's buchla_lp_gate.m, MIT.)
+pub const GATE_FADE_HZ: f64 = 30.0               // [P]
+
+/// The gate's pole at level `g`, hertz: eleven octaves from 20 Hz along the three-quarter power
+/// of the level, less what brings it to nothing at level 0, so that a shut gate is shut.
+@inline pub fn gate_hz(g: f64) -> f64 {
+    let lv = std.f64.clamp(g, 0.0, 1.0)
+    let root = std.f64.sqrt(lv)
+    std.f64.max(20.0 * (spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)) - (1.0 - lv)), 0.0)
 }
+
+/// COMBINATION's loudness at level `g`: the tone goes first and the level only at the bottom,
+/// as in the circuit. (It was the level itself: a closing gate grew quiet while still bright.)
+@inline pub fn gate_loudness(g: f64) -> f64 {
+    let hz = gate_hz(g)
+    hz / (hz + GATE_FADE_HZ)
+}
+
+/// The filter's angle a tick at level `g`.
+@inline pub fn gate_angle(g: f64, sr2: f64) -> f64 { TAU * std.f64.min(gate_hz(g), 0.45 * sr2) / sr2 }
 
 /// A gate's output, volts, from its state at `x[at..]`.
 pub fn gate_output(c: spacelab.exco.Circuit, p: GatePar, x: [f64; 32], at: u64) -> f64 {
     if p.mode == 0 { return x[at + 3] }
     let last = x[at + gate_poles(p.mode).to_u64() - 1]
     let lp = 20.0 * c.output_ceiling * spacelab.exco.tanh(last / c.output_ceiling)
-    if p.mode == 1 { lp * x[at + 2] } else { lp }
+    if p.mode == 1 { lp * gate_loudness(x[at + 2]) } else { lp }
 }
 
 /// The slopes of a gate's four states, for `xin` volts at its input.
