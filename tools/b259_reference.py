@@ -150,11 +150,13 @@ def index_share(index):
     return m2 / (rh + m2) * 22e3 / (rh + 22e3)
 
 
+INDEX_FULL_SHARE = 0.235   # [C] the share with the knob at its end: the one measured setting, taken for full modulation
+
+
 def index_grade(knob):
-    """The INDEX knob's grading [C]: the LED current, 0..1 of 8 mA, at which the share is its full value times knob ** 0.9."""
+    """The INDEX knob's grading [C]: the LED current, 0..1 of 8 mA, at which the share is INDEX_FULL_SHARE * knob ** 0.9."""
     if knob <= 0: return 0.0
-    if knob >= 1: return 1.0
-    share = index_share(1.0) * knob ** 0.9; r = 0.5 * (np.sqrt(5 + 4 / share) - 3)
+    share = INDEX_FULL_SHARE * min(knob, 1.0) ** 0.9; r = 0.5 * (np.sqrt(5 + 4 / share) - 3)
     return float((VACTROL_R1 / (22e3 * r)) ** (1 / VACTROL_GAMMA) / 8.0)
 
 

@@ -158,11 +158,13 @@ test "accept: with index = -2 the phase stands still and never runs backwards" {
     let proj = spacelab.exco.projector()
     let v = voice()
     v.reset(0.3)
-    // LOW passes the modulator's DC: at 0 V, with the knob where the depth is 2, index = 2 * (0 - 2.5) / 2.5 = -2
+    // LOW passes the modulator's DC: at 0 V, with the LED where the depth is 2, index = 2 * (0 - 2.5) / 2.5 = -2.
+    // The panel's knob stops short of this (INDEX_FULL_SHARE); the voice is driven past it here.
     let k = knobs(440.0 / RATE, 0.6, 0.0, 0.0)
     k.to_pitch = true
     k.low = true
-    k.index = index_grade(std.f64.pow(2.0 / (FM_INDEX * SHARE_FULL), 1.0 / INDEX_TAPER))
+    let r = 0.5 * (std.f64.sqrt(5.0 + 4.0 * FM_INDEX / 2.0) - 3.0)    // am_share = 2 / FM_INDEX, the vactrol over 22k
+    k.index = std.f64.pow(VACTROL_R1 / (22.0e3 * r), 1.0 / VACTROL_GAMMA) / INDEX_MA
     for n in 0..2000u64 {
         let _ = v.tick(b, proj, k, steady(0.0))
         assert v.st.phi == 0.3
@@ -673,14 +675,17 @@ test "a tick with the loop closed does not allocate" {
 
 test "INDEX: the knob's grading gives the share it is cut for, end to end" {
     assert index_grade(0.0) == 0.0
-    assert index_grade(1.0) == 1.0
     assert std.f64.abs(am_share(index_vactrol(1.0)) - SHARE_FULL) < 1.0e-15
+    // the knob's end is full modulation: the pitch swings by just under itself and never stops
+    assert std.f64.abs(fm_depth(index_vactrol(index_grade(1.0))) - FM_INDEX * INDEX_FULL_SHARE) < 1.0e-12
+    assert fm_depth(index_vactrol(index_grade(1.0))) < 1.0
+    assert index_grade(1.5) == index_grade(1.0)
     let last: f64 = 0.0
-    for i in 1..100u64 {
+    for i in 1..101u64 {
         let knob = i.to_f64() / 100.0
         let led = index_grade(knob)
         assert led > last && led < 1.0
-        assert std.f64.abs(am_share(index_vactrol(led)) - SHARE_FULL * std.f64.pow(knob, INDEX_TAPER)) < 1.0e-12
+        assert std.f64.abs(am_share(index_vactrol(led)) - INDEX_FULL_SHARE * std.f64.pow(knob, INDEX_TAPER)) < 1.0e-12
         last = led
     }
 }

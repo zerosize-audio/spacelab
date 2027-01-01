@@ -79,6 +79,11 @@ pub const FM_COUPLING_HZ: f64 = 20.0
 /// to this power. The knob's own law is not on the drawings; this one keeps the pitch depth's
 /// grading and spreads AM and TO TIMBRE over the whole travel.
 pub const INDEX_TAPER: f64 = 0.9
+/// [C] The share the index vactrols pass with the INDEX knob at its end. The one setting measured
+/// on the real unit (tools/real_modulation.json) had the pitch swinging by 0.92 to 0.96 of itself
+/// and the AM just reaching its null, at a share of 0.22 to 0.24: full modulation of both. Taking
+/// that for the knob's end is an assumption; nothing in the recordings shows the unit going past it.
+pub const INDEX_FULL_SHARE: f64 = 0.235
 
 // ---------------------------------------------------------------------------------------------
 // [D] and [P]: the circuit.
@@ -216,11 +221,10 @@ pub struct Core {
 pub const SHARE_FULL: f64 = 0.9854995877425244
 
 /// The INDEX knob's grading [C]: the LED current, 0 to 1 of `INDEX_MA`, for a knob at 0 to 1, such
-/// that `am_share` comes to `SHARE_FULL` times the knob to the power `INDEX_TAPER`.
+/// that `am_share` comes to `INDEX_FULL_SHARE` times the knob to the power `INDEX_TAPER`.
 pub fn index_grade(knob: f64) -> f64 {
     if knob <= 0.0 { return 0.0 }
-    if knob >= 1.0 { return 1.0 }
-    let share = SHARE_FULL * std.f64.pow(knob, INDEX_TAPER)
+    let share = INDEX_FULL_SHARE * std.f64.pow(std.f64.min(knob, 1.0), INDEX_TAPER)
     // am_share = 1 / (r^2 + 3 r + 1) with r the vactrol over 22k
     let r = 0.5 * (std.f64.sqrt(5.0 + 4.0 / share) - 3.0)
     std.f64.pow(VACTROL_R1 / (22.0e3 * r), 1.0 / VACTROL_GAMMA) / INDEX_MA
