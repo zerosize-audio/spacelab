@@ -39,6 +39,16 @@ namespace spacelab.b259
 /// negative.
 pub const HELIX_STOPS_AT_ZERO: bool = true
 
+/// How wide the bend is where the frequency comes to rest, as a share of the pitch: a current
+/// source does not cut off at a corner. Trial value.
+pub const STOP_KNEE: f64 = 0.05                  // [C]
+
+/// `max(r, 0)` with its corner rounded: nothing below -STOP_KNEE, `r` above STOP_KNEE, and a
+/// parabola that joins them with no corner between.
+@inline pub fn eased(r: f64) -> f64 {
+    if r >= STOP_KNEE { r } else if r <= -STOP_KNEE { 0.0 } else { (r + STOP_KNEE) * (r + STOP_KNEE) / (4.0 * STOP_KNEE) }
+}
+
 /// Runge-Kutta steps in a tick with no event in it.
 pub const STEPS: u64 = 4
 
@@ -289,7 +299,7 @@ pub fn eval(b: Board, k: Slow, st: State, rg: Regime, f: Feed, full: bool) -> Ev
     let jdc_r = b.kfm * (f.jack - st.jdc)
     let idc_r = if k.low { 0.0 } else { b.kfm * (f.index - st.idc) }
     let r = 1.0 + f.jack - st.jdc + (if k.low { f.index } else { f.index - st.idc })
-    let speed = if HELIX_STOPS_AT_ZERO { if rg.run { f.w * std.f64.max(r, 0.0) } else { 0.0 } } else { f.w * r }
+    let speed = if HELIX_STOPS_AT_ZERO { f.w * eased(r) } else { f.w * r }
 
     // the core and the sine
     let rising = rg.seg == 0 || rg.seg == 3

@@ -170,7 +170,7 @@ fn reg2(b: Board, k0: Slow, r0: Regime, k1: Slow, r1: Regime) -> Reg2 {
     let jdc_r = kfm * (f.jack - st.jdc)
     let idc_r = kfm * (f.index - st.idc) * g.coupled
     let r = one + f.jack - st.jdc + (f.index - st.idc * g.coupled)
-    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.max(r, zero) * g.run } else { f.w * r }
+    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.from_array([eased(std.simd.f64x2.lane(r, 0)), eased(std.simd.f64x2.lane(r, 1))]) } else { f.w * r }
     let tri = std.simd.f64x2.clamp(g.rise + (st.phi - g.base) * g.slope, -1.0, 1.0)
     let p = unit2(tri)
     let p2 = p * p
@@ -205,7 +205,7 @@ fn eval2(b: Board, g: Reg2, st: State2, f: Feed2) -> Eval2 {
     let jdc_r = kfm * (f.jack - st.jdc)
     let idc_r = kfm * (f.index - st.idc) * g.coupled
     let r = one + f.jack - st.jdc + (f.index - st.idc * g.coupled)
-    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.max(r, zero) * g.run } else { f.w * r }
+    let speed = if HELIX_STOPS_AT_ZERO { f.w * std.simd.f64x2.from_array([eased(std.simd.f64x2.lane(r, 0)), eased(std.simd.f64x2.lane(r, 1))]) } else { f.w * r }
     // the core and the sine
     let tri_raw = g.rise + (st.phi - g.base) * g.slope
     let tri = std.simd.f64x2.clamp(tri_raw, -1.0, 1.0)
