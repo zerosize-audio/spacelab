@@ -1,6 +1,6 @@
 Package {
     name: "spacelab"
-    version: "0.1.20"
+    version: "0.1.22"
     src: "src"
     caps: []
     test_caps: [.Fs]

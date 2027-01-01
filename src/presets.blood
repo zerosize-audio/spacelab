@@ -224,12 +224,21 @@ fn Engine.p_fold(mut e: Engine, slot: u64, pitch: f64, timbre: f64, amount: f64,
     e.keep(slot)
 }
 
+/// INDEX for the modulation oscillator at audio rates, from how hard a preset means to drive it,
+/// 0 to 1. As built the knob is deep very early there (past full amplitude modulation from 0.19,
+/// the pitch swinging by more than half), so the presets sit between 0.05 and 0.22: half-way is
+/// 0.15, where the pitch swings by a third.
+fn voiced_index(drive: f64) -> f64 {
+    if drive <= 0.0 { return 0.0 }
+    0.05 + 0.17 * std.f64.pow(std.f64.min(drive, 1.0), 0.7)
+}
+
 /// Frequency modulation: the modulation oscillator tracks the note at a ratio and bends the pitch.
 fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, timbre: f64, to_amp: bool, env_index: bool) {
     e.blank_slate()
     e.shared.params[S_HELIX_RANGE] = 2.0
     e.shared.params[K_HELIX_MOD_PITCH] = ratio
-    e.shared.params[K_HELIX_INDEX] = index
+    e.shared.params[K_HELIX_INDEX] = voiced_index(index)
     e.shared.params[B_HELIX_TO_PITCH] = 1.0
     e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
     e.shared.params[B_HELIX_TO_AMP] = if to_amp { 1.0 } else { 0.0 }
@@ -239,7 +248,7 @@ fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, tim
     if env_index {
         // The envelope also sets how deep the modulation goes, so the tone darkens as it fades.
         let _ = e.connect(O_ARC_OUT_A, I_HELIX_INDEX_CV)
-        e.shared.params[K_HELIX_INDEX_AMT] = 0.8
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.575    // the envelope's ten volts add 0.15
         e.shared.params[K_HELIX_INDEX] = 0.05
     }
     e.keep(slot)
@@ -412,7 +421,7 @@ fn Engine.p_walk(mut e: Engine, slot: u64, pitch: f64, range: f64, attack: f64, 
     if bell {
         e.shared.params[S_HELIX_RANGE] = 2.0
         e.shared.params[K_HELIX_MOD_PITCH] = 0.71
-        e.shared.params[K_HELIX_INDEX] = 0.25
+        e.shared.params[K_HELIX_INDEX] = voiced_index(0.25)
         e.shared.params[B_HELIX_TO_PITCH] = 1.0
         e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
     }
@@ -546,11 +555,11 @@ fn Engine.add_breath(mut e: Engine, attack: f64, decay: f64, to: u64, pan: bool)
 fn Engine.add_fm(mut e: Engine, ratio: f64, index: f64, wander: bool) {
     e.shared.params[S_HELIX_RANGE] = 2.0
     e.shared.params[K_HELIX_MOD_PITCH] = ratio
-    e.shared.params[K_HELIX_INDEX] = index
+    e.shared.params[K_HELIX_INDEX] = voiced_index(index)
     e.shared.params[B_HELIX_TO_PITCH] = 1.0
     if wander {
         let _ = e.connect(O_FLUX_MIX_B, I_HELIX_INDEX_CV)
-        e.shared.params[K_HELIX_INDEX_AMT] = 0.7
+        e.shared.params[K_HELIX_INDEX_AMT] = 0.55
     }
 }
 
@@ -973,7 +982,7 @@ fn Engine.factory_dense(mut e: Engine) {
     e.shared.params[K_HELIX_MOD_PITCH] = 0.8
     e.shared.params[S_HELIX_SYNC] = 2.0
     e.shared.params[K_HELIX_SHAPE] = 0.7
-    e.shared.params[K_HELIX_INDEX] = 0.5
+    e.shared.params[K_HELIX_INDEX] = voiced_index(0.5)
     e.shared.params[B_HELIX_TO_TIMBRE] = 1.0
     let _ = e.connect(O_ARC_OUT_A, I_HELIX_MOD_CV)
     e.shared.params[K_HELIX_MOD_CV_AMT] = 0.8

@@ -144,7 +144,8 @@ pub struct Board {
     kfm: f64
     up: f64                 // a vactrol's LED per tick, rising and falling
     down: f64
-    kam: f64                // how far the balanced modulator's servo closes on the wave in a tick
+    kam: f64                // how far the balanced modulator's servo closes on the wave in a tick, its light rising
+    kam_off: f64            // and falling
     index_full: f64         // the index vactrol's conductance at full INDEX
     odd: [f64; 20]          // 1 / (2 d + 1)
     grid: [f64; 320]        // `antiderivatives` at the ends of the steps of a tick with no event
@@ -186,11 +187,12 @@ pub fn Board.set_rate(mut b: Board, rate: f64) {
     b.up = 1.0 - std.f64.exp(-1.0 / (VACTROL_UP_S * rate))
     b.down = 1.0 - std.f64.exp(-1.0 / (VACTROL_DOWN_S * rate))
     b.kam = if AM_LAG_S > 0.0 { 1.0 - std.f64.exp(-1.0 / (AM_LAG_S * rate)) } else { 1.0 }
+    b.kam_off = if AM_RELEASE_S > 0.0 { 1.0 - std.f64.exp(-1.0 / (AM_RELEASE_S * rate)) } else { 1.0 }
 }
 
 pub fn board(rate: f64) -> Board {
     let b = Board { dz: dead_zone(), edge: [0.0; 12], piece: [0.0; 13], lift: [0.0; 13], rate: rate,
-        ka: 0.0, kf: 0.0, kc: 0.0, kfm: 0.0, up: 0.0, down: 0.0, kam: 1.0,
+        ka: 0.0, kf: 0.0, kc: 0.0, kfm: 0.0, up: 0.0, down: 0.0, kam: 1.0, kam_off: 1.0,
         index_full: vactrol(INDEX_MA), odd: [0.0; 20], grid: [0.0; 320] }
     b.set_rate(rate)
     b.edge[0] = -RAIL
@@ -749,7 +751,8 @@ pub fn Voice.begin(mut v: Voice, b: Board, k: Knobs, wave_start: f64, wave_end: 
         v.live = true
     } else {
         // the servo closes on the wave: a jump in the wave reaches the amplitude over AM_LAG_S
-        v.am_m = v.am_m + (wave_end - v.am_m) * b.kam
+        // a rising wave is the servo's light coming on, which is quick; going out it is as slow as the cell
+        v.am_m = v.am_m + (wave_end - v.am_m) * (if wave_end > v.am_m { b.kam } else { b.kam_off })
         j1.ma = v.am_m
         v.led_index = led(v.led_index, led_index, b.up, b.down)
         v.led_fold = led(v.led_fold, ORDER_MA * (1.0 - order), b.up, b.down)
