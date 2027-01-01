@@ -167,13 +167,14 @@ fn Engine.roll_helix(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
         p[S_HELIX_RANGE] = if r.level >= 3 && r.chance(0.2) { 1.0 } else { 2.0 }
         p[K_HELIX_MOD_PITCH] = r.ratio()
         p[K_HELIX_MOD_FINE] = if r.chance(0.5) { 0.5 } else { r.range(0.46, 0.54) }
-        // At audio rates the knob is deep very early: as built, 0.1 swings the pitch by a sixth and the
-        // level by a fifth, 0.15 by a third and a half, and from 0.19 the amplitude modulation is
-        // past full (its gain changes sign) with the pitch swinging by more than half. A player
-        // stays under 0.15 and goes just past full now and then.
+        // Full modulation is about a quarter of the way round. A player mostly stays under it; past
+        // it the AM turns into ring modulation. (With the servo's slow release and half the pitch
+        // swing at audio rates, this range was preferred by ear to a lower one.)
+        let full = spacelab.b259.INDEX_TRIMMED
         let top = 0.8 * r.reach()
+        let under = std.f64.min(std.f64.max(top, 0.14), full)
         let u = r.unit()
-        p[K_HELIX_INDEX] = if top <= 0.15 || u < 0.85 { 0.05 + (std.f64.min(std.f64.max(top, 0.1), 0.15) - 0.05) * (if top <= 0.15 { u } else { u / 0.85 }) } else { 0.15 + (std.f64.min(top, 0.22) - 0.15) * (u - 0.85) / 0.15 }
+        p[K_HELIX_INDEX] = if top <= full { 0.1 + (under - 0.1) * u } else if u < 0.85 { 0.1 + (under - 0.1) * u / 0.85 } else { full + (top - full) * (u - 0.85) / 0.15 }
         p[B_HELIX_TO_PITCH] = yes(r.chance(0.85))
         p[B_HELIX_TO_TIMBRE] = yes(p[B_HELIX_TO_PITCH] < 0.5 || r.chance(0.3))
         p[B_HELIX_TO_AMP] = yes(r.level >= 3 && r.chance(0.25))
