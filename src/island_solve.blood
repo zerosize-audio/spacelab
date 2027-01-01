@@ -70,6 +70,8 @@ struct Work {
     ext0: [f64; 33]         // what arrives from outside at the tick's start and at its end
     ext1: [f64; 33]
     k40: f64
+    am0: f64                // the balanced modulator's servo at the tick's start and at its end
+    am1: f64
     pr: PrismPar
     gate: [GatePar; 4]
     fx: [FluxPar; 2]
@@ -140,7 +142,7 @@ fn Work.helix_jacks(wk: Work, jv: [f64; 33], jr: [f64; 33], t: f64) -> spacelab.
     let mr = if wk.tb > wk.ta { (wk.mb - wk.ma) / (wk.tb - wk.ta) } else { 0.0 }
     let sym = wk.sk + jv[2] / 10.0
     spacelab.b259.Jacks { w: wk.w0 + (wk.w1 - wk.w0) * t, t: wk.tk + wk.tg * jv[1], s: clamp01(sym), fm: wk.fa * jv[0], m: wk.ma + mr * (t - wk.ta),
-        tr: wk.tg * jr[1], sr: if sym > 0.0 && sym < 1.0 { jr[2] / 10.0 } else { 0.0 }, fmr: wk.fa * jr[0], mr: mr }
+        tr: wk.tg * jr[1], sr: if sym > 0.0 && sym < 1.0 { jr[2] / 10.0 } else { 0.0 }, fmr: wk.fa * jr[0], mr: mr, ma: wk.am0 + (wk.am1 - wk.am0) * t, mar: wk.am1 - wk.am0 }
 }
 
 /// `outputs(state)`: every group's output *now*, in volts at its jack. An output depends on the
@@ -406,7 +408,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         pr: prism_par(v, s, pd, v.isle.m_prism), gate: [gate_par(v, s, 0), gate_par(v, s, 1), gate_par(v, s, 2), gate_par(v, s, 3)],
         fx: [flux_par(s, 0), flux_par(s, 1)], fx_own: [true; 2], fx_x0: [0.0; 2], fx_x1: [0.0; 2], fx_fixed: [false; 2], fx_c0: [0.0; 6], fx_c1: [0.0; 6],
         ring: ring_par(s), slow: v.hx.slow, w0: 0.0, w1: 0.0, tk: s.params[K_HELIX_TIMBRE], tg: bip(s.params[K_HELIX_TIMBRE_AMT]) / 10.0,
-        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am: false, sine: s.isl.comp[1] != 0 || s.isl.heard[1] == 1, still: false, feed: spacelab.b259.feed(v.hx.slow, v.hx.last), ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
+        sk: s.params[K_HELIX_SYMMETRY], fa: s.params[K_HELIX_MAIN_FM_AMT], am0: 0.0, am1: 0.0, am: false, sine: s.isl.comp[1] != 0 || s.isl.heard[1] == 1, still: false, feed: spacelab.b259.feed(v.hx.slow, v.hx.last), ta: 0.0, tb: 1.0, ma: 0.0, mb: 0.0 }
     // what arrives from outside: every cable into a unit jack that is not inner
     for m in 0..5u64 {
         if s.isl.member[m] == 0 { continue }
@@ -473,7 +475,10 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
         k.fm = wk.fa * wk.ext0[0]
         let was_live = v.hx.live
         let w_was = v.hx.last.w
+        let am_was = v.hx.am_m
         let _ = v.hx.begin(s.b259, k, wave.start, wave.end)
+        wk.am1 = v.hx.am_m
+        wk.am0 = if was_live { am_was } else { wk.am1 }
         wk.slow = v.hx.slow
         wk.w1 = k.w
         wk.w0 = if was_live { w_was } else { k.w }

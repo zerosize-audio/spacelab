@@ -8,7 +8,7 @@ const RATE: f64 = 96000.0
 
 fn swing(hz: f64, tick: u64) -> f64 { 0.5 + 0.35 * std.f64.sin(2.0 * std.f64.PI * hz * tick.to_f64() / RATE) }
 
-fn jacks(w: f64, t: f64, s: f64, m: f64) -> Jacks { Jacks { w: w, t: t, s: s, fm: 0.0, m: m, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0 } }
+fn jacks(w: f64, t: f64, s: f64, m: f64) -> Jacks { Jacks { w: w, t: t, s: s, fm: 0.0, m: m, tr: 0.0, sr: 0.0, fmr: 0.0, mr: 0.0, ma: m, mar: 0.0 } }
 
 /// The amplitude of harmonic `h` of `f0` as the reference measures it: a Hann window over the
 /// 38400 ticks from a tenth of a second after the start.
@@ -354,13 +354,13 @@ test "the slopes the voice works with are those of its outputs and corners" {
         let seg = i % 4
         let phi = if seg == 0 { 0.11 } else if seg == 1 { 0.37 } else if seg == 2 { 0.61 } else { 0.88 }
         let st = State { phi: phi + 0.002 * i.to_f64(), u: 0.11 * i.to_f64() - 2.0, q: 0.7, dc: -0.2, z: 0.4, jdc: 0.03, idc: -0.05 }
-        let j = Jacks { w: 0.011, t: 0.3 + 0.015 * i.to_f64(), s: 0.02 * i.to_f64(), fm: 0.8, m: 1.0 + 0.09 * i.to_f64(), tr: 0.02, sr: -0.013, fmr: 0.4, mr: 0.31 }
+        let j = Jacks { w: 0.011, t: 0.3 + 0.015 * i.to_f64(), s: 0.02 * i.to_f64(), fm: 0.8, m: 1.0 + 0.09 * i.to_f64(), tr: 0.02, sr: -0.013, fmr: 0.4, mr: 0.31, ma: 1.0 + 0.09 * i.to_f64(), mar: 0.31 }
         let rg = locate(b, k, st, j)
         let e = eval(b, k, st, rg, feed(k, j), true)
         // a little way along the path, both ways, on the same side of every corner
         let h: f64 = 1.0e-6
-        let fore = Jacks { w: j.w, t: j.t + h * j.tr, s: j.s + h * j.sr, fm: j.fm + h * j.fmr, m: j.m + h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr }
-        let back = Jacks { w: j.w, t: j.t - h * j.tr, s: j.s - h * j.sr, fm: j.fm - h * j.fmr, m: j.m - h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr }
+        let fore = Jacks { w: j.w, t: j.t + h * j.tr, s: j.s + h * j.sr, fm: j.fm + h * j.fmr, m: j.m + h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr, ma: j.m + h * j.mr, mar: j.mr }
+        let back = Jacks { w: j.w, t: j.t - h * j.tr, s: j.s - h * j.sr, fm: j.fm - h * j.fmr, m: j.m - h * j.mr, tr: j.tr, sr: j.sr, fmr: j.fmr, mr: j.mr, ma: j.m - h * j.mr, mar: j.mr }
         let a = eval(b, k, step_to(st, e.rate, h), rg, feed(k, fore), false)
         let c = eval(b, k, step_to(st, e.rate, -h), rg, feed(k, back), false)
         worst = std.f64.max(worst, std.f64.abs((a.fin - c.fin) / (2.0 * h) - e.fin_r) / (1.0 + std.f64.abs(e.fin_r)))
