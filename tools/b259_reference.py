@@ -150,14 +150,19 @@ def index_share(index):
     return m2 / (rh + m2) * 22e3 / (rh + 22e3)
 
 
-INDEX_FULL_SHARE = 0.235   # [C] the share with the knob at its end: the one measured setting, taken for full modulation
+INDEX_A, INDEX_POWER, INDEX_OHMS = 3.464, 1.4, 1136.212   # [P] the vactrol curve of Parker and D'Angelo's gate model: ohms = A / amperes ** POWER + OHMS
+INDEX_TRIMMED = 0.2830592925839673                       # the knob where that curve gives the measured setting: full AM, share 0.235
+
+
+def index_ohms(knob):
+    """The index vactrols' resistance with the INDEX knob at 0..1: LED current the knob's share of 8 mA [C], the published curve [P]."""
+    return INDEX_A / (8e-3 * min(max(knob, 1e-6), 1.0)) ** INDEX_POWER + INDEX_OHMS
 
 
 def index_grade(knob):
-    """The INDEX knob's grading [C]: the LED current, 0..1 of 8 mA, at which the share is INDEX_FULL_SHARE * knob ** 0.9."""
+    """The INDEX knob as the voice takes it: the LED current, 0..1 of 8 mA, at which the voice's own vactrol law has that resistance."""
     if knob <= 0: return 0.0
-    share = INDEX_FULL_SHARE * min(knob, 1.0) ** 0.9; r = 0.5 * (np.sqrt(5 + 4 / share) - 3)
-    return float((VACTROL_R1 / (22e3 * r)) ** (1 / VACTROL_GAMMA) / 8.0)
+    return float((VACTROL_R1 / index_ohms(knob)) ** (1 / VACTROL_GAMMA) / 8.0)
 
 
 def fm_depth(index):

@@ -91,6 +91,7 @@ pub struct Shared {
     fade_k: f64             // what is left of an offset after a tick: gone in a few milliseconds
     centre_slow: f64        // the pitch-centre trackers' steps: 30 Hz and 2 Hz corners
     centre_mean: f64
+    index_reach: f64        // how far HELIX's INDEX knob reaches: 1 as built, b259.INDEX_TRIMMED on a trimmed unit
     gate_up: f64            // APERTURE's attack and release steps at that rate (1 ms and 30 ms)
     gate_down: f64
     params: [f64; 204]
@@ -224,6 +225,7 @@ pub fn Engine.init(mut e: Engine, sr: f64) {
     e.nglide = 0
     e.shared.centre_slow = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 30.0 / (2.0 * sr))
     e.shared.centre_mean = 1.0 - spacelab.dsp.exp(-2.0 * std.f64.PI * 2.0 / (2.0 * sr))
+    e.shared.index_reach = 1.0
     e.shared.gate_down = 1.0 - spacelab.dsp.exp(-1.0 / (0.030 * 2.0 * sr))
     e.counter = 0
     e.rotate = 0
@@ -430,6 +432,12 @@ pub fn Engine.set_loop_steps(mut e: Engine, steps: u64) { e.shared.isl.steps = s
 
 /// How far the principal oscillators' pitch moves by itself, cents rms: 0 for none, which is
 /// how an engine starts; `spacelab.wander.CENTS` is the real unit's.
+/// HELIX's INDEX knob as built (full AM about a quarter of the way round, and on past it), or as
+/// on a unit trimmed so that full AM is the knob's end.
+pub fn Engine.set_index_trimmed(mut e: Engine, trimmed: bool) {
+    e.shared.index_reach = if trimmed { spacelab.b259.INDEX_TRIMMED } else { 1.0 }
+}
+
 pub fn Engine.set_wander(mut e: Engine, cents: f64) {
     e.shared.wander = spacelab.wander.law(cents, e.shared.sr2)
 }
@@ -1353,7 +1361,7 @@ fn helix_drive(mut v: Voice, s: Shared) -> HelixDrive {
         clamp01(s.params[K_HELIX_SYMMETRY] + v.inp[I_HELIX_SYM_CV] / 10.0),
         clamp01(s.params[K_HELIX_HIGH_ORDER] + v.inp[I_HELIX_ORDER_CV] / 10.0))
     // the knob is graded (b259.index_grade); the voice takes the LED current
-    k.index = spacelab.b259.index_grade(index)
+    k.index = spacelab.b259.index_grade(index * s.index_reach)
     k.fm = if s.patched[I_HELIX_MAIN_FM] > 0 { s.params[K_HELIX_MAIN_FM_AMT] * v.inp[I_HELIX_MAIN_FM] } else { 0.0 }
     k.to_pitch = s.params[B_HELIX_TO_PITCH] > 0.5
     k.to_timbre = s.params[B_HELIX_TO_TIMBRE] > 0.5

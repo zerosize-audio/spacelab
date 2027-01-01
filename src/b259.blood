@@ -75,15 +75,18 @@ pub const VACTROL_UP_S: f64 = 0.003
 pub const VACTROL_DOWN_S: f64 = 0.035
 /// [C] The corner, Hz, of the modulation oscillator's AC coupling into the pitch in HIGH and TRACK.
 pub const FM_COUPLING_HZ: f64 = 20.0
-/// [C] How the INDEX knob is graded: the share its vactrols pass (`am_share`) rises as the knob
-/// to this power. The knob's own law is not on the drawings; this one keeps the pitch depth's
-/// grading and spreads AM and TO TIMBRE over the whole travel.
-pub const INDEX_TAPER: f64 = 0.9
-/// [C] The share the index vactrols pass with the INDEX knob at its end. The one setting measured
-/// on the real unit (tools/real_modulation.json) had the pitch swinging by 0.92 to 0.96 of itself
-/// and the AM just reaching its null, at a share of 0.22 to 0.24: full modulation of both. Taking
-/// that for the knob's end is an assumption; nothing in the recordings shows the unit going past it.
-pub const INDEX_FULL_SHARE: f64 = 0.235
+/// [P] The index vactrols' resistance over their LED current, amperes: `INDEX_A / I^INDEX_POWER +
+/// INDEX_OHMS`. The curve Parker and D'Angelo fitted for the vactrol of the 292's gate ("A digital
+/// model of the Buchla lowpass-gate", DAFx-13, and D'Angelo's buchla_lp_gate.m). That the 259's
+/// index vactrols are the same part is assumed.
+pub const INDEX_A: f64 = 3.464
+pub const INDEX_POWER: f64 = 1.4
+pub const INDEX_OHMS: f64 = 1136.212
+/// The knob position at which that curve gives the one setting measured on the real unit
+/// (tools/real_modulation.json): the pitch swinging by 0.92 to 0.96 of itself, the AM just at its
+/// null, vactrols at 18 to 20 kilohms. About a quarter of the way round, where builders report
+/// full AM on many units. A unit trimmed so that full AM is the knob's end stops here.
+pub const INDEX_TRIMMED: f64 = 0.2830592925839673
 
 // ---------------------------------------------------------------------------------------------
 // [D] and [P]: the circuit.
@@ -220,14 +223,18 @@ pub struct Core {
 /// The share of `am_share` at full LED current.
 pub const SHARE_FULL: f64 = 0.9854995877425244
 
-/// The INDEX knob's grading [C]: the LED current, 0 to 1 of `INDEX_MA`, for a knob at 0 to 1, such
-/// that `am_share` comes to `INDEX_FULL_SHARE` times the knob to the power `INDEX_TAPER`.
+/// The index vactrols' resistance, ohms, with the INDEX knob at 0 to 1: the LED current is the
+/// knob's share of `INDEX_MA` [C], the resistance follows the published curve [P].
+pub fn index_ohms(knob: f64) -> f64 {
+    let amps = 1.0e-3 * INDEX_MA * std.f64.clamp(knob, 1.0e-6, 1.0)
+    INDEX_A / std.f64.pow(amps, INDEX_POWER) + INDEX_OHMS
+}
+
+/// The INDEX knob as the voice takes it: the LED current, 0 to 1 of `INDEX_MA`, at which the
+/// voice's own vactrol law has the resistance `index_ohms` gives for the knob.
 pub fn index_grade(knob: f64) -> f64 {
     if knob <= 0.0 { return 0.0 }
-    let share = INDEX_FULL_SHARE * std.f64.pow(std.f64.min(knob, 1.0), INDEX_TAPER)
-    // am_share = 1 / (r^2 + 3 r + 1) with r the vactrol over 22k
-    let r = 0.5 * (std.f64.sqrt(5.0 + 4.0 / share) - 3.0)
-    std.f64.pow(VACTROL_R1 / (22.0e3 * r), 1.0 / VACTROL_GAMMA) / INDEX_MA
+    std.f64.pow(VACTROL_R1 / index_ohms(knob), 1.0 / VACTROL_GAMMA) / INDEX_MA
 }
 
 /// Deviation over pitch that the modulation wave's full swing gives through an index vactrol of

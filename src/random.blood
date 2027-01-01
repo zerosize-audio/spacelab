@@ -160,13 +160,20 @@ fn Engine.roll_helix(mut e: Engine, mut r: Roll, pitch: f64, follow: bool) {
     if r.helix_slow {
         p[S_HELIX_RANGE] = 0.0
         p[K_HELIX_MOD_PITCH] = r.range(0.02, 0.62)        // a cycle in 4 s to 8 a second
-        p[K_HELIX_INDEX] = if r.chance(0.6) { r.low(0.03, 0.5 * r.reach()) } else { 0.0 }
+        // the knob does little below a tenth of its travel (the vactrols are still near dark)
+        p[K_HELIX_INDEX] = if r.chance(0.6) { r.range(0.06, 0.1 + 0.4 * r.reach()) } else { 0.0 }
         p[B_HELIX_TO_TIMBRE] = 1.0
     } else {
         p[S_HELIX_RANGE] = if r.level >= 3 && r.chance(0.2) { 1.0 } else { 2.0 }
         p[K_HELIX_MOD_PITCH] = r.ratio()
         p[K_HELIX_MOD_FINE] = if r.chance(0.5) { 0.5 } else { r.range(0.46, 0.54) }
-        p[K_HELIX_INDEX] = r.low(0.05, 0.8 * r.reach())
+        // Full modulation is about a quarter of the way round (b259.INDEX_TRIMMED). A player mostly
+        // stays under it; past it the AM turns into ring modulation and the pitch stops each cycle.
+        let full = spacelab.b259.INDEX_TRIMMED
+        let top = 0.8 * r.reach()
+        let under = std.f64.min(std.f64.max(top, 0.14), full)
+        let u = r.unit()
+        p[K_HELIX_INDEX] = if top <= full { 0.1 + (under - 0.1) * u } else if u < 0.85 { 0.1 + (under - 0.1) * u / 0.85 } else { full + (top - full) * (u - 0.85) / 0.15 }
         p[B_HELIX_TO_PITCH] = yes(r.chance(0.85))
         p[B_HELIX_TO_TIMBRE] = yes(p[B_HELIX_TO_PITCH] < 0.5 || r.chance(0.3))
         p[B_HELIX_TO_AMP] = yes(r.level >= 3 && r.chance(0.25))

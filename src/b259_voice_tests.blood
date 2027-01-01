@@ -673,21 +673,29 @@ test "a tick with the loop closed does not allocate" {
 
 // ---- the INDEX knob and what the real unit showed ---------------------------------------------
 
-test "INDEX: the knob's grading gives the share it is cut for, end to end" {
+test "INDEX: the knob follows the published vactrol curve, and full AM falls a quarter of the way round" {
     assert index_grade(0.0) == 0.0
-    assert std.f64.abs(am_share(index_vactrol(1.0)) - SHARE_FULL) < 1.0e-15
-    // the knob's end is full modulation: the pitch swings by just under itself and never stops
-    assert std.f64.abs(fm_depth(index_vactrol(index_grade(1.0))) - FM_INDEX * INDEX_FULL_SHARE) < 1.0e-12
-    assert fm_depth(index_vactrol(index_grade(1.0))) < 1.0
-    assert index_grade(1.5) == index_grade(1.0)
-    let last: f64 = 0.0
+    // the curve itself: 4.1 kilohms at the knob's end (8 mA), 56 kilohms at 1 mA
+    assert std.f64.abs(index_ohms(1.0) - 4123.3) < 0.1
+    assert std.f64.abs(index_ohms(0.125) - 56036.9) < 0.1
+    // the voice's vactrol comes to the curve's resistance all the way round, and only ever falls
+    let last: f64 = 1.0e12
     for i in 1..101u64 {
         let knob = i.to_f64() / 100.0
-        let led = index_grade(knob)
-        assert led > last && led < 1.0
-        assert std.f64.abs(am_share(index_vactrol(led)) - INDEX_FULL_SHARE * std.f64.pow(knob, INDEX_TAPER)) < 1.0e-12
-        last = led
+        let ohms = 1.0 / index_vactrol(index_grade(knob))
+        assert std.f64.abs(ohms / index_ohms(knob) - 1.0) < 1.0e-12
+        assert ohms < last
+        last = ohms
     }
+    // the setting measured on the real unit (18 to 20 kilohms, the pitch swung by 0.92 to 0.96)
+    // is where builders report full AM: about a quarter turn
+    let gi = index_vactrol(index_grade(INDEX_TRIMMED))
+    assert 1.0 / gi > 18.0e3 && 1.0 / gi < 20.0e3
+    assert std.f64.abs(am_share(gi) - 0.235) < 1.0e-9
+    assert fm_depth(gi) > 0.92 && fm_depth(gi) < 0.96
+    assert INDEX_TRIMMED > 0.2 && INDEX_TRIMMED < 0.35
+    // as built the knob goes on past it: the pitch is swung by more than itself, and stops
+    assert fm_depth(index_vactrol(index_grade(1.0))) > 2.0
 }
 
 test "INDEX: with the vactrols where the real unit's level put them, the pitch swings as the real unit's did" {
