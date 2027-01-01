@@ -794,7 +794,7 @@ pub fn Voice.island_tick_in(mut v: Voice, s: Shared, count: u64) {
             v.ap_f[c].v[1] = x[X_GATE + 4 * c + 1]
             v.ap_g[c] = x[X_GATE + 4 * c + 2]
             v.ap_f[c].x_prev = jv[6 + 3 * c] / 20.0
-            v.ap_f[c].w_prev = gate_angle(v.ap_g[c], s.sr2)
+            v.ap_f[c].w_prev = gate_angle(v.ap_g[c], s.sr2, s.params[S_APERTURE_MODE_A + c].to_u64())
         }
     }
     for q in 0..2u64 {

@@ -123,35 +123,70 @@ pub fn gate_par(v: Voice, s: Shared, c: u64) -> GatePar {
     clamp01(p.level + cv / 10.0) * (if p.vel_jack { clamp01(vel / 10.0) } else { p.vel })
 }
 
-/// Where the published circuit's level starts to fall: in COMBINATION its gain at DC is
-/// Ra / (Ra + 2 Rf) and its pole sits at 7.5e7 / Rf hertz, so the gain is hz / (hz + 30) for a
-/// pole at `hz`. (Parker and D'Angelo, DAFx-13; D'Angelo's buchla_lp_gate.m, MIT.)
-pub const GATE_FADE_HZ: f64 = 30.0               // [P]
+// The gate's control path and vactrol, after Parker and D'Angelo, "A Digital Model of the Buchla
+// Lowpass-Gate" (DAFx-13), with the values of D'Angelo's buchla_lp_gate.m (MIT). [P] throughout.
+// The level (knob plus CV over ten volts) is a current into the control amplifier; below a knee
+// the LED gets about a milliampere at most and the gate is dark, and past it the LED is driven
+// hard and the gate flies open. The trimmer that places the knee is taken at its middle. [C]
+const GATE_R6: f64 = 10.0e3                      // [C] the trimmer at its middle
+const GATE_R7: f64 = 33.0e3
+const GATE_R3: f64 = 150.0e3
+const GATE_R5: f64 = 100.0e3
+const GATE_R8: f64 = 4.7e3
+const GATE_R9: f64 = 470.0
+const GATE_G: f64 = 2.0e5
+const GATE_NVT: f64 = 3.9696 * 26.0e-3
+const GATE_VB: f64 = 3.9
+const GATE_IF_MIN: f64 = 10.0e-6
+const GATE_IF_MAX: f64 = 40.0e-3
+const GATE_RA: f64 = 5.0e6                       // what the vactrols work against
+const GATE_POLE: f64 = 7.5e7                     // COMBINATION's pole, hertz, times the vactrol's ohms
+pub const GATE_LOWPASS: f64 = 0.533              // LOWPASS: two equal poles here give the circuit's -3 dB point, 0.343 of that
 
-/// The gate's pole at level `g`, hertz: eleven octaves from 20 Hz along the three-quarter power
-/// of the level, less what brings it to nothing at level 0, so that a shut gate is shut.
-@inline pub fn gate_hz(g: f64) -> f64 {
-    let lv = std.f64.clamp(g, 0.0, 1.0)
-    let root = std.f64.sqrt(lv)
-    std.f64.max(20.0 * (spacelab.dsp.exp2(11.1 * root * std.f64.sqrt(root)) - (1.0 - lv)), 0.0)
+/// The vactrol's resistance, ohms, at level `g`.
+pub fn gate_ohms(g: f64) -> f64 {
+    let ia = 1.0e-4 * std.f64.clamp(g, 0.0, 1.0)
+    let rs = GATE_R6 + GATE_R7
+    let alpha = 1.0 + rs * (1.0 / GATE_R3 + 1.0 / GATE_R5)
+    let beta = (1.0 / alpha - 1.0) / rs - 1.0 / GATE_R8
+    let span = rs - 1.0 / (alpha * beta)
+    let k_ia = 600.0 * alpha * GATE_NVT / (GATE_G * span)
+    let v3 = if ia >= k_ia { 6.386 * alpha / GATE_G * GATE_NVT - ia * rs } else {
+        let wa = GATE_G * ia * span / (alpha * GATE_NVT)
+        let w = 1.468e2 + wa * (4.920e-1 + wa * (4.167e-4 + wa * 7.391e-9))
+        -alpha / GATE_G * GATE_NVT * w - ia / (alpha * beta)
+    }
+    let gamma = 0.001
+    let k2 = alpha * (GATE_IF_MIN - beta * v3)
+    let k3 = GATE_VB / rs
+    let k4 = (gamma * GATE_G * GATE_VB + alpha * GATE_R9 * (GATE_VB * beta + GATE_IF_MAX)) / (gamma * GATE_G * rs + GATE_R9)
+    let led = if ia <= k2 { GATE_IF_MIN } else if ia <= k3 { beta * v3 + ia / alpha } else if ia >= k4 { GATE_IF_MAX } else {
+        gamma * GATE_G * (ia * rs - GATE_VB) / (alpha * GATE_R9) - beta * GATE_VB + ia / alpha }
+    spacelab.b259.INDEX_A / std.f64.pow(std.f64.clamp(led, GATE_IF_MIN, GATE_IF_MAX), spacelab.b259.INDEX_POWER) + spacelab.b259.INDEX_OHMS
 }
 
-/// COMBINATION's loudness at level `g`: the tone goes first and the level only at the bottom,
-/// as in the circuit. (It was the level itself: a closing gate grew quiet while still bright.)
+/// COMBINATION's pole at level `g`, hertz.
+@inline pub fn gate_hz(g: f64) -> f64 { GATE_POLE / gate_ohms(g) }
+
+/// The gate's loudness at level `g` in COMBINATION and LOWPASS: Ra / (Ra + 2 Rf), so the tone goes
+/// first and the level only at the bottom. What leaks through a dark vactrol is taken off, so
+/// that a shut gate is shut.
 @inline pub fn gate_loudness(g: f64) -> f64 {
-    let hz = gate_hz(g)
-    hz / (hz + GATE_FADE_HZ)
+    let dark = GATE_RA / (GATE_RA + 2.0 * (spacelab.b259.INDEX_A / std.f64.pow(GATE_IF_MIN, spacelab.b259.INDEX_POWER) + spacelab.b259.INDEX_OHMS))
+    std.f64.max((GATE_RA / (GATE_RA + 2.0 * gate_ohms(g)) - dark) / (1.0 - dark), 0.0)
 }
 
-/// The filter's angle a tick at level `g`.
-@inline pub fn gate_angle(g: f64, sr2: f64) -> f64 { TAU * std.f64.min(gate_hz(g), 0.45 * sr2) / sr2 }
+/// The filter's angle a tick at level `g` in `mode`.
+@inline pub fn gate_angle(g: f64, sr2: f64, mode: u64) -> f64 {
+    TAU * std.f64.min(gate_hz(g) * (if mode == 2 { GATE_LOWPASS } else { 1.0 }), 0.45 * sr2) / sr2
+}
 
 /// A gate's output, volts, from its state at `x[at..]`.
 pub fn gate_output(c: spacelab.exco.Circuit, p: GatePar, x: [f64; 32], at: u64) -> f64 {
     if p.mode == 0 { return x[at + 3] }
     let last = x[at + gate_poles(p.mode).to_u64() - 1]
     let lp = 20.0 * c.output_ceiling * spacelab.exco.tanh(last / c.output_ceiling)
-    if p.mode == 1 { lp * gate_loudness(x[at + 2]) } else { lp }
+    lp * gate_loudness(x[at + 2])
 }
 
 /// The slopes of a gate's four states, for `xin` volts at its input.
@@ -165,7 +200,7 @@ pub fn gate_slopes(c: spacelab.exco.Circuit, p: GatePar, k40: f64, x: [f64; 32],
         r[at + 3] = k40 * (xin * g - x[at + 3])
         return
     }
-    let w = gate_angle(g, p.sr2)
+    let w = gate_angle(g, p.sr2, p.mode)
     let u = c.input_ceiling * spacelab.exco.tanh(xin / 20.0 / c.input_ceiling)
     r[at] = w * c.headroom * spacelab.exco.tanh((u - x[at]) / c.headroom)
     r[at + 1] = w * c.headroom * spacelab.exco.tanh((x[at] - x[at + 1]) / c.headroom)

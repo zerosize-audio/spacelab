@@ -977,3 +977,17 @@ test "FLUX: a step's moments are the integrals of the Legendre polynomials over 
     spacelab.engine.step_moments(mut none, 1.0, 1.0)
     for d in 0..16u64 { assert(std.f64.abs(none[d]) < 1.0e-12) }
 }
+
+test "APERTURE: the gate's control law is the published one: dark below the knee, open past it" {
+    // D'Angelo's buchla_lp_gate.m with the trimmer at its middle gives these vactrol resistances
+    assert(std.f64.abs(spacelab.engine.gate_ohms(0.5) / 143053.0 - 1.0) < 0.01)
+    assert(std.f64.abs(spacelab.engine.gate_ohms(0.9) / 63460.0 - 1.0) < 0.01)
+    assert(std.f64.abs(spacelab.engine.gate_ohms(1.0) / 1450.0 - 1.0) < 0.01)
+    assert(std.f64.abs(spacelab.engine.gate_ohms(0.1) / 1351954.0 - 1.0) < 0.01)
+    // so COMBINATION's pole is near 520 Hz half-way and 1.2 kHz at nine tenths, and far above the band fully open
+    assert(spacelab.engine.gate_hz(0.5) > 480.0 && spacelab.engine.gate_hz(0.5) < 560.0)
+    assert(spacelab.engine.gate_hz(1.0) > 40000.0)
+    // a shut gate is shut, and the level holds while the tone goes
+    assert(spacelab.engine.gate_loudness(0.0) == 0.0)
+    assert(spacelab.engine.gate_loudness(0.5) > 0.9)
+}

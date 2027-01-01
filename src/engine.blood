@@ -1830,7 +1830,7 @@ fn gate_open(mut v: Voice, s: Shared, c: u64) -> GateWork {
     // 20 Hz, along the three-quarter power of the level, so that 0.85 is already at 18 kHz
     // and a half-open gate is near 2 kHz. (Ten octaves straight left a fully open gate
     // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
-    let hz = std.f64.min(gate_hz(v.ap_g[c]), 0.45 * s.sr2)
+    let hz = std.f64.min(gate_hz(v.ap_g[c]) * (if mode == 2 { GATE_LOWPASS } else { 1.0 }), 0.45 * s.sr2)
     // EXCO, low-pass poles and no resonance: one where the gate moves loudness and tone
     // together, two where it moves tone alone (`gate_poles`). Twenty volts is one unit of the
     // circuit, so a full-level signal sits well inside the cells' range.
@@ -1842,7 +1842,7 @@ fn gate_close(mut v: Voice, s: Shared, c: u64, lp: f64) {
     let mode = s.params[S_APERTURE_MODE_A + c].to_u64()
     // a pole that is not in use follows the one that is, so that a turn of MODE makes no jump
     if gate_poles(mode) == 1 { v.ap_f[c].v[1] = v.ap_f[c].v[0] }
-    let y = if mode == 1 { 20.0 * lp * gate_loudness(v.ap_g[c]) } else { 20.0 * lp }
+    let y = 20.0 * lp * gate_loudness(v.ap_g[c])
     v.out[O_APERTURE_OUT_A + c] = y
     v.out[O_APERTURE_MIX] = v.out[O_APERTURE_MIX] + y
 }
