@@ -64,6 +64,8 @@ pub struct Voice {
     fx_hold: [f64; 2]
     fx_slew: [f64; 2]
     fx_trig: [f64; 2]
+    fx_src: [f64; 2]        // what each sample-and-hold's CV IN carried a tick ago
+    fx_ring: [spacelab.exco.Ring; 2]   // the held voltages' steps, as moments on the way to samples
     svf: [f64; 4]
     sb_ap: [f64; 48]
     sb_z: f64
@@ -391,6 +393,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
         v.fx_hold[i] = 0.0
         v.fx_slew[i] = 0.0
         v.fx_trig[i] = 0.0
+        v.fx_src[i] = 0.0
+        v.fx_ring[i] = spacelab.exco.ring()
     }
     for i in 0..4 {
         v.svf[i] = 0.0
@@ -1591,6 +1595,19 @@ fn flux(mut v: Voice, s: Shared) {
     flux_filters(mut v, s, false, false)
 }
 
+/// Adds to `m` the moments of a step of `size` that falls at `at` in the tick (0 its start, 1 its
+/// end): `size` times the integral of P_d(2u - 1) from `at` to 1, which for d above 0 is
+/// (P_{d-1}(x) - P_{d+1}(x)) / (2 (2d + 1)) at x = 2 at - 1.
+pub fn step_moments(mut m: [f64; 16], size: f64, at: f64) {
+    let x = 2.0 * at - 1.0
+    let p: [f64; 18] = [0.0; 18]
+    p[0] = 1.0
+    p[1] = x
+    for n in 1..17u64 { p[n + 1] = ((2 * n + 1).to_f64() * x * p[n] - n.to_f64() * p[n - 1]) / (n + 1).to_f64() }
+    m[0] = m[0] + size * 0.5 * (1.0 - x)
+    for d in 1..16u64 { m[d] = m[d] + size * (p[d - 1] - p[d + 1]) / (2.0 * (2 * d + 1).to_f64()) }
+}
+
 /// FLUX's noise and its two random voltages.
 fn flux_noise(mut v: Voice, s: Shared) {
     let w = next_noise(mut v)
@@ -1607,14 +1624,37 @@ fn flux_noise(mut v: Voice, s: Shared) {
         let ext = s.patched[I_FLUX_SAMPLE_A + 3 * r] > 0
         let trig = v.inp[I_FLUX_SAMPLE_A + 3 * r]
         let fire = if ext { trig > 2.5 && v.fx_trig[r] <= 2.5 } else { v.fx_ph[r] >= 1.0 }
+        // The instant inside the tick at which it fires, 0 at the tick's start and 1 at its end:
+        // where the clock's line from its last value to this one passes the threshold, or where
+        // the module's own clock came round. Taken at the tick's end instead, a clock at audio
+        // rate is up to a tick late each time, which is heard as noise 40 dB under the signal.
+        let at = 1.0
+        if fire {
+            if ext {
+                at = std.f64.clamp((2.5 - v.fx_trig[r]) / (trig - v.fx_trig[r]), 0.0, 1.0)
+            } else {
+                let step = rate / s.sr2
+                at = if step > 0.0 { std.f64.clamp(1.0 - (v.fx_ph[r] - 1.0) / step, 0.0, 1.0) } else { 1.0 }
+            }
+        }
         v.fx_trig[r] = trig
         if v.fx_ph[r] >= 1.0 { v.fx_ph[r] = v.fx_ph[r] - 1.0 }
+        let was = v.fx_hold[r]
+        let wired = s.patched[I_FLUX_CV_IN_A + 3 * r] > 0
+        let cv = v.inp[I_FLUX_CV_IN_A + 3 * r]
         if fire {
-            let source = if s.patched[I_FLUX_CV_IN_A + 3 * r] > 0 { v.inp[I_FLUX_CV_IN_A + 3 * r] } else { 5.0 + 5.0 * next_noise(mut v) }
+            // what CV IN carried at that instant, on its line from a tick ago to now
+            let source = if wired { v.fx_src[r] + (cv - v.fx_src[r]) * at } else { 5.0 + 5.0 * next_noise(mut v) }
             v.fx_hold[r] = source * s.params[K_FLUX_RANDOM_A + 2 * r]
         }
+        v.fx_src[r] = cv
         v.fx_slew[r] = v.fx_slew[r] + (v.fx_hold[r] - v.fx_slew[r]) * std.f64.min(1.0, 4.0 * rate / s.sr2)
-        v.out[O_FLUX_HOLD_A + 2 * r] = v.fx_hold[r]
+        // The held voltage over the tick is `was` up to `at` and the new one after. Its moments
+        // against the Legendre polynomials are exact, so the step is heard where it fell.
+        let mu: [f64; 16] = [0.0; 16]
+        mu[0] = was
+        if fire && v.fx_hold[r] != was { step_moments(mut mu, v.fx_hold[r] - was, at) }
+        v.out[O_FLUX_HOLD_A + 2 * r] = v.fx_ring[r].push(s.proj, mu)
         v.out[O_FLUX_MIX_A + 2 * r] = v.fx_slew[r]
     }
 }
