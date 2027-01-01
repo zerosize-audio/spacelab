@@ -655,7 +655,8 @@ fn Voice.hold(mut v: Voice, b: Board, k: Knobs) {
     v.slow.ay = ORDER_GAIN * ge / (ge + gf)
     v.slow.ah = ORDER_GAIN * gf / (ge + gf)
     v.slow.share = if k.to_amp { am_share(index) } else { 0.0 }
-    v.slow.depth = if k.to_pitch { fm_depth(index) / 2.5 } else { 0.0 }
+    // the depth was measured with the modulator in LOW; at audio rates it is FM_AUDIO of that
+    v.slow.depth = if k.to_pitch { (if k.low { 1.0 } else { FM_AUDIO }) * fm_depth(index) / 2.5 } else { 0.0 }
     v.slow.low = k.low
 }
 
