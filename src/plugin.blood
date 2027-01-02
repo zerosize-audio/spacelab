@@ -453,7 +453,7 @@ fn probe_work(mut st: State, budget: u64) {
         let total = if st.probe_stage == 2 { first + span } else { span }
         if st.probe_frames >= total {
             st.curve = st.ear.curve()
-            st.fitted = spacelab.tone.fit(st.curve, st.tone_amount.to_f64() / 100.0, 2.0 * st.engine.sr)
+            st.fitted = spacelab.tone.fit(st.curve, st.curve.reach * st.tone_amount.to_f64() / 100.0, 2.0 * st.engine.sr)
             st.probe_state = 3
             break
         }
