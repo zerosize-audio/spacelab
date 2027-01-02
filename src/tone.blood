@@ -30,6 +30,15 @@ const EDGE: f64 = 20.0
 /// with this file's own bank at 44.1 kHz: dB in each band, 40 Hz upwards, about their mean.
 pub const TARGET: [f64; 26] = [-5.77, -0.21, 4.49, 6.11, 6.49, 6.42, 7.72, 10.02, 9.30, 8.89, 9.17, 8.62, 7.26,
     6.72, 5.25, 3.25, 1.83, 0.69, -1.20, -4.39, -6.79, -9.68, -11.57, -15.72, -20.65, -26.24]
+/// What the target is lifted by above 3 kHz, dB: the recordings' own balance was heard as dark
+/// (their mean takes in some dull pieces, and the brighter quarter of them sits 5 to 7 dB above
+/// it up there). Chosen by ear.
+pub const LIFT: f64 = 6.0                        // [C] by ear
+
+/// The lift in band `j`: a tilt of LIFT between the bands up to 1.6 kHz and those from 3.2 kHz,
+/// about its own mean over the bands, as the target is about its mean.
+@inline pub fn lift_db(j: u64) -> f64 { LIFT * (std.f64.clamp((j.to_f64() - 16.0) / 3.0, 0.0, 1.0) - 8.0 / 26.0) }
+
 /// The ceiling's curve is tanh(DRIVE x) / tanh(DRIVE), with the patch's peak brought to KNEE.
 const DRIVE: f64 = 1.8
 const TANH_DRIVE: f64 = 0.9468060128462683
@@ -180,7 +189,7 @@ pub fn Listener.curve(h: Listener) -> Curve {
     for j in 0..BANDS {
         let held = std.f64.max(level[j], top - FLOOR)
         let present = std.f64.clamp((level[j] - (top - FLOOR)) / EDGE, 0.0, 1.0)
-        c.db[j] = present * std.f64.clamp(TARGET[j] - (held - mean), -LIMIT, LIMIT)
+        c.db[j] = present * std.f64.clamp(TARGET[j] + lift_db(j) - (held - mean), -LIMIT, LIMIT)
         c.power[j] = h.sum[j]
     }
     for b in 0..BINS { c.amps[b] = h.amps[b] }
