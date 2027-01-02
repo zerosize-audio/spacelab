@@ -24,8 +24,7 @@ vertex VOut vmain(uint vid [[vertex_id]]) {
 
 // h[0]: the direction to the key light; w: pixels a panel unit.
 // h[1]: how much of each light there is: key, left, top, right.
-// h[2]: xy: how far the view leans, panel units a unit of height; z: how dark the room is, 0 to 1;
-//       w: how strongly the lamps light what is round them.
+// h[2]: xy: how far the view leans, panel units a unit of height.
 struct Frame { float4 h[4]; };
 
 // What a frame is made of. Parts are three rows each, lamps two; nodes are 32 a cable, x, y and
@@ -491,7 +490,7 @@ static float4 cable_at(Scene w, constant Frame &f, float2 xy, int cell, int from
     float spark = pow(max(dot(normal, half_way), 0.0), hard * 5.0) * sun;
     float soft = dot(shine, boxes);
     float rim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 3.0);
-    float3 glow = lamp_light(w, cell, point, normal) * f.h[2].w;
+    float3 glow = lamp_light(w, cell, point, normal);
     float3 colour;
     if (part > -0.5 && part < 0.5) {
         float under = mix(0.35, 1.0, smoothstep(BARREL, BARREL + 1.5, r));
@@ -600,7 +599,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float3 boxes = f.h[1].yzw;
     float3 lin = s.key * (f.h[1].x * fall * open * mix(0.56, 1.0, sun))
                + float3(1.0, 1.0, 1.01) * (dot(s.side, boxes) * mix(0.75, 1.0, open) * fall)
-               + s.key * thrown * (1.5 * f.h[2].w) + s.glow + halo;
+               + s.key * thrown * 1.5 + s.glow + halo;
 
     // The cables over it, four rays a pixel.
     if (seg_to > seg_from) {

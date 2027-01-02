@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, sheet: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, room: 0, seen: 0, fresh: 0, level: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, seen: 0, fresh: 0, level: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -176,7 +176,7 @@ fn spill_scene(path: str, ed: Editor, s: spacelab.engine.Shared, live: Live) nee
     Mem.free(base)
 }
 
-test "write the renderer's list for the bright room, the dim one and the open pages" {
+test "write the renderer's list for the panel and the open pages" {
     provide { std.Unsafe, std.sys.Host } { provide { Mem } {
         let ed = editor()
         let s = shown_patch()
@@ -184,9 +184,6 @@ test "write the renderer's list for the bright room, the dim one and the open pa
         ed.mx = 1116.0
         ed.my = 756.0
         spill_scene("build/editor_scene.bin", ed, s, live)
-        ed.room = 1
-        spill_scene("build/editor_dim.bin", ed, s, live)
-        ed.room = 0
         ed.browser = 1
         spill_scene("build/editor_list.bin", ed, s, live)
         ed.browser = 0
@@ -339,16 +336,6 @@ test "controls and lamps move to where they are going over a few frames" {
     s.params[k] = 0.3
     a.advance(ed, s, live)
     assert a.shown[k] == 0.3
-}
-
-test "the settings page's fourth row sets the light in the room" {
-    let ed = editor()
-    let s = patch()
-    ed.settings = 1
-    assert room_choice(CHOICE_X0 + 5.0, ROOM_Y0 + 5.0) == 0 && room_choice(CHOICE_X0 + INDEX_W + 5.0, ROOM_Y0 + 5.0) == 1
-    assert room_choice(CHOICE_X0 + 5.0, INDEX_Y0 + 5.0) == 999 && ROOM_Y1 < PAGE_Y1 - 30.0
-    ed.mouse_down(CHOICE_X0 + INDEX_W + 5.0, ROOM_Y0 + 5.0, s)
-    assert ed.room == 1 && ed.settings == 1 && ed.nact == 1 && ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 3 && ed.act_v[0] == 1.0
 }
 
 test "the buffer sizes match the frame and strip dimensions" {

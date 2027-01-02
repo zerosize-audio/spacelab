@@ -31,7 +31,7 @@ const TABLE: u64 = 3361
 const NODES: u64 = 15                   // the simulated points of a cable
 const DRAWN: u64 = 29                   // and the points it is drawn through
 
-/// The bright room: how much of the key light there is, and of each soft box. tools/assemble.py
+/// How much of the key light there is, and of each soft box. tools/assemble.py
 /// reads these too.
 pub const KEY_LIGHT: f64 = 0.74
 pub const BOX_LIGHT: f64 = 0.23
@@ -66,7 +66,6 @@ pub struct Anim {
     held: [f64; 2]              // frames it has been held
     lean_x: f64
     lean_y: f64
-    room: f64                   // 0 bright, 1 dim
     state: [u64; 260]
     key: [u64; 260]             // output * 256 + input
     still: [u64; 260]           // frames a cable has not moved
@@ -80,7 +79,7 @@ pub struct Anim {
 
 pub fn no_anim() -> Anim {
     Anim { opened: 0, busy: 0, shown: [0.0; 204], press: [0.0; 204], was: [0.0; 204], lamp: [0.0; 26], meter: [0.0; 2], peak: [0.0; 2], held: [0.0; 2],
-        lean_x: 0.0, lean_y: 0.0, room: 0.0, state: [0; 260], key: [0; 260], still: [0; 260], solid: [0.0; 260], own: [0.0; 260],
+        lean_x: 0.0, lean_y: 0.0, state: [0; 260], key: [0; 260], still: [0; 260], solid: [0.0; 260], own: [0.0; 260],
         x: [0.0; 3900], y: [0.0; 3900], px: [0.0; 3900], py: [0.0; 3900] }
 }
 
@@ -354,9 +353,6 @@ pub fn Anim.advance(mut a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shar
     a.lean_x = if first { to_x } else { a.lean_x + (to_x - a.lean_x) * 0.14 }
     a.lean_y = if first { to_y } else { a.lean_y + (to_y - a.lean_y) * 0.14 }
     if std.f64.abs(to_x - a.lean_x) + std.f64.abs(to_y - a.lean_y) > 0.0004 { a.busy = 1 }
-    let dim: f64 = if ed.room == 1 { 1.0 } else { 0.0 }
-    a.room = toward(a.room, dim, if first { 1.0 } else { 0.07 })
-    if a.room != dim { a.busy = 1 }
     a.cables(ed, s, first)
 }
 
@@ -477,9 +473,9 @@ fn Pen.settings(mut p: Pen, ed: spacelab.ui.Editor) needs { std.Unsafe } {
     let cx = spacelab.ui.CHOICE_X0
     p.page(spacelab.ui.PAGE_X0, spacelab.ui.LIST_Y0, spacelab.ui.LIST_X1, spacelab.ui.PAGE_Y1, 0.006, 0.0068, 0.008, 0.993)
     p.text(KIND_PAGE_TEXT, x, spacelab.ui.LIST_Y0 + 20.0, "SETTINGS", 0.06, 0.75, 0.68, 1.0)
-    let names: [[u8]; 4] = ["OFFLINE BOUNCE OVERSAMPLING", "TONE MATCH", "HELIX INDEX", "ROOM LIGHT"]
-    let tops: [f64; 4] = [spacelab.ui.CHOICE_Y0, spacelab.ui.TONE_Y0, spacelab.ui.INDEX_Y0, spacelab.ui.ROOM_Y0]
-    for q in 0..4 { p.text(KIND_PAGE_TEXT, x, tops[q] + 15.0, names[q], 0.90, 0.85, 0.73, 1.0) }
+    let names: [[u8]; 3] = ["OFFLINE BOUNCE OVERSAMPLING", "TONE MATCH", "HELIX INDEX"]
+    let tops: [f64; 3] = [spacelab.ui.CHOICE_Y0, spacelab.ui.TONE_Y0, spacelab.ui.INDEX_Y0]
+    for q in 0..3 { p.text(KIND_PAGE_TEXT, x, tops[q] + 15.0, names[q], 0.90, 0.85, 0.73, 1.0) }
     let times: [[u8]; 4] = ["2X", "4X", "8X", "16X"]
     for q in 0..4u64 {
         let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
@@ -490,12 +486,11 @@ fn Pen.settings(mut p: Pen, ed: spacelab.ui.Editor) needs { std.Unsafe } {
         let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
         p.choice(x0, x0 + spacelab.ui.CHOICE_W, tops[1], tops[1] + 30.0, much[q], (ed.tone + 25) / 50 == q, spacelab.ui.tone_choice(ed.mx, ed.my) == 50 * q)
     }
-    let pairs: [[u8]; 4] = ["AS BUILT", "TRIMMED", "BRIGHT", "DIM"]
+    let pairs: [[u8]; 2] = ["AS BUILT", "TRIMMED"]
     for q in 0..2u64 {
         let x0 = cx + q.to_f64() * spacelab.ui.INDEX_W
         let x1 = x0 + spacelab.ui.INDEX_W
         p.choice(x0, x1, tops[2], tops[2] + 30.0, pairs[q], ed.index == q, spacelab.ui.index_choice(ed.mx, ed.my) == q)
-        p.choice(x0, x1, tops[3], tops[3] + 30.0, pairs[2 + q], ed.room == q, spacelab.ui.room_choice(ed.mx, ed.my) == q)
     }
     p.text(KIND_PAGE_TEXT, x, spacelab.ui.PAGE_Y1 - 26.0, spacelab.ui.settings_note(ed), 0.30, 0.32, 0.35, 1.0)
 }
@@ -555,10 +550,9 @@ pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: s
     let long = std.f64.sqrt(spacelab.ui.LIGHT_X * spacelab.ui.LIGHT_X + spacelab.ui.LIGHT_Y * spacelab.ui.LIGHT_Y + spacelab.ui.LIGHT_Z * spacelab.ui.LIGHT_Z)
     p.row(FRAME_AT, 0, spacelab.ui.LIGHT_X / long, spacelab.ui.LIGHT_Y / long, spacelab.ui.LIGHT_Z / long, scale)
     // The soft boxes' reflections shift from one to the next as the view leans.
-    let dark = a.room
-    let box = BOX_LIGHT * (1.0 - dark) + 0.030 * dark
-    p.row(FRAME_AT, 1, KEY_LIGHT * (1.0 - dark) + 0.085 * dark, box * (1.0 - 9.0 * a.lean_x), box * (1.0 - 9.0 * a.lean_y), box * (1.0 + 9.0 * a.lean_x))
-    p.row(FRAME_AT, 2, a.lean_x, a.lean_y, dark, 1.0 + 1.1 * dark)
+    let box = BOX_LIGHT
+    p.row(FRAME_AT, 1, KEY_LIGHT, box * (1.0 - 9.0 * a.lean_x), box * (1.0 - 9.0 * a.lean_y), box * (1.0 + 9.0 * a.lean_x))
+    p.row(FRAME_AT, 2, a.lean_x, a.lean_y, 0.0, 0.0)
     p.row(FRAME_AT, 3, 0.0, 0.0, 0.0, 0.0)
 
     for i in 0..spacelab.engine.NP {

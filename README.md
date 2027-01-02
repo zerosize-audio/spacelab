@@ -427,7 +427,6 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
   - *Cost.* The panel is divided into cells of 32 units, and a pixel looks only at what its cell
     lists. A frame is drawn up to sixty times a second while something moves, and not at all
     while nothing does.
-  - *Room.* ROOM LIGHT on the settings page dims the room, so that the panel's own lights show.
   - *Checks.* CI runs the shader's source on a CPU on Linux and checks what it draws, and on
     macOS asks Metal for a frame without a window and compares it with the software one. Its
     speed has not been measured on a GPU.

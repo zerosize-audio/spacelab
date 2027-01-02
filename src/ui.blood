@@ -54,7 +54,6 @@ pub struct Editor {
     bounce: u64         // the offline bounce oversampling setting, as the page shows it
     tone: u64           // the tone match setting, as the page shows it: 0, 50 or 100
     index: u64          // HELIX's INDEX knob: 0 as built, 1 trimmed to end at full modulation
-    room: u64           // the light in the room: 0 bright, 1 dim
     seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
     level: u8           // the level RANDOM makes a patch of, 1 to 5, or 0 for any
@@ -98,7 +97,6 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.bounce = 16
     ed.tone = 100
     ed.index = 0
-    ed.room = 0
     ed.level = 0
     ed.mx = 0.0
     ed.my = 0.0
@@ -135,7 +133,7 @@ pub const LIST_Y1: f64 = 46.0 + 12.0 + 16.0 * 27.0 + 12.0
 pub const SET_X0: f64 = 1500.0
 pub const SET_X1: f64 = 1624.0
 pub const PAGE_X0: f64 = 1462.0
-pub const PAGE_Y1: f64 = 290.0
+pub const PAGE_Y1: f64 = 252.0
 pub const CHOICE_X0: f64 = 1870.0
 pub const CHOICE_W: f64 = 78.0
 pub const CHOICE_Y0: f64 = 90.0
@@ -147,9 +145,6 @@ pub const TONE_Y1: f64 = 158.0
 pub const INDEX_Y0: f64 = 166.0
 pub const INDEX_Y1: f64 = 196.0
 pub const INDEX_W: f64 = 117.0
-/// The fourth row: the light in the room the panel stands in, bright or dim.
-pub const ROOM_Y0: f64 = 204.0
-pub const ROOM_Y1: f64 = 234.0
 
 /// RANDOM on the case strip: the button, the choice of a level (ANY, then 1 to 5), BACK, and
 /// what the last roll made.
@@ -190,12 +185,6 @@ pub fn tone_choice(x: f64, y: f64) -> u64 {
 /// The INDEX choice at (x, y) on the settings page: 0 (as built) or 1 (trimmed), or 999 for none.
 pub fn index_choice(x: f64, y: f64) -> u64 {
     if y < INDEX_Y0 || y > INDEX_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 2.0 * INDEX_W { return 999 }
-    ((x - CHOICE_X0) / INDEX_W).to_u64()
-}
-
-/// The room choice at (x, y) on the settings page: 0 (bright) or 1 (dim), or 999 for none.
-pub fn room_choice(x: f64, y: f64) -> u64 {
-    if y < ROOM_Y0 || y > ROOM_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 2.0 * INDEX_W { return 999 }
     ((x - CHOICE_X0) / INDEX_W).to_u64()
 }
 
@@ -246,11 +235,7 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
         let pick = bounce_choice(x, y)
         let tone = tone_choice(x, y)
         let index = index_choice(x, y)
-        let room = room_choice(x, y)
-        if room != 999 {
-            ed.room = room
-            ed.push(ACT_SETTING, 3, 0, room.to_f64())
-        } else if index != 999 {
+        if index != 999 {
             ed.index = index
             ed.push(ACT_SETTING, 2, 0, index.to_f64())
         } else if pick != 0 {
@@ -695,17 +680,15 @@ fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
     draw_text(fb, ed.font, PAGE_X0 + 20.0, CHOICE_Y0 + 15.0, "OFFLINE BOUNCE OVERSAMPLING", false, 243.0, 237.0, 220.0)
     draw_text(fb, ed.font, PAGE_X0 + 20.0, TONE_Y0 + 15.0, "TONE MATCH", false, 243.0, 237.0, 220.0)
     draw_text(fb, ed.font, PAGE_X0 + 20.0, INDEX_Y0 + 15.0, "HELIX INDEX", false, 243.0, 237.0, 220.0)
-    draw_text(fb, ed.font, PAGE_X0 + 20.0, ROOM_Y0 + 15.0, "ROOM LIGHT", false, 243.0, 237.0, 220.0)
     let times: [[u8]; 4] = ["2X", "4X", "8X", "16X"]
     for q in 0..4u64 { page_choice(fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, CHOICE_Y0, times[q], ed.bounce == (2 << q), bounce_choice(ed.mx, ed.my) == (2 << q)) }
     let much: [[u8]; 3] = ["OFF", "HALF", "FULL"]
     // a setting from the file that is none of the three shows as the nearest
     for q in 0..3u64 { page_choice(fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, TONE_Y0, much[q], (ed.tone + 25) / 50 == q, tone_choice(ed.mx, ed.my) == 50 * q) }
-    let pairs: [[u8]; 4] = ["AS BUILT", "TRIMMED", "BRIGHT", "DIM"]
+    let pairs: [[u8]; 2] = ["AS BUILT", "TRIMMED"]
     for q in 0..2u64 {
         let x0 = CHOICE_X0 + q.to_f64() * INDEX_W
         page_choice(fb, ed.font, x0, INDEX_W, INDEX_Y0, pairs[q], ed.index == q, index_choice(ed.mx, ed.my) == q)
-        page_choice(fb, ed.font, x0, INDEX_W, ROOM_Y0, pairs[2 + q], ed.room == q, room_choice(ed.mx, ed.my) == q)
     }
     draw_text(fb, ed.font, PAGE_X0 + 20.0, PAGE_Y1 - 26.0, settings_note(ed), false, 150.0, 154.0, 160.0)
 }
