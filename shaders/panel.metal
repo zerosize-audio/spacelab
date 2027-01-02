@@ -39,7 +39,8 @@ constant int METER = 12;
 constant int WARM = 13;
 
 // What a frame is made of. Parts are three rows each, lamps two; nodes are 32 a cable, x, y and
-// height; cables one row: kind, how solid, a number of its own. cells holds three tables of
+// height; cables one row: kind, how solid, a number of its own, and how strong its signal is, or -1
+// for one that is not plugged in. cells holds three tables of
 // where each cell's list starts, for parts, lamps and cable pieces, and then the lists.
 struct Scene {
     device const float4 *parts;
@@ -524,6 +525,67 @@ static float4 cable_at(Scene w, constant Frame &f, float2 xy, int cell, int from
     return float4(colour, piece >= 29 ? max(info.y, 0.9) : info.y);
 }
 
+// A little glass box standing over the panel, for a knob's tag and for the scope.
+static float3 glass(float3 lin, float2 p, float2 size, float out_, float scale) {
+    lin = lin * (1.0 - 0.5 * out_ * exp(-box_gap(p - float2(5.0, 8.0), size) * 0.13));
+    lin = mix(lin, float3(0.035, 0.036, 0.040) * (p.y < 0.0 ? 1.9 : 0.8), out_ * box_cover(p, size + float2(2.5, 2.5), 5.0, scale));
+    float slide = p.x + p.y * 0.9 - size.x * 0.35;
+    float band = smoothstep(0.0, 2.0, slide) * (1.0 - smoothstep(26.0, 28.0, slide));
+    float3 inside = float3(0.0055, 0.006, 0.007) + float3(0.010, 0.0105, 0.012) * (band * (0.5 - 0.5 * p.y / size.y));
+    return mix(lin, inside, out_ * box_cover(p, size, 3.0, scale));
+}
+
+// Dot-matrix letters by themselves, with the light round each dot: p from their upper left corner.
+static float dots(float2 p, float4 a, float4 c, float scale, device const uint *chars) {
+    float pitch = a.w;
+    int first = int(c.x);
+    int count = int(c.y);
+    float2 g = p * (1.0 / pitch);
+    float2 dot_at = float2(floor(g.x), floor(g.y));
+    float sum = 0.0;
+    for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+        float2 at = dot_at + float2(float(dx), float(dy));
+        if (at.x < 0.0 || at.y < 0.0 || at.y > 6.5) continue;
+        int column = int(at.x);
+        int letter = column / 6;
+        int within = column - letter * 6;
+        if (letter >= count || within > 4) continue;
+        if (((DOTS[(chars[first + letter] - 32u) * 5u + uint(within)] >> uint(at.y)) & 1u) == 0u) continue;
+        float2 d = g - at - float2(0.5, 0.5);
+        float2 e = abs(d);
+        if (dx == 0 && dy == 0) sum += 0.98 * clamp(0.5 + (0.41 - max(e.x, e.y)) * pitch * scale, 0.0, 1.0);
+        sum += 0.06 * exp(-dot(d, d) * 0.75);
+    }
+    return sum;
+}
+
+// The scope's lines and its trace of 160 points: how much of its colour there is at p from its middle.
+// The points are 16 bits each, from -1.25 to 1.25 of the scale, which is 32 units each way.
+constant int POINTS = 160;
+constant float SCALE = 32.0;
+static float on_scope(float2 p, float4 a, float4 c, float scale, device const uint *chars) {
+    float2 size = float2(c.x - 3.0, c.y - 3.0);
+    if (abs(p.x) > size.x || abs(p.y) > size.y) return 0.0;
+    int first = int(c.z);
+    int from = int(a.w);
+    float2 q = float2(p.x, p.y - 6.0);
+    float across = abs(q.x / 23.0 - floor(q.x / 23.0 + 0.5)) * 23.0;
+    float down = abs(q.y / 16.0 - floor(q.y / 16.0 + 0.5)) * 16.0;
+    float sum = 0.030 * (clamp(0.5 + (0.35 - across) * scale, 0.0, 1.0) + clamp(0.5 + (0.35 - down) * scale, 0.0, 1.0));
+    float step_ = 2.0 * size.x / float(POINTS - 1);
+    int at = int((q.x + size.x) / step_);
+    float best = 1.0e9;
+    for (int i = at - 8; i <= at + 8; i++) {
+        if (i < from || i >= POINTS - 1) continue;
+        float2 u = float2(-size.x + float(i) * step_, -SCALE * 1.25 * (float(chars[first + i]) * (2.0 / 65535.0) - 1.0));
+        float2 v = float2(-size.x + float(i + 1) * step_, -SCALE * 1.25 * (float(chars[first + i + 1]) * (2.0 / 65535.0) - 1.0));
+        float2 uv = v - u;
+        float h = clamp(dot(q - u, uv) / max(dot(uv, uv), 1.0e-6), 0.0, 1.0);
+        best = min(best, length(q - u - h * uv));
+    }
+    return sum + 0.95 * clamp(0.5 + (0.9 - best) * scale, 0.0, 1.0) + 0.16 * exp(-best * 0.42);
+}
+
 // Film's way with light: even up to the middle greys, then ever less for more.
 static float shoulder(float x) { return x < 0.55 ? x : 0.55 + 0.45 * (1.0 - exp((0.55 - x) / 0.45)); }
 
@@ -569,7 +631,12 @@ fragment float4 fmain(VOut in [[stage_in]],
         else if (a.z < 6.5) matrix_field(s, f, xy, a, b, c, lean, scale, chars);
         else if (a.z < 7.5) meter(s, f, xy, a, b, scale);
         else if (a.z < 8.5) ink(s, b.rgb, letters(xy, a, c, chars, font, fine) * b.w);
-        else over = true;
+        else if (a.z < 13.5) over = true;
+        else {
+            // light round a control or a socket
+            float gap = (c.x > 0.0 ? box_gap(xy - a.xy, c.xy) : length(xy - a.xy)) - a.w;
+            s.glow += b.rgb * (c.z > 0.5 ? exp(-abs(gap) * b.w) : clamp(gap * scale, 0.0, 1.0) * exp(-max(gap, 0.0) * b.w));
+        }
     }
 
     // The lamps: their light on what is round them, the glow in the eye, and the lens itself.
@@ -621,6 +688,24 @@ fragment float4 fmain(VOut in [[stage_in]],
                + float3(1.0, 1.0, 1.01) * (dot(s.side, boxes) * mix(0.75, 1.0, open) * fall)
                + s.key * thrown * 1.5 + s.glow + halo;
 
+    // The rings of light round the plugs, each as strong as its cable's signal. Where several cables
+    // share a socket the strongest shows.
+    float groove = 0.0;
+    float3 ringed = float3(0.0, 0.0, 0.0);
+    for (int i = seg_from; i < seg_to; i++) {
+        int id = int(cells[i]);
+        int c = id >> 5;
+        int n = id & 31;
+        if (n < 29 || cables[c].w < 0.0) continue;
+        float r = length(xy - nodes[c * 32 + (n == 29 ? 0 : LAST_NODE)].xy);
+        float off = abs(r - 15.6);
+        groove = max(groove, clamp(0.5 + (2.7 - off) * scale, 0.0, 1.0));
+        float much = cables[c].w * cables[c].y * cables[c].y;
+        float ring = 0.95 * clamp(0.5 + (1.3 - off) * scale, 0.0, 1.0) + 0.24 * exp(-off * 0.25) * (r > 15.6 ? 1.0 : 0.5);
+        ringed = max(ringed, (cables[c].x < 1.5 ? f.h[MAIN].rgb : f.h[ACCENT].rgb) * (much * ring));
+    }
+    lin = mix(lin, float3(0.012, 0.012, 0.015), 0.95 * groove) + ringed;
+
     // The cables over it, four rays a pixel.
     if (seg_to > seg_from) {
         float step_ = 1.0 / scale;
@@ -633,17 +718,20 @@ fragment float4 fmain(VOut in [[stage_in]],
         lin = sum * 0.25;
     }
 
-    // Pages over the panel: the preset list and the settings.
+    // Over the panel: a knob's tag, the scope, and the pages with the preset list and the settings.
     if (over) for (int i = part_from; i < part_to; i++) {
         int n = int(cells[i]);
         float4 a = parts[3 * n];
-        if (a.z < 8.5) continue;
+        if (a.z < 8.5 || a.z > 13.5) continue;
         float4 b = parts[3 * n + 1];
         float4 c = parts[3 * n + 2];
         if (a.z < 9.5) {
             float2 middle = 0.5 * (a.xy + c.xy);
             lin = mix(lin, b.rgb, b.w * box_cover(xy - middle, 0.5 * (c.xy - a.xy), c.z, scale));
-        } else lin = mix(lin, b.rgb, b.w * letters(xy, a, c, chars, font, fine));
+        } else if (a.z > 12.5) lin += b.rgb * on_scope(xy - a.xy, a, c, scale, chars);
+        else if (a.z > 11.5) lin += b.rgb * dots(xy - a.xy, a, c, scale, chars);
+        else if (a.z > 10.5) lin = glass(lin, xy - a.xy, c.xy, a.w, scale);
+        else lin = mix(lin, b.rgb, b.w * letters(xy, a, c, chars, font, fine));
     }
 
     lin = lin * 1.08;

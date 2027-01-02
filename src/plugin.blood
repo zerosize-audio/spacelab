@@ -52,6 +52,7 @@ pub struct State {
     anim: spacelab.scene.Anim       // where everything that moves on the panel is
     live: spacelab.ui.Live          // what the engine was doing at the last frame
     editor: spacelab.ui.Editor
+    scope: spacelab.scope.Scope     // what the editor makes of the signal it listens to
     engine: spacelab.engine.Engine
     offline: u32        // 1 while the host says it is rendering offline (clap.render)
     bounce: u64         // the setting: oversampling of an offline render, 2, 4, 8 or 16
@@ -522,6 +523,7 @@ fn tone_watch(mut st: State, frames: u64) needs { std.Unsafe, HostCall } {
     let wait = if st.offline == 1 { 0 } else { (PROBE_STILL * st.host_rate).to_u64() }
     if st.probe_state == 0 && h != st.heard_hash && st.still >= wait {
         st.probe = st.engine.clone()
+        st.probe.tap.want = 0       // nobody watches the copy
         st.heard_hash = h
         st.probe_state = 1
         if st.offline == 1 {
@@ -1307,7 +1309,7 @@ fn save_settings(st: State) -> bool needs { std.Unsafe, Files } {
 /// Free everything an instance owns besides itself and its queue. Called through C from destroy.
 @export("spl_teardown")
 pub fn teardown(mut st: State) {
-    provide { std.Unsafe } { provide { spacelab.gui.Mac } { spacelab.gui.close(mut st) } }
+    provide { std.Unsafe } { provide { spacelab.gui.Mac, Files } { spacelab.gui.close(mut st) } }
     provide { std.Unsafe } { provide { Files } { release_editor(mut st) } }
 }
 
@@ -1439,8 +1441,37 @@ pub fn editor_attach(mut st: State, dir: Option<std.ffi.CStr>) -> bool {
 pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
     if kind == 0 { st.editor.mouse_down(x, y, st.engine.shared) }
     else if kind == 1 { st.editor.mouse_move(x, y, fine) }
-    else { st.editor.mouse_up(x, y) }
-    provide { std.Unsafe } {
+    else if kind == 2 { st.editor.mouse_up(x, y) }
+    else if kind == 3 { st.editor.mouse_double(x, y, st.engine.shared) }
+    else { st.editor.mouse_left() }
+    provide { std.Unsafe } { provide { Files } { take_actions(mut st) } }
+}
+
+/// The wheel over (x, y): `by` is a share of a knob's whole travel, up for more.
+@export("spl_editor_wheel")
+pub fn editor_wheel(mut st: State, x: f64, y: f64, by: f64, fine: bool) {
+    st.editor.wheel(x, y, by, fine, st.engine.shared)
+    provide { std.Unsafe } { provide { Files } { take_actions(mut st) } }
+}
+
+/// The shape the pointer should have where it is, as `Editor.pointer` numbers them.
+@export("spl_editor_pointer")
+pub fn editor_pointer(st: State) -> u32 { st.editor.pointer() }
+
+/// The window is going: end what the pointer or the wheel was in the middle of, and stop listening.
+pub fn editor_rest(mut st: State) needs { std.Unsafe, Files } {
+    if st.editor.drag == 1 { st.editor.mouse_up(st.editor.mx, st.editor.my) }
+    st.editor.settle()
+    st.editor.drag = 0
+    st.editor.hover = 0
+    st.editor.over = 0
+    st.engine.tap.want = 0
+    take_actions(mut st)
+}
+
+/// Hand what the editor wants done to the audio thread, or do it here where it is a setting.
+fn take_actions(mut st: State) needs { std.Unsafe, Files } {
+    {
         for i in 0..st.editor.nact {
             let k = st.editor.act_kind[i]
             let a = st.editor.act_a[i]
@@ -1463,25 +1494,25 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
                 if a == 0 {
                     st.bounce = spacelab.bounce.setting(st.editor.act_v[i].to_u64())
                     st.editor.bounce = st.bounce
-                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                    st.editor.unsaved = if save_settings(st) { 0 } else { 1 }
                 } else if a == 1 {
                     // 1: how much of the tone match. The patch is heard again with the new amount.
                     st.tone_amount = std.num.min(st.editor.act_v[i].to_u64(), 100)
                     st.editor.tone = st.tone_amount
                     st.heard_hash = 0
-                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                    st.editor.unsaved = if save_settings(st) { 0 } else { 1 }
                 } else if a == 2 {
                     // 2: HELIX's INDEX knob as built or trimmed. The patch is heard again.
                     st.index_trimmed = std.num.min(st.editor.act_v[i].to_u64(), 1)
                     st.editor.index = st.index_trimmed
                     st.engine.set_index_trimmed(st.index_trimmed == 1)
                     st.heard_hash = 0
-                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                    st.editor.unsaved = if save_settings(st) { 0 } else { 1 }
                 } else if a == 3 {
                     // 3: the editor's colour scheme
                     st.colours = std.num.min(st.editor.act_v[i].to_u64(), spacelab.palette.SCHEMES - 1)
                     st.editor.colours = st.colours
-                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                    st.editor.unsaved = if save_settings(st) { 0 } else { 1 }
                 }
             }
         }
@@ -1495,6 +1526,16 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
 pub fn editor_frame(mut st: State) -> u64 {
     // the editor's timer is on the main thread too: it also moves a hearing along
     provide { std.Unsafe } { provide { HostCall } { probe_pump(mut st) } }
+    st.editor.tick()
+    provide { std.Unsafe } { provide { Files } { take_actions(mut st) } }
+    st.engine.tap.want = st.editor.listens(st.engine.shared)
+    st.scope.look(st.engine.tap, st.engine.tap.want)
+    let ring: [f64; 87] = [0.0; 87]
+    for o in 0..spacelab.engine.NOUT {
+        // 5 V is a full audio signal or a held gate, 10 V a full control voltage; in steps too small to see
+        let full: f64 = if spacelab.engine.OUT_KIND[o] == 1 { 10.0 } else { 5.0 }
+        ring[o] = std.f64.floor(48.0 * std.f64.sqrt(std.f64.clamp(st.engine.tap.level[o].to_f64() / full, 0.0, 1.0)) + 0.2) / 48.0
+    }
     let v = st.engine.voices[0]
     let stage = (std.f64.clamp(st.engine.param(spacelab.engine.K_CADENCE_STAGE), 0.0, 1.0) * 15.0 + 0.5).to_u64()
     let slot = st.engine.slot_index()
@@ -1528,6 +1569,8 @@ pub fn editor_frame(mut st: State) -> u64 {
         rolled: st.engine.roll_level.to_u64(),
         rolled_own: st.engine.roll_own == 1,
         undo: st.engine.undo_at != 0,
+        ring: ring,
+        scope: st.scope,
     }
     // Everything the frame shows, folded into one number. When it is what the last frame
     // showed, the panel has not changed: nothing is composed, and nothing is sent to the GPU.
@@ -1553,6 +1596,21 @@ pub fn editor_frame(mut st: State) -> u64 {
     for q in 0..spacelab.engine.SLOTS { sig = fold(sig, live.used[q].to_u64() * 2 + live.factory[q].to_u64()) }
     sig = fold(sig, st.editor.hover * 1000 + st.editor.hover_id)
     sig = fold(sig, st.editor.drag * 1000 + st.editor.drag_id)
+    // what the strip's display says about a knob or a socket; the lights and the scope's trace are only
+    // in the traced picture
+    let left: [u8; 32] = [0; 32]
+    let right: [u8; 32] = [0; 32]
+    let (nl, nr) = spacelab.readout.strip_words(st.editor, st.engine.shared, live, mut left, mut right)
+    for q in 0..nl { sig = fold(sig, left[q].to_u64()) }
+    for q in 0..nr { sig = fold(sig, right[q].to_u64() + 256) }
+    if st.editor.traced != 0 {
+        for o in 0..spacelab.engine.NOUT { sig = fold(sig, (live.ring[o] * 48.0 + 0.5).to_u64()) }
+        sig = fold(sig, st.editor.over * 512 + st.editor.turn_id + (if st.editor.turn > 0 { 256 } else { 0 }))
+        if live.scope.ready == 1 {
+            sig = fold(sig, live.scope.code * 8192 + live.scope.from)
+            for q in 0..spacelab.scope.POINTS { sig = fold(sig, ((live.scope.pts[q] - live.scope.low) / std.f64.max(live.scope.full, 0.1) * 64.0 + 1000.0).to_u64()) }
+        }
+    }
     sig = fold(sig, st.editor.browser.to_u64() * 4 + st.editor.traced)
     // the pointer only shows where something follows it: a cable in the hand, the open preset
     // list, the browser's arrows

@@ -6,7 +6,7 @@ extern service Mem {
 }
 
 fn editor() -> Editor {
-    Editor { fb: 0, plate: 0, sheet: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
+    Editor { fb: 0, plate: 0, sheet: 0, font: 0, mask: 0, over: 0, turn: 0, turn_id: 0, turn_value: 0.0, turn_open: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
         nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, colours: 0, seen: 0, fresh: 0, level: 0 }
 }
 
@@ -117,7 +117,7 @@ fn shown_patch() -> spacelab.engine.Shared {
 
 fn playing() -> Live {
     Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-        stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4, rolled: 0, rolled_own: false, undo: false }
+        stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4, rolled: 0, rolled_own: false, undo: false, ring: [0.0; 87], scope: spacelab.scope.closed() }
 }
 
 test "compose a frame from the real assets and write it out" {
@@ -166,6 +166,24 @@ test "compose a frame from the real assets and write it out" {
     } }
 }
 
+/// HELIX's main wave as the engine makes it, TIMBRE well up, on the scope.
+fn heard() -> spacelab.scope.Scope {
+    let e = spacelab.engine.blank()
+    e.init(48000.0)
+    e.set_param(spacelab.engine.K_HELIX_TIMBRE, 0.55)
+    e.set_param(spacelab.engine.K_HELIX_SYMMETRY, 0.2)
+    e.note_on(57.0, 0.9)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let c = spacelab.scope.closed()
+    e.tap.want = spacelab.tap.code(false, spacelab.engine.O_HELIX_MAIN_WAVE, false)
+    for q in 0..80 {
+        e.render(mut l, mut r, [])
+        c.look(e.tap, e.tap.want)
+    }
+    c
+}
+
 /// Write the renderer's list for what `ed`, `s` and `live` show once everything is at rest.
 fn spill_scene(path: str, ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe, std.sys.Fs, Mem } {
     let a = spacelab.scene.no_anim()
@@ -184,6 +202,23 @@ test "write the renderer's list for the panel and the open pages" {
         ed.mx = 1116.0
         ed.my = 756.0
         spill_scene("build/editor_scene.bin", ed, s, live)
+        // with everything that says what is going on: the lights round the plugs, the scope at a socket, a
+        // knob's tag
+        for c in 0..s.ncab { live.ring[s.src[c].to_u64()] = 0.35 + 0.13 * (c % 6).to_f64() }
+        spill_scene("build/editor_rings.bin", ed, s, live)
+        ed.hover = 3
+        ed.hover_id = spacelab.engine.O_HELIX_MAIN_WAVE
+        live.scope = heard()
+        spill_scene("build/editor_scope.bin", ed, s, live)
+        ed.hover = 0
+        ed.drag = 1
+        ed.drag_id = spacelab.engine.K_HELIX_SYMMETRY
+        ed.drag_value = 0.62
+        s.params[spacelab.engine.K_HELIX_SYMMETRY] = 0.62
+        spill_scene("build/editor_tag.bin", ed, s, live)
+        ed.drag = 0
+        live = playing()
+        s = shown_patch()
         ed.browser = 1
         spill_scene("build/editor_list.bin", ed, s, live)
         ed.browser = 0
@@ -488,4 +523,204 @@ test "the settings page's third row picks HELIX's INDEX knob as built or trimmed
     assert index_choice(CHOICE_X0 + 2.0 * INDEX_W + 5.0, INDEX_Y0 + 5.0) == 999
     assert index_choice(CHOICE_X0 + 5.0, TONE_Y0 + 5.0) == 999
     assert INDEX_Y1 < PAGE_Y1 - 30.0
+}
+
+test "the wheel turns the knob under the pointer, as one gesture that ends by itself" {
+    let ed = editor()
+    let s = patch()
+    let k = spacelab.engine.K_HELIX_TIMBRE
+    let x = spacelab.engine.PARAM_X[k]
+    let y = spacelab.engine.PARAM_Y[k]
+    s.params[k] = 0.25
+    ed.wheel(x, y, 0.02, false, s)
+    ed.wheel(x, y, 0.02, false, s)      // the engine has not yet taken the first
+    ed.wheel(x, y, 0.02, true, s)       // shift: a tenth
+    assert ed.nact == 4 && ed.act_kind[0] == ACT_BEGIN && ed.act_a[0] == k
+    assert ed.act_kind[3] == ACT_PARAM && std.f64.abs(ed.act_v[3] - 0.292) < 1.0e-9
+    let (knob, v) = ed.turning()
+    assert knob == k + 1 && std.f64.abs(v - 0.292) < 1.0e-9
+    for q in 0..(TURN_FRAMES - 1) { ed.tick() }
+    assert ed.nact == 4
+    ed.tick()
+    assert ed.nact == 5 && ed.act_kind[4] == ACT_END && ed.act_a[4] == k
+    let (none, _) = ed.turning()
+    assert none == 0
+    for q in 0..200 { ed.tick() }
+    assert ed.nact == 5
+    // one that moves on to another knob, or a click, ends it at once
+    ed.nact = 0
+    ed.wheel(x, y, 0.02, false, s)
+    let other = spacelab.engine.K_HELIX_SHAPE
+    ed.wheel(spacelab.engine.PARAM_X[other], spacelab.engine.PARAM_Y[other], 0.02, false, s)
+    assert ed.nact == 5 && ed.act_kind[2] == ACT_END && ed.act_a[2] == k && ed.act_kind[3] == ACT_BEGIN && ed.act_a[3] == other
+    ed.nact = 0
+    ed.mouse_down(x, y, s)
+    assert ed.nact == 2 && ed.act_kind[0] == ACT_END && ed.act_a[0] == other && ed.act_kind[1] == ACT_BEGIN && ed.act_a[1] == k
+    ed.mouse_up(x, y)
+    // it stops at the end of the travel, and does nothing off a knob, on a switch or under a page
+    ed.nact = 0
+    s.params[k] = 0.99
+    ed.wheel(x, y, 5.0, false, s)
+    ed.wheel(x, y, 0.05, false, s)
+    assert ed.nact == 2 && ed.act_v[1] == 1.0
+    ed.settle()
+    ed.nact = 0
+    ed.wheel(3.0, 900.0, 0.02, false, s)
+    ed.wheel(spacelab.engine.PARAM_X[spacelab.engine.S_HELIX_RANGE], spacelab.engine.PARAM_Y[spacelab.engine.S_HELIX_RANGE], 0.02, false, s)
+    ed.browser = 1
+    ed.wheel(x, y, 0.02, false, s)
+    assert ed.nact == 0
+}
+
+test "a double click puts a knob back to where it starts, and is a click for anything else" {
+    let ed = editor()
+    let s = patch()
+    for i in 0..spacelab.engine.NP {
+        ed.nact = 0
+        if spacelab.engine.PARAM_KIND[i] > 1 { continue }
+        s.params[i] = 0.77
+        ed.mouse_double(spacelab.engine.PARAM_X[i], spacelab.engine.PARAM_Y[i], s)
+        assert ed.nact == 3 && ed.act_kind[0] == ACT_BEGIN && ed.act_kind[1] == ACT_PARAM && ed.act_kind[2] == ACT_END && ed.act_a[1] == i && ed.drag == 0
+        assert ed.act_v[1] == spacelab.readout.rest_of(i, s) && ed.act_v[1] >= 0.0 && ed.act_v[1] <= 1.0
+        if i != spacelab.engine.K_RELAY_VALUE { assert ed.act_v[1] == spacelab.engine.PARAM_DEFAULT[i] }
+    }
+    ed.nact = 0
+    let b = spacelab.engine.B_HELIX_TO_AMP
+    s.params[b] = 0.0
+    ed.mouse_double(spacelab.engine.PARAM_X[b], spacelab.engine.PARAM_Y[b], s)
+    assert ed.nact == 1 && ed.act_kind[0] == ACT_PARAM && ed.act_v[0] == 1.0
+}
+
+test "the pointer takes a shape for what it is on, and leaving the window clears what it was on" {
+    let ed = editor()
+    let s = patch()
+    let k = spacelab.engine.K_HELIX_TIMBRE
+    let b = spacelab.engine.B_HELIX_TO_AMP
+    ed.mouse_move(spacelab.engine.PARAM_X[k], spacelab.engine.PARAM_Y[k], false)
+    assert ed.pointer() == 1 && ed.over == k + 1 && ed.hover == 0
+    ed.mouse_down(spacelab.engine.PARAM_X[k], spacelab.engine.PARAM_Y[k], s)
+    assert ed.pointer() == 2
+    ed.mouse_up(spacelab.engine.PARAM_X[k], spacelab.engine.PARAM_Y[k])
+    ed.mouse_move(spacelab.engine.PARAM_X[b], spacelab.engine.PARAM_Y[b], false)
+    assert ed.pointer() == 3
+    ed.mouse_move(spacelab.engine.OUT_X[3], spacelab.engine.OUT_Y[3], false)
+    assert ed.pointer() == 4 && ed.over == 0 && ed.listens(s) != 0
+    ed.mouse_left()
+    assert ed.pointer() == 0 && ed.hover == 0 && ed.listens(s) == 0
+    // under an open page there is nothing to point at
+    ed.settings = 1
+    ed.mouse_move(spacelab.engine.OUT_X[3], spacelab.engine.OUT_Y[3], false)
+    assert ed.hover == 0 && ed.listens(s) == 0
+}
+
+test "every tag and scope keeps inside the panel, clear of its knob or socket" {
+    let s = patch()
+    for i in 0..spacelab.engine.NP {
+        if spacelab.engine.PARAM_KIND[i] > 1 { continue }
+        for step in 0..41u64 {
+            let buf: [u8; 32] = [0; 32]
+            let m = spacelab.readout.knob_text(i, step.to_f64() / 40.0, s, mut buf)
+            assert m > 0 && m <= 9
+            for q in 0..m { assert buf[q] >= 32 && buf[q] < 96 }
+            let half = std.f64.max(0.5 * (6.0 * m.to_f64() - 1.0) * 2.6 + 11.0, 31.0)
+            let (x, y) = spacelab.scene.tag_place(i, half)
+            assert x - half > 2.0 && x + half < FB_W.to_f64() - 2.0 && y - 16.0 > 40.0 && y + 16.0 < FB_H.to_f64()
+            assert std.f64.abs(y - spacelab.engine.PARAM_Y[i]) - 16.0 > (if spacelab.engine.PARAM_KIND[i] == 0 { 38.0 } else { 26.0 })
+        }
+    }
+    for q in 0..(spacelab.engine.NIN + spacelab.engine.NOUT) {
+        let out = q >= spacelab.engine.NIN
+        let sx = if out { spacelab.engine.OUT_X[q - spacelab.engine.NIN] } else { spacelab.engine.IN_X[q] }
+        let sy = if out { spacelab.engine.OUT_Y[q - spacelab.engine.NIN] } else { spacelab.engine.IN_Y[q] }
+        let (x, y) = spacelab.scene.scope_place(sx, sy)
+        assert x - spacelab.scene.SCOPE_HALF_X > 4.0 && x + spacelab.scene.SCOPE_HALF_X < FB_W.to_f64() - 4.0
+        assert y - spacelab.scene.SCOPE_HALF_Y > 42.0 && y + spacelab.scene.SCOPE_HALF_Y < FB_H.to_f64() - 4.0
+        assert std.f64.abs(x - sx) - spacelab.scene.SCOPE_HALF_X > 22.0
+    }
+}
+
+/// Whether knob `i` at `v` says `want`.
+fn says(s: spacelab.engine.Shared, i: u64, v: f64, want: str) -> bool {
+    let buf: [u8; 32] = [0; 32]
+    let n = spacelab.readout.knob_text(i, v, s, mut buf)
+    let w: [u8] = want
+    if n != w.len() { return false }
+    for q in 0..n { if buf[q] != w[q] { return false } }
+    true
+}
+
+test "a knob says its value in the unit its module works in" {
+    let s = patch()
+    s.params[spacelab.engine.B_HELIX_NOTES] = 0.0
+    assert says(s, spacelab.engine.K_HELIX_MAIN_PITCH, 0.5, "440 HZ") && says(s, spacelab.engine.K_HELIX_MAIN_PITCH, 0.0, "27.5 HZ") && says(s, spacelab.engine.K_HELIX_MAIN_PITCH, 1.0, "7.04 KHZ")
+    s.params[spacelab.engine.B_HELIX_NOTES] = 1.0
+    assert says(s, spacelab.engine.K_HELIX_MAIN_PITCH, 0.5, "0.0 ST") && says(s, spacelab.engine.K_HELIX_MAIN_PITCH, 0.625, "+12.0 ST")
+    s.params[spacelab.engine.S_HELIX_RANGE] = 0.0
+    assert says(s, spacelab.engine.K_HELIX_MOD_PITCH, 0.0, "0.25 HZ")
+    s.params[spacelab.engine.S_HELIX_RANGE] = 2.0
+    assert says(s, spacelab.engine.K_HELIX_MOD_PITCH, 0.5, "X 1.00")
+    assert says(s, spacelab.engine.K_HELIX_SYMMETRY, 0.62, "6.2") && says(s, spacelab.engine.K_HELIX_SYMMETRY, 0.0, "0.0") && says(s, spacelab.engine.K_HELIX_SYMMETRY, 1.0, "10.0")
+    assert says(s, spacelab.engine.K_ARC_ATTACK_A, 0.0, "1.0 MS") && says(s, spacelab.engine.K_ARC_ATTACK_A, 1.0, "10.0 S")
+    assert says(s, spacelab.engine.K_SIDEBAND_SHIFT, 0.5, "0.00 HZ") && says(s, spacelab.engine.K_SIDEBAND_SHIFT, 0.0, "-5.00 KHZ")
+    assert says(s, spacelab.engine.K_DOCK_PAN_2, 0.5, "CENTRE") && says(s, spacelab.engine.K_DOCK_PAN_2, 0.2, "L 30")
+    assert says(s, spacelab.engine.K_HELIX_TIMBRE_AMT, 0.0, "-100%") && says(s, spacelab.engine.K_HELIX_TIMBRE_AMT, 0.75, "+50%")
+}
+
+/// A signal of `hz` put through the tap and looked at for `frames` frames, as the window does.
+fn watched(hz: f64, slow: bool, frames: u64) -> spacelab.scope.Scope {
+    let t = spacelab.tap.silent()
+    let c = spacelab.scope.closed()
+    let code = spacelab.tap.code(false, 3, slow)
+    t.want = code
+    let phase: f64 = 0.1
+    for f in 0..frames {
+        let _ = t.ready(96000.0, 0)
+        for i in 0..1600 {
+            phase += hz / 96000.0
+            phase -= std.f64.floor(phase)
+            t.push(3.0 * std.f64.sin(2.0 * std.f64.PI * phase) + 1.2 * std.f64.sin(4.0 * std.f64.PI * phase + 0.7))
+        }
+        c.look(t, code)
+    }
+    c
+}
+
+test "the scope finds the pitch of a signal and its trace stands still" {
+    for hz in [32.7f64, 55.0, 110.0, 261.63, 440.0, 1318.5, 4000.0] {
+        let a = watched(hz, false, 60)
+        assert a.ready == 1 && std.f64.abs(a.hz / hz - 1.0) < 0.003
+        assert a.peak > 6.0 && a.peak < 8.4 && a.full == 5.0 && a.low == -5.0
+        // frames later the same trace is there
+        let b = watched(hz, false, 91)
+        let off: f64 = 0.0
+        for q in 0..160 { off = std.f64.max(off, std.f64.abs(a.pts[q] - b.pts[q])) }
+        if off >= 0.45 { assert hz == off }
+    }
+    // a slow one is not given a pitch: it rolls, and fills the glass after two seconds
+    let c = watched(1.0, true, 30)
+    assert c.ready == 1 && c.hz == 0.0 && c.from > 60 && c.from < 130
+    assert watched(1.0, true, 150).from == 0
+}
+
+test "tag, scope and rings rest when nothing changes, and close when the pointer goes" {
+    let ed = editor()
+    let s = shown_patch()
+    let live = playing()
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    live.ring[s.src[0].to_u64()] = 0.75
+    live.scope = watched(220.0, false, 20)
+    ed.mouse_move(spacelab.engine.OUT_X[3], spacelab.engine.OUT_Y[3], false)
+    a.advance(ed, s, live)
+    assert a.busy == 1 && a.scope > 0.0 && a.glow[s.src[0].to_u64()] > 0.2
+    for q in 0..900 { a.advance(ed, s, live) }
+    assert a.busy == 0 && a.scope == 1.0 && a.glow[s.src[0].to_u64()] == 0.75
+    ed.mouse_move(4.0, 900.0, false)
+    live.ring[s.src[0].to_u64()] = 0.0
+    ed.wheel(spacelab.engine.PARAM_X[11], spacelab.engine.PARAM_Y[11], 0.1, false, s)
+    a.advance(ed, s, live)
+    assert a.scope == 0.0 && a.tag > 0.0 && a.tag_id == 11
+    ed.settle()
+    for q in 0..900 { a.advance(ed, s, live) }
+    assert a.busy == 0 && a.tag == 0.0 && a.over == 0.0 && a.glow[s.src[0].to_u64()] == 0.0
 }

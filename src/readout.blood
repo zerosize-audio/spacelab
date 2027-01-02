@@ -1,0 +1,255 @@
+/// What a knob says while it is turned, and a socket while the pointer is on it. A knob's figure
+/// is in the unit its module works in, by the same law (engine.blood); a knob whose travel has no
+/// unit of its own reads 0 to 10, and one that turns an amount either way, per cent.
+namespace spacelab.readout
+
+/// `v` with `places` figures after the point, and a sign in front when `signed`.
+pub fn put_number(mut buf: [u8], at: u64, v: f64, places: u64, signed: bool) -> u64 {
+    let k: u64 = if places == 0 { 1 } else if places == 1 { 10 } else { 100 }
+    let whole = (std.f64.min(std.f64.abs(v), 1.0e9) * k.to_f64() + 0.5).to_u64()
+    let n = at
+    if v < 0.0 && whole > 0 { n = spacelab.ui.put(mut buf, n, "-") } else if signed && whole > 0 { n = spacelab.ui.put(mut buf, n, "+") }
+    let figures: [u8; 24] = [0; 24]
+    let many: u64 = 0
+    let left = whole
+    loop {
+        figures[many] = '0' + (left % 10).to_u8()
+        many += 1
+        left = left / 10
+        if many == places && places > 0 {
+            figures[many] = '.'
+            many += 1
+            if left == 0 {
+                figures[many] = '0'
+                many += 1
+            }
+        }
+        if left == 0 && many > places { break }
+    }
+    for q in 0..many {
+        if n < buf.len() {
+            buf[n] = figures[many - 1 - q]
+            n += 1
+        }
+    }
+    n
+}
+
+pub fn put_hz(mut buf: [u8], at: u64, hz: f64, signed: bool) -> u64 {
+    let a = std.f64.abs(hz)
+    if a >= 999.5 {
+        let n = put_number(mut buf, at, hz / 1000.0, if a < 9995.0 { 2 } else { 1 }, signed)
+        return spacelab.ui.put(mut buf, n, " KHZ")
+    }
+    let n = put_number(mut buf, at, hz, if a < 9.995 { 2 } else if a < 99.95 { 1 } else { 0 }, signed)
+    spacelab.ui.put(mut buf, n, " HZ")
+}
+
+fn put_time(mut buf: [u8], at: u64, seconds: f64) -> u64 {
+    if seconds >= 0.9995 {
+        let n = put_number(mut buf, at, seconds, if seconds < 9.995 { 2 } else { 1 }, false)
+        return spacelab.ui.put(mut buf, n, " S")
+    }
+    let n = put_number(mut buf, at, seconds * 1000.0, if seconds < 0.00995 { 1 } else { 0 }, false)
+    spacelab.ui.put(mut buf, n, " MS")
+}
+
+fn put_unit(mut buf: [u8], v: f64, places: u64, signed: bool, unit: str) -> u64 {
+    let n = put_number(mut buf, 0, v, places, signed)
+    spacelab.ui.put(mut buf, n, unit)
+}
+
+/// The modulation oscillators' pitch: their own in LOW and HIGH, a ratio in TRACK.
+fn put_modulator(mut buf: [u8], range: f64, v: f64) -> u64 {
+    if range < 0.5 { return put_hz(mut buf, 0, spacelab.engine.slow_hz(v), false) }
+    if range < 1.5 { return put_hz(mut buf, 0, spacelab.engine.audio_hz(v), false) }
+    let n = spacelab.ui.put(mut buf, 0, "X ")
+    put_number(mut buf, n, spacelab.dsp.exp2(4.0 * v - 2.0), 2, false)
+}
+
+/// The main oscillators' pitch: in hertz by itself, in semitones from the key when they follow notes.
+fn put_pitch(mut buf: [u8], notes: f64, v: f64) -> u64 {
+    if notes > 0.5 { put_unit(mut buf, 96.0 * (v - 0.5), 1, true, " ST") } else { put_hz(mut buf, 0, spacelab.engine.audio_hz(v), false) }
+}
+
+/// What knob `i` says at `v` of its travel, with the rest of the panel as `s` has it: written into
+/// `buf`, and how long it is.
+pub fn knob_text(i: u64, v: f64, s: spacelab.engine.Shared, mut buf: [u8; 32]) -> u64 {
+    let p = s.params
+    if i == spacelab.engine.K_HELIX_MAIN_PITCH { return put_pitch(mut buf, p[spacelab.engine.B_HELIX_NOTES], v) }
+    if i == spacelab.engine.K_PRISM_PITCH { return put_pitch(mut buf, p[spacelab.engine.B_PRISM_NOTES], v) }
+    if i == spacelab.engine.K_HELIX_MOD_PITCH { return put_modulator(mut buf, p[spacelab.engine.S_HELIX_RANGE], v) }
+    if i == spacelab.engine.K_PRISM_MOD_PITCH { return put_modulator(mut buf, p[spacelab.engine.S_PRISM_RANGE], v) }
+    if i == spacelab.engine.K_HELIX_MAIN_FINE || i == spacelab.engine.K_HELIX_MOD_FINE || i == spacelab.engine.K_PRISM_FINE || i == spacelab.engine.K_PRISM_MOD_FINE {
+        return put_unit(mut buf, 400.0 * (v - 0.5), 0, true, " CT")
+    }
+    if i == spacelab.engine.K_FLUX_RATE_A || i == spacelab.engine.K_FLUX_RATE_B { return put_hz(mut buf, 0, 0.05 * spacelab.dsp.exp2(10.0 * v), false) }
+    if i == spacelab.engine.K_FLUX_FREQ_A || i == spacelab.engine.K_FLUX_FREQ_B { return put_hz(mut buf, 0, 20.0 * spacelab.dsp.exp2(10.0 * v), false) }
+    if i == spacelab.engine.K_FLUX_WIDTH_A || i == spacelab.engine.K_FLUX_WIDTH_B {
+        let n = spacelab.ui.put(mut buf, 0, "Q ")
+        return put_number(mut buf, n, 0.5 * spacelab.dsp.exp2(6.0 * v), 1, false)
+    }
+    if i == spacelab.engine.K_SIDEBAND_SHIFT {
+        let k = 2.0 * v - 1.0
+        return put_hz(mut buf, 0, 5000.0 * k * k * k, true)
+    }
+    if i == spacelab.engine.K_SIDEBAND_CARRIER { return put_hz(mut buf, 0, spacelab.engine.audio_hz(v), false) }
+    if i >= spacelab.engine.K_ARC_ATTACK_A && i <= spacelab.engine.K_ARC_DECAY_D { return put_time(mut buf, 0, spacelab.dsp.arc_time(v)) }
+    if i >= spacelab.engine.K_DOCK_PAN_2 && i <= spacelab.engine.K_DOCK_PAN_5 {
+        let side = std.f64.round(100.0 * (v - 0.5))
+        if side == 0.0 { return spacelab.ui.put(mut buf, 0, "CENTRE") }
+        let n = spacelab.ui.put(mut buf, 0, if side < 0.0 { "L " } else { "R " })
+        return put_number(mut buf, n, std.f64.abs(side), 0, false)
+    }
+    if i == spacelab.engine.K_DOCK_GAIN {
+        let most: [f64; 3] = [10.0, 25.0, 40.0]
+        return put_unit(mut buf, most[std.num.min(p[spacelab.engine.S_DOCK_RANGE].to_u64(), 2)] * v, 1, true, " DB")
+    }
+    let m = spacelab.engine.PARAM_MODULE[i]
+    if m == 5 { return relay_text(i, v, p, mut buf) }
+    if m == 6 { return cadence_text(i, v, mut buf) }
+    if m == 9 { return vector_text(i, v, p, mut buf) }
+    // the amounts that reach both ways from the middle
+    if spacelab.engine.PARAM_DEFAULT[i] == 0.5 && spacelab.engine.PARAM_ROLE[i] == 3 && !one_way(i) { return put_unit(mut buf, 200.0 * (v - 0.5), 0, true, "%") }
+    put_number(mut buf, 0, 10.0 * v, 1, false)
+}
+
+/// The amount knobs that start from nothing at the left.
+fn one_way(i: u64) -> bool {
+    i == spacelab.engine.K_HELIX_MAIN_FM_AMT || i == spacelab.engine.K_HELIX_MOD_FM_AMT || i == spacelab.engine.K_SIDEBAND_FM_AMT || i == spacelab.engine.K_SIDEBAND_CAR_FM_AMT
+}
+
+fn relay_text(i: u64, v: f64, p: [f64; 204], mut buf: [u8; 32]) -> u64 {
+    if i == spacelab.engine.K_RELAY_NOTE_BUS {
+        let n = spacelab.ui.put(mut buf, 0, "BUS ")
+        buf[n] = 'E' + (v * 3.0 + 0.5).to_u8()
+        return n + 1
+    }
+    if i == spacelab.engine.K_RELAY_SETTING {
+        let q = (v * 4.0 + 0.5).to_u64()
+        return spacelab.ui.put(mut buf, 0, if q == 0 { "TRANSPOSE" } else if q == 1 { "FINE" } else if q == 2 { "VELOCITY" } else if q == 3 { "BEND" } else { "CHANNEL" })
+    }
+    if i == spacelab.engine.K_RELAY_VALUE {
+        let q = (p[spacelab.engine.K_RELAY_SETTING] * 4.0 + 0.5).to_u64()
+        if q == 0 { return put_unit(mut buf, std.f64.round((v - 0.5) * 48.0), 0, true, " ST") }
+        if q == 1 { return put_unit(mut buf, (v - 0.5) * 100.0, 0, true, " CT") }
+        if q == 2 { return spacelab.ui.put(mut buf, 0, if v < 0.25 { "SOFT" } else if v < 0.75 { "LINEAR" } else { "HARD" }) }
+        if q == 3 { return spacelab.ui.put(mut buf, 0, if v > 0.5 { "ON" } else { "OFF" }) }
+        let channel = std.f64.round(v * 16.0)
+        if channel < 0.5 { return spacelab.ui.put(mut buf, 0, "ANY") }
+        let n = spacelab.ui.put(mut buf, 0, "CH ")
+        return put_number(mut buf, n, channel, 0, false)
+    }
+    if i == spacelab.engine.K_RELAY_CTRL_BUS {
+        let q = (v * 11.0 + 0.5).to_u64()
+        buf[0] = '1' + (q / 2).to_u8()
+        buf[1] = 'A' + (q % 2).to_u8()
+        return 2
+    }
+    if i == spacelab.engine.K_RELAY_VALUE_2 {
+        let n = spacelab.ui.put(mut buf, 0, "CC ")
+        return put_number(mut buf, n, std.f64.round(127.0 * v), 0, false)
+    }
+    if i == spacelab.engine.K_RELAY_PRESET {
+        let n = spacelab.ui.put(mut buf, 0, "SLOT ")
+        return spacelab.ui.put_slot(mut buf, n, 1 + (v * (spacelab.engine.SLOTS - 1).to_f64() + 0.5).to_u64())
+    }
+    put_number(mut buf, 0, 10.0 * v, 1, false)
+}
+
+fn cadence_text(i: u64, v: f64, mut buf: [u8; 32]) -> u64 {
+    if i == spacelab.engine.K_CADENCE_TEMPO { return put_unit(mut buf, 30.0 * spacelab.dsp.exp2(3.321928094887362 * v), 0, false, " BPM") }
+    if i == spacelab.engine.K_CADENCE_DELAY {
+        if v < 0.005 { return spacelab.ui.put(mut buf, 0, "OFF") }
+        return put_time(mut buf, 0, 0.01 + 0.98 * v)
+    }
+    if i == spacelab.engine.K_CADENCE_CLOCK_RATE {
+        let n = spacelab.ui.put(mut buf, 0, "X ")
+        return put_number(mut buf, n, spacelab.dsp.exp2(std.f64.floor(3.99 * v)), 0, false)
+    }
+    if i == spacelab.engine.K_CADENCE_CLOCK_CV_AMT { return put_unit(mut buf, 200.0 * (v - 0.5), 0, true, "%") }
+    if i == spacelab.engine.K_CADENCE_STAGE { return put_number(mut buf, 0, 1.0 + std.f64.round(15.0 * v), 0, false) }
+    if i == spacelab.engine.K_CADENCE_INTERVAL { return put_number(mut buf, 0, 1.0 + std.f64.round(7.0 * v), 0, false) }
+    if i == spacelab.engine.K_CADENCE_VOLTAGE { return put_unit(mut buf, 10.0 * v, 2, false, " V") }
+    if i == spacelab.engine.K_CADENCE_CENTS { return put_unit(mut buf, 100.0 * (v - 0.5), 0, true, " CT") }
+    if i == spacelab.engine.K_CADENCE_LOOP_END {
+        let q = std.f64.round(10.0 * v)
+        if q < 0.5 { return spacelab.ui.put(mut buf, 0, "OFF") }
+        if q > 9.5 { return spacelab.ui.put(mut buf, 0, "ALWAYS") }
+        return put_number(mut buf, 0, q, 0, false)
+    }
+    if i == spacelab.engine.K_CADENCE_START_COUNT {
+        let q = 1.0 + std.f64.round(9.0 * v)
+        if q > 9.5 { return spacelab.ui.put(mut buf, 0, "ALWAYS") }
+        return put_number(mut buf, 0, q, 0, false)
+    }
+    put_number(mut buf, 0, 10.0 * v, 1, false)
+}
+
+fn vector_text(i: u64, v: f64, p: [f64; 204], mut buf: [u8; 32]) -> u64 {
+    if i == spacelab.engine.K_VECTOR_SMOOTH { return put_time(mut buf, 0, 0.0005 + 0.2 * v) }
+    if i == spacelab.engine.K_VECTOR_BEND_RANGE { return put_unit(mut buf, 1.0 + std.f64.round(95.0 * v), 0, false, " ST") }
+    if i == spacelab.engine.K_VECTOR_RATE {
+        let clock = p[spacelab.engine.S_VECTOR_CLOCK]
+        if clock > 1.5 { return spacelab.ui.put(mut buf, 0, "JACK") }
+        if clock > 0.5 { return put_hz(mut buf, 0, 0.5 * spacelab.dsp.exp2(6.321928094887363 * v), false) }
+        let steps: [str; 8] = ["1/1", "1/2", "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32"]
+        return spacelab.ui.put(mut buf, 0, steps[std.num.min((v * 7.99).to_u64(), 7)])
+    }
+    if i == spacelab.engine.K_VECTOR_GATE { return if v >= 0.999 { spacelab.ui.put(mut buf, 0, "TIED") } else { put_unit(mut buf, 5.0 + 95.0 * v, 0, false, "%") } }
+    if i == spacelab.engine.K_VECTOR_OCTAVES || i == spacelab.engine.K_VECTOR_VOICES { return put_number(mut buf, 0, 1.0 + std.f64.floor(3.0 * v + 0.5), 0, false) }
+    if i == spacelab.engine.K_VECTOR_SWING { return put_unit(mut buf, 50.0 * v, 0, false, "%") }
+    if i == spacelab.engine.K_VECTOR_SPREAD { return put_unit(mut buf, 50.0 * v, 0, false, " CT") }
+    put_number(mut buf, 0, 10.0 * v, 1, false)
+}
+
+/// Where knob `i` goes back to on a double click. RELAY's VALUE goes to what the setting it shows
+/// starts as.
+pub fn rest_of(i: u64, s: spacelab.engine.Shared) -> f64 {
+    if i == spacelab.engine.K_RELAY_VALUE {
+        let q = (s.params[spacelab.engine.K_RELAY_SETTING] * 4.0 + 0.5).to_u64()
+        return if q == 3 { 1.0 } else if q == 4 { 0.0 } else { 0.5 }
+    }
+    spacelab.engine.PARAM_DEFAULT[i]
+}
+
+/// The figure for the signal a scope is looking at: in the scope itself (`inside`) how large it is,
+/// in the case strip's display its pitch when it has one.
+pub fn signal_text(c: spacelab.scope.Scope, inside: bool, mut buf: [u8; 32]) -> u64 {
+    if c.ready == 0 { return 0 }
+    if c.code >= spacelab.tap.SLOW { return put_unit(mut buf, c.now, if inside { 1 } else { 2 }, false, " V") }
+    if c.hz > 0.0 && !inside { return put_hz(mut buf, 0, c.hz, false) }
+    put_unit(mut buf, c.peak, 1, false, " VPP")
+}
+
+const MODULES: [str; 10] = ["HELIX", "PRISM", "FLUX", "SIDEBAND", "APERTURE", "RELAY", "CADENCE", "ARC", "DOCK", "VECTOR"]
+
+/// How many letters the display on the case strip holds.
+pub const STRIP_LETTERS: u64 = 23
+
+/// A control's or socket's name with its module's in front, or by itself when both do not fit in `room`.
+fn put_title(mut buf: [u8; 32], module: u64, label: str, room: u64) -> u64 {
+    let n: u64 = 0
+    if MODULES[module].len() + 1 + label.len() <= room {
+        n = spacelab.ui.put(mut buf, 0, MODULES[module])
+        n = spacelab.ui.put(mut buf, n, " ")
+    }
+    spacelab.ui.put(mut buf, n, label)
+}
+
+/// The name by the socket the scope is on.
+pub fn socket_label(ed: spacelab.ui.Editor) -> str { if ed.hover == 3 { spacelab.engine.out_label(ed.hover_id) } else { spacelab.engine.in_label(ed.hover_id) } }
+
+/// What the display on the case strip says about the knob being turned or the socket under the
+/// pointer: its name at the left and its figure at the right, and how long they are; 0, 0 for nothing.
+pub fn strip_words(ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: spacelab.ui.Live, mut left: [u8; 32], mut right: [u8; 32]) -> (u64, u64) {
+    let (knob, v) = ed.turning()
+    if knob != 0 {
+        let m = knob_text(knob - 1, v, s, mut right)
+        return (put_title(mut left, spacelab.engine.PARAM_MODULE[knob - 1].to_u64(), spacelab.engine.param_label(knob - 1), STRIP_LETTERS - m - 1), m)
+    }
+    if ed.hover == 0 || ed.drag != 0 || live.scope.ready == 0 || live.scope.code == 0 { return (0, 0) }
+    let m = signal_text(live.scope, false, mut right)
+    let module = if ed.hover == 3 { spacelab.engine.OUT_MODULE[ed.hover_id].to_u64() } else { spacelab.engine.IN_MODULE[ed.hover_id].to_u64() }
+    (put_title(mut left, module, socket_label(ed), STRIP_LETTERS - m - 1), m)
+}

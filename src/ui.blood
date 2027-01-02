@@ -34,6 +34,11 @@ pub struct Editor {
     sheet: u64          // RGBA sheet of the parts that move, SHEET_BYTES
     font: u64           // glyph coverage, FONT_BYTES
     mask: u64           // one coverage byte per pixel, scratch for drawing a cable
+    over: u64           // 1 + the control under the pointer, 0 for none
+    turn: u64           // frames the knob the wheel or a double click moved goes on saying its value
+    turn_id: u64
+    turn_value: f64
+    turn_open: u64      // 1 while the host still has to be told that the wheel's gesture is over
     hover: u64          // 0 nothing, 2 an input, 3 an output under the pointer
     hover_id: u64
     drag: u64           // 0 none, 1 knob, 2 cable held by its output end, 3 cable held by its input end
@@ -82,6 +87,8 @@ pub struct Live {
     rolled: u64             // the level of the random patch on the panel, 0 when it is not one
     rolled_own: bool        // that patch plays by itself
     undo: bool              // there is something for BACK to bring back
+    ring: [f64; 87]         // the signal at each patched output, 0..1, for the lights round the plugs
+    scope: spacelab.scope.Scope     // the signal at the socket under the pointer
 }
 
 /// What a point on the panel is over. kind: 0 nothing, 1 control, 2 input socket, 3 output socket.
@@ -92,6 +99,10 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.drag = 0
     ed.drag_id = 0
     ed.nact = 0
+    ed.hover = 0
+    ed.over = 0
+    ed.turn = 0
+    ed.turn_open = 0
     ed.browser = 0
     ed.settings = 0
     ed.unsaved = 0
@@ -245,8 +256,17 @@ pub fn hit_test(x: f64, y: f64) -> Hit {
 
 /// Mouse button pressed at panel position (x, y). `s` is the patch as the engine has it.
 pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shared) {
+    ed.settle()
     ed.mx = x
     ed.my = y
+    ed.press(x, y, s)
+    if ed.browser == 1 || ed.settings == 1 || ed.drag > 1 {
+        ed.hover = 0
+        ed.over = 0
+    }
+}
+
+fn Editor.press(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shared) {
     // The preset list, while open, takes the click: a row loads its slot, anywhere else closes it.
     // The settings page, while open, takes the click: a choice sets it, anywhere else closes the page.
     if ed.settings == 1 {
@@ -352,12 +372,110 @@ pub fn Editor.mouse_move(mut ed: Editor, x: f64, y: f64, fine: bool) {
     }
     ed.mx = x
     ed.my = y
-    // With nothing held, remember which socket the pointer is over: its cables are shown in full.
-    if ed.drag == 0 {
-        let h = hit_test(x, y)
-        ed.hover = if h.kind == 2 || h.kind == 3 { h.kind } else { 0 }
-        ed.hover_id = h.id
+    if ed.drag == 0 { ed.point(x, y) }
+}
+
+/// With nothing held, remember what the pointer is over: a socket's cables are shown in full and its
+/// signal on the scope, a control is lit a little. Under an open page there is nothing to point at.
+fn Editor.point(mut ed: Editor, x: f64, y: f64) {
+    let h = if ed.browser == 1 || ed.settings == 1 { Hit { kind: 0, id: 0 } } else { hit_test(x, y) }
+    ed.hover = if h.kind == 2 || h.kind == 3 { h.kind } else { 0 }
+    ed.hover_id = h.id
+    ed.over = if h.kind == 1 && y > BROWSER_Y1 { h.id + 1 } else { 0 }
+}
+
+/// The pointer has left the window.
+pub fn Editor.mouse_left(mut ed: Editor) {
+    if ed.drag != 0 { return }
+    ed.hover = 0
+    ed.over = 0
+    if ed.browser == 0 && ed.settings == 0 {
+        ed.mx = 0.5 * FB_W.to_f64()
+        ed.my = 0.5 * FB_H.to_f64()
     }
+}
+
+/// How long a knob goes on saying its value after the wheel or a double click, in frames; the
+/// wheel's gesture is over for the host at the same moment.
+const TURN_FRAMES: u64 = 54
+
+/// A second click in the same place: a knob goes back to where it starts. Anything else takes it as
+/// one more click.
+pub fn Editor.mouse_double(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shared) {
+    let h = hit_test(x, y)
+    if ed.browser == 1 || ed.settings == 1 || h.kind != 1 || spacelab.engine.PARAM_KIND[h.id] > 1 {
+        ed.mouse_down(x, y, s)
+        return
+    }
+    ed.settle()
+    ed.mx = x
+    ed.my = y
+    ed.turn = TURN_FRAMES
+    ed.turn_id = h.id
+    ed.turn_value = spacelab.readout.rest_of(h.id, s)
+    ed.push(ACT_BEGIN, h.id, 0, 0.0)
+    ed.push(ACT_PARAM, h.id, 0, ed.turn_value)
+    ed.push(ACT_END, h.id, 0, 0.0)
+}
+
+/// The wheel, or two fingers, over (x, y): `by` is a share of a knob's whole travel, up for more.
+pub fn Editor.wheel(mut ed: Editor, x: f64, y: f64, by: f64, fine: bool, s: spacelab.engine.Shared) {
+    if ed.drag != 0 || ed.browser == 1 || ed.settings == 1 || by == 0.0 { return }
+    let h = hit_test(x, y)
+    if h.kind != 1 || spacelab.engine.PARAM_KIND[h.id] > 1 { return }
+    if ed.turn_open == 0 || ed.turn_id != h.id {
+        ed.settle()
+        ed.turn_id = h.id
+        ed.turn_value = s.params[h.id]
+        ed.turn_open = 1
+        ed.push(ACT_BEGIN, h.id, 0, 0.0)
+    }
+    ed.turn = TURN_FRAMES
+    let to = std.f64.clamp(ed.turn_value + std.f64.clamp(by, -0.1, 0.1) * (if fine { 0.1 } else { 1.0 }), 0.0, 1.0)
+    if to != ed.turn_value {
+        ed.turn_value = to
+        ed.push(ACT_PARAM, h.id, 0, to)
+    }
+}
+
+/// End what the wheel began.
+pub fn Editor.settle(mut ed: Editor) {
+    if ed.turn_open == 1 { ed.push(ACT_END, ed.turn_id, 0, 0.0) }
+    ed.turn_open = 0
+    ed.turn = 0
+}
+
+/// A sixtieth of a second has passed.
+pub fn Editor.tick(mut ed: Editor) {
+    if ed.turn == 0 { return }
+    ed.turn -= 1
+    if ed.turn == 0 { ed.settle() }
+}
+
+/// 1 + the knob being turned, 0 for none, and where it has been turned to.
+pub fn Editor.turning(ed: Editor) -> (u64, f64) {
+    if ed.drag == 1 { (ed.drag_id + 1, ed.drag_value) } else if ed.turn > 0 { (ed.turn_id + 1, ed.turn_value) } else { (0, 0.0) }
+}
+
+/// What the scope is to listen to, as tap.blood has it: the signal at the socket under the pointer.
+/// An input that is sent audio is shown as audio, whatever it is for.
+pub fn Editor.listens(ed: Editor, s: spacelab.engine.Shared) -> u64 {
+    if ed.drag != 0 || ed.hover == 0 { return 0 }
+    if ed.hover == 3 { return spacelab.tap.code(false, ed.hover_id, spacelab.engine.OUT_KIND[ed.hover_id] != 0) }
+    let slow = !spacelab.engine.IN_AUDIO[ed.hover_id]
+    for c in 0..s.ncab { if s.dst[c].to_u64() == ed.hover_id { slow = spacelab.engine.OUT_KIND[s.src[c].to_u64()] != 0 } }
+    spacelab.tap.code(true, ed.hover_id, slow)
+}
+
+/// The pointer's shape over what it is on: 0 an arrow, 1 an open hand, 2 a closed one, 3 a pointing
+/// finger, 4 a cross.
+pub fn Editor.pointer(ed: Editor) -> u32 {
+    if ed.drag == 1 { return 2 }
+    if ed.drag != 0 || ed.hover != 0 { return 4 }
+    if ed.over != 0 { return if spacelab.engine.PARAM_KIND[ed.over - 1] <= 1 { 1 } else { 3 } }
+    if ed.browser == 1 { return if list_slot(ed.mx, ed.my) != NO_SLOT { 3 } else { 0 } }
+    if ed.settings == 1 { return if bounce_choice(ed.mx, ed.my) != 0 || tone_choice(ed.mx, ed.my) != 999 || index_choice(ed.mx, ed.my) != 999 || colour_choice(ed.mx, ed.my) != 999 { 3 } else { 0 } }
+    if in_display(ed.mx, ed.my) || in_settings_button(ed.mx, ed.my) || in_strip(ed.mx, ed.my, RND_X0, RND_X1) || in_strip(ed.mx, ed.my, BACK_X0, BACK_X1) || level_choice(ed.mx, ed.my) != NO_LEVEL { 3 } else { 0 }
 }
 
 pub fn Editor.mouse_up(mut ed: Editor, x: f64, y: f64) {
@@ -373,6 +491,7 @@ pub fn Editor.mouse_up(mut ed: Editor, x: f64, y: f64) {
         if h.kind == 3 { ed.push(ACT_CONNECT, h.id, ed.drag_id, 0.0) }
     }
     ed.drag = 0
+    ed.point(x, y)
 }
 
 // ---- Drawing ------------------------------------------------------------------------------
@@ -967,7 +1086,14 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     }
     strip_box(fb, BACK_X0, BACK_X1)
     strip_label(ed.colours, fb, ed.font, 0.5 * (BACK_X0 + BACK_X1), "BACK", if !live.undo { 0 } else if in_strip(ed.mx, ed.my, BACK_X0, BACK_X1) { 2 } else { 1 })
-    if live.rolled != 0 {
+    let said: [u8; 32] = [0; 32]
+    let figure: [u8; 32] = [0; 32]
+    let (sl, sr) = spacelab.readout.strip_words(ed, s, live, mut said, mut figure)
+    if sl != 0 {
+        strip_box(fb, ROLLED_X0, ROLLED_X1)
+        draw_text(fb, ed.font, ROLLED_X0 + 14.0, 23.0, said[0..sl], false, r, g, b)
+        draw_text(fb, ed.font, ROLLED_X1 - 14.0, 23.0, figure[0..sr], true, tr, tg, tb)
+    } else if live.rolled != 0 {
         let line: [u8; 32] = [0; 32]
         line[0] = '0' + live.rolled.to_u8()
         let n_at = put(mut line, 1, "  ")

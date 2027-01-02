@@ -8,7 +8,11 @@ them, four voices. CLAP first; VST3 through a wrapper. It builds for Apple Silic
 Linux, the two targets Blood has; Blood does not build for Windows, so there is no Windows
 version.
 
-![The SpaceLab panel with a patch: drawn by the plugin's own shader from path-traced parts, with lit displays and ray-traced cables](docs/editor.jpg)
+![The SpaceLab panel with a patch: drawn by the plugin's own shader from path-traced parts, with lit displays, ray-traced cables and a ring of light round each plug that follows its signal](docs/editor.jpg)
+
+| A socket under the pointer shows its signal | A knob says its value while it turns |
+|---|---|
+| ![A small scope beside HELIX's MAIN WAVE socket, with the wave and its size](docs/scope.jpg) | ![A tag over HELIX's SYMMETRY knob that reads 6.2](docs/knob.jpg) |
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
@@ -204,6 +208,18 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
     a build machine where the four-voice figure under "Not done" is 1.7 times, so expect about
     twice that on an M4. That is an estimate; it has not been measured there.
   - As with a preset, the host is not told of each control a roll moves.
+- Turning a knob: drag it, or use the wheel or two fingers over it (the host gets one gesture,
+  which ends nine tenths of a second after the last move); shift makes either ten times finer, and a double
+  click puts it back to where it starts. Its value stands on a tag over it, and its name and
+  value in the display at the top, in the unit its module works in (hertz, semitones,
+  milliseconds, decibels), or from 0 to 10 where there is none (`src/readout.blood`).
+- Seeing the signal: with the pointer on a socket a small scope opens beside it
+  (`src/scope.blood`). Audio stands still, two and a half periods wide, with its size there and its
+  pitch in the top display; control voltages and pulses roll by, two seconds of them, with the
+  voltage now. It shows the voice played last. An output with nothing patched to it can be looked at too: its
+  module runs while it is. The engine keeps the samples in a buffer of its own
+  (`src/tap.blood`), and a test holds the sound with somebody looking to within 140 dB of the
+  sound without.
 - Patching: cables are edited through a lock-free queue, so the editor never touches the engine
   while audio runs.
 - All ten modules make or shape sound. CADENCE and RELAY's controller buses follow the
@@ -420,7 +436,8 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
     pressed. A recalled preset turns the knobs and throws the levers to their new settings.
   - *Lights.* Displays are dot matrices behind glass, unlit dots included. Lamps and lit buttons
     light the panel, the knobs' sides and the cables near them, and what stands between a lamp
-    and a surface shades it. The meters hold their peaks.
+    and a surface shades it. The meters hold their peaks. A ring round each plug follows the
+    signal in its cable: in the displays' colour for audio and control voltages, in the accent colour for pulses.
   - *Colours.* COLOURS on the settings page chooses among six schemes (`src/palette.blood`):
     COBALT, the default, AMBER, GRAPHITE, ORANGE, YELLOW and VIOLET (`colours=` in the settings
     file, 0 to 5). A scheme sets the displays, the lit buttons and lamps, the arcs, the pulse
@@ -646,6 +663,8 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
 | `src/bounce.blood` | The decimator for offline renders at 4x, 8x and 16x |
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
+| `src/tap.blood`, `src/scope.blood` | The signal at the socket under the pointer and the level on every cable, kept by the engine; and the scope's trace made of it |
+| `src/readout.blood` | What a knob and a socket say in the displays, and the units |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |
 | `src/palette.blood` | The editor's colour schemes, for both renderers |
 | `src/scene.blood` | What is on the panel at this moment, as the list the shader reads: animation, hanging cables, cells |
