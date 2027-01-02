@@ -405,6 +405,8 @@ SPUNV = int(os.environ.get('SPUNV', 0) or 0)       # which lathe-turned finish t
 SPUN_FINISH = {1: dict(col='#6E7074', rough=0.28, aniso=0.95, fine=0.10, dr=0.06, coat=0.0),      # turned on a lathe, left bare
                2: dict(col='#74767A', rough=0.38, aniso=0.80, fine=0.06, dr=0.04, coat=0.2),      # turned, then satin anodised
                3: dict(col='#6E7074', rough=0.20, aniso=0.97, fine=0.08, dr=0.05, coat=0.0)}      # diamond cut: crisp and bright
+if BAKE:      # the window's lights are softer and its tones roll off: aluminium's own colour, or the caps look like gunmetal
+    SPUN_FINISH[2] = dict(col='#C2C4C8', rough=0.30, aniso=0.97, fine=0.06, dr=0.04, coat=0.0)
 
 
 def spun(m, f):

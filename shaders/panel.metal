@@ -179,6 +179,7 @@ static void knob(thread Surface &s, float2 xy, float4 a, float4 b, float4 c, flo
             float lip = box_cover(at - float2(along.y * -0.45 + along.x * 0.6, 0.0), size, 0.5, scale) * (1.0 - white);
             s.key = s.key * (1.0 + 0.35 * lip);
             ink(s, mix(float3(0.010, 0.010, 0.011), float3(0.50, 0.50, 0.49), white), box_cover(at, size, 0.5, scale));
+            s.side = s.side * (1.0 - 0.8 * (1.0 - white) * box_cover(at, size, 0.5, scale));      // a filled cut mirrors nothing
         } else if (big) {
             float shade = clamp(luma(k.rgb) * 2.0 / 0.030, 0.40, 1.15);
             float around = atan2(mark.x, mark.y) * 57.29578;
@@ -186,7 +187,7 @@ static void knob(thread Surface &s, float2 xy, float4 a, float4 b, float4 c, flo
             float w = n * 30.0 * 0.01745329;
             float2 t = float2(mark.x * cos(w) - mark.y * sin(w), mark.x * sin(w) + mark.y * cos(w));
             bool longer = abs(n) > 3.5 || abs(n) < 0.5;
-            ink(s, float3(0.60, 0.60, 0.58) * shade, box_cover(float2(t.x, t.y - 31.0), float2(0.95, longer ? 4.1 : 2.7), 0.3, scale));
+            ink(s, float3(0.92, 0.92, 0.89) * shade, box_cover(float2(t.x, t.y - 31.0), float2(0.95, longer ? 4.1 : 2.7), 0.3, scale));
         }
     }
     // Where a control voltage has moved the value: a lit arc from where the knob stands.
