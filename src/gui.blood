@@ -14,7 +14,8 @@ namespace spacelab.gui
 pub fn available() -> bool { std.os.target() is .MacOs }
 
 /// Close the window if it is open. Safe to call when it is not.
-pub fn close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
+pub fn close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac, spacelab.plugin.Files } {
+    spacelab.plugin.editor_rest(mut st)
     if std.os.target() is .MacOs { mac_close(mut st) }
 }
 
@@ -65,7 +66,7 @@ pub fn create(mut st: spacelab.plugin.State, api: Option<std.ffi.CStr>, is_float
 
 @export("spl_gui_destroy")
 pub fn destroy(mut st: spacelab.plugin.State) {
-    provide { std.Unsafe } { provide { Mac } { close(mut st) } }
+    provide { std.Unsafe } { provide { Mac, spacelab.plugin.Files } { close(mut st) } }
 }
 
 @export("spl_gui_set_scale")
@@ -187,6 +188,8 @@ pub extern service Mac {
     fn scratch(n: std.ffi.CSize, size: std.ffi.CSize) -> u64 = "calloc"
     fn scratch_free(p: u64) = "free"
     @c_symbol("spl_view_mouse_moved") fn imp_moved() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("spl_view_mouse_exited") fn imp_exited() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
+    @c_symbol("spl_view_wheel") fn imp_wheel() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
     @c_symbol("spl_view_flipped") fn imp_flipped() -> std.ffi.CFn<fn(u64, u64) -> bool>;
     @c_symbol("spl_view_first_mouse") fn imp_first_mouse() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>;
     @c_symbol("spl_view_mouse_down") fn imp_down() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>;
@@ -199,6 +202,8 @@ pub extern service Mac {
 @target(os: "macos")
 extern service Back {
     fn mouse(st: u64, kind: u32, x: f64, y: f64, fine: bool) = "spl_editor_mouse"
+    fn wheel(st: u64, x: f64, y: f64, by: f64, fine: bool) = "spl_editor_wheel"
+    fn pointer(st: u64) -> u32 = "spl_editor_pointer"
     fn frame(st: u64) -> u64 = "spl_editor_frame"
     fn present(st: u64) -> bool = "spl_editor_present"
 }
@@ -217,6 +222,8 @@ fn view_class() -> u64 needs { Mac } {
         let _ = Mac.add_method(cls, Mac.sel(c"mouseDragged:"), Mac.imp_dragged().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"mouseUp:"), Mac.imp_up().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"mouseMoved:"), Mac.imp_moved().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"mouseExited:"), Mac.imp_exited().raw(), c"v@:@")
+        let _ = Mac.add_method(cls, Mac.sel(c"scrollWheel:"), Mac.imp_wheel().raw(), c"v@:@")
         let _ = Mac.add_method(cls, Mac.sel(c"splTick:"), Mac.imp_tick().raw(), c"v@:@")
         Mac.register_class(cls)
         cls
@@ -259,9 +266,9 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
                 }
             }
             let _ = Mac.send_bool(view, Mac.sel(c"setWantsLayer:"), true)
-            // Pointer movement with no button held, for showing a socket's cables in full.
+            // Pointer movement with no button held, and its leaving: for what is shown where it points.
             let area = Mac.tracking(Mac.send(Mac.get_class(c"NSTrackingArea"), Mac.sel(c"alloc")), Mac.sel(c"initWithRect:options:owner:userInfo:"),
-                Mac.get_rect(view, Mac.sel(c"bounds")), 0x282, view, 0)       // moved | active always | in visible rect
+                Mac.get_rect(view, Mac.sel(c"bounds")), 0x283, view, 0)       // in and out | moved | active always | in visible rect
             if area != 0 {
                 let _ = Mac.send_id(view, Mac.sel(c"addTrackingArea:"), area)
                 let _ = Mac.send(area, Mac.sel(c"release"))
@@ -546,26 +553,40 @@ pub fn view_flipped(view: u64, cmd: u64) -> bool { true }
 @target(os: "macos")
 pub fn view_first_mouse(view: u64, cmd: u64, event: u64) -> bool { true }
 
-/// Turn a mouse event into panel coordinates and pass it to the editor.
+/// Where on the panel a mouse event is; far outside it when the view has no size.
+fn place(view: u64, event: u64) -> Point needs { Mac } {
+    if std.os.target() is .MacOs {
+        let in_window = Mac.get_point(event, Mac.sel(c"locationInWindow"))
+        let p = Mac.convert_point(view, Mac.sel(c"convertPoint:fromView:"), in_window, 0)
+        let b = Mac.get_rect(view, Mac.sel(c"bounds"))
+        if b.w > 0.0 && b.h > 0.0 { return Point { x: p.x / b.w * spacelab.ui.FB_W.to_f64(), y: p.y / b.h * spacelab.ui.FB_H.to_f64() } }
+    }
+    Point { x: -1.0, y: -1.0 }
+}
+
+/// Turn a mouse event into panel coordinates and pass it to the editor; then give the pointer the
+/// shape for where it is.
 fn forward(view: u64, event: u64, kind: u32) needs { std.Unsafe, Mac, Back } {
     if std.os.target() is .MacOs {
-        {
-            let st = std.ffi.Ptr<u64>.from_raw(slot(view)).read()
-            if st == 0 { return }
-            let in_window = Mac.get_point(event, Mac.sel(c"locationInWindow"))
-            let p = Mac.convert_point(view, Mac.sel(c"convertPoint:fromView:"), in_window, 0)
-            let b = Mac.get_rect(view, Mac.sel(c"bounds"))
-            if b.w <= 0.0 || b.h <= 0.0 { return }
-            let fine = (Mac.send(event, Mac.sel(c"modifierFlags")) & 0x20000) != 0       // shift
-            Back.mouse(st, kind, p.x / b.w * spacelab.ui.FB_W.to_f64(), p.y / b.h * spacelab.ui.FB_H.to_f64(), fine)
-        }
+        let st = std.ffi.Ptr<u64>.from_raw(slot(view)).read()
+        if st == 0 { return }
+        let p = place(view, event)
+        let fine = (Mac.send(event, Mac.sel(c"modifierFlags")) & 0x20000) != 0       // shift
+        Back.mouse(st, kind, p.x, p.y, fine)
+        let shape = Back.pointer(st)
+        let cursors = Mac.get_class(c"NSCursor")
+        let cursor = Mac.send(cursors, if shape == 1 { Mac.sel(c"openHandCursor") } else if shape == 2 { Mac.sel(c"closedHandCursor") } else if shape == 3 { Mac.sel(c"pointingHandCursor") } else if shape == 4 { Mac.sel(c"crosshairCursor") } else { Mac.sel(c"arrowCursor") })
+        if cursor != 0 { let _ = Mac.send(cursor, Mac.sel(c"set")) }
     }
 }
 
 @c_fn("spl_view_mouse_down")
 @target(os: "macos")
 pub fn view_mouse_down(view: u64, cmd: u64, event: u64) {
-    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 0) } }
+    provide { std.Unsafe } { provide { Mac, Back } {
+        // the second of two quick clicks puts a knob back to where it starts
+        forward(view, event, if Mac.send(event, Mac.sel(c"clickCount")) == 2 { 3 } else { 0 })
+    } }
 }
 
 @c_fn("spl_view_mouse_dragged")
@@ -584,6 +605,32 @@ pub fn view_mouse_moved(view: u64, cmd: u64, event: u64) {
 @target(os: "macos")
 pub fn view_mouse_up(view: u64, cmd: u64, event: u64) {
     provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 2) } }
+}
+
+@c_fn("spl_view_mouse_exited")
+@target(os: "macos")
+pub fn view_mouse_exited(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 4) } }
+}
+
+/// The wheel, or two fingers on a trackpad: up turns the knob under the pointer up, whichever way
+/// the system scrolls pages. What a trackpad goes on sending after the fingers have left is not taken.
+@c_fn("spl_view_wheel")
+@target(os: "macos")
+pub fn view_wheel(view: u64, cmd: u64, event: u64) {
+    provide { std.Unsafe } { provide { Mac, Back } {
+        let st = std.ffi.Ptr<u64>.from_raw(slot(view)).read()
+        if st == 0 || Mac.send(event, Mac.sel(c"momentumPhase")) != 0 { return }
+        let fine = (Mac.send(event, Mac.sel(c"modifierFlags")) & 0x20000) != 0       // shift
+        // with shift held, a mouse's wheel arrives as a sideways one
+        let down = Mac.get_f64(event, Mac.sel(c"scrollingDeltaY"))
+        let by = if down == 0.0 && fine { Mac.get_f64(event, Mac.sel(c"scrollingDeltaX")) } else { down }
+        // (only the lowest byte of a BOOL's register is its value)
+        let points = (Mac.send(event, Mac.sel(c"hasPreciseScrollingDeltas")) & 255) != 0
+        let turned = (Mac.send(event, Mac.sel(c"isDirectionInvertedFromDevice")) & 255) != 0
+        let p = place(view, event)
+        Back.wheel(st, p.x, p.y, by * (if points { 0.0025 } else { 0.02 }) * (if turned { -1.0 } else { 1.0 }), fine)
+    } }
 }
 
 /// Sixty times a second: take the panel a frame further and show it, through the renderer when the view

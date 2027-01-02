@@ -193,6 +193,7 @@ pub struct Engine {
     roll_level: u8          // the level of the random patch on the panel, 0 when it is not one
     roll_own: u8            // 1 when that patch plays by itself
     tone: spacelab.tone.Tone    // the output's balance and ceiling, at the tick rate (tone.blood); at rest until aimed
+    tap: spacelab.tap.Tap       // what the editor is listening to
 }
 
 // ---- Small helpers ------------------------------------------------------------------------
@@ -201,9 +202,9 @@ pub struct Engine {
 @inline fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 @inline fn wrap(p: f64) -> f64 { p - std.f64.floor(p) }
 /// 27.5 Hz to 7040 Hz over the knob's travel (eight octaves).
-@inline fn audio_hz(p: f64) -> f64 { 27.5 * spacelab.dsp.exp2(8.0 * p) }
+@inline pub fn audio_hz(p: f64) -> f64 { 27.5 * spacelab.dsp.exp2(8.0 * p) }
 /// 0.25 Hz to 64 Hz over the knob's travel.
-@inline fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
+@inline pub fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
 
 /// How often FLUX's noise takes a new value, a second.
 pub const NOISE_RATE: f64 = 88200.0
@@ -600,10 +601,16 @@ fn Engine.wake(mut e: Engine) {
 fn Engine.mark_needed(mut e: Engine) {
     e.wake()
     e.plan()
+    e.mark_used()
+}
+
+fn Engine.mark_used(mut e: Engine) {
     for m in 0..5 { e.shared.need[m] = 0 }
     for o in 0..NOUT { e.shared.used[o] = 0 }
-    for c in 0..e.shared.ncab {
-        let o = e.shared.src[c].to_u64()
+    // one more than there are cables: the output the editor's scope is on, patched or not
+    for c in 0..(e.shared.ncab + 1) {
+        let o = if c < e.shared.ncab { e.shared.src[c].to_u64() } else { e.tap.output() }
+        if o >= NOUT { continue }
         e.shared.used[o] = 1
         if o >= O_PRISM_MOD_OUT && o <= O_PRISM_OUT_2 { e.shared.need[0] = 1 }
         if o >= O_FLUX_LOW && o <= O_FLUX_OUT_B { e.shared.need[1] = 1 }
@@ -2519,6 +2526,12 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
     let n = std.num.min(left.len(), right.len())
     let limit_v = 1 + (clamp01(e.shared.params[K_VECTOR_VOICES]) * 3.0 + 0.5).to_u64()
     let monitor = e.shared.params[K_DOCK_MONITOR]
+    // The editor listens to the voice whose key went down last, or to the first when none is held.
+    let heard: u64 = 0
+    for vi in 0..limit_v {
+        if e.voices[vi].live == 1 && e.voices[vi].gate > 0.5 && (e.voices[heard].live == 0 || e.voices[heard].gate < 0.5 || e.voices[vi].held < e.voices[heard].held) { heard = vi }
+    }
+    if e.tap.ready(e.shared.sr2, heard) { e.mark_used() }
     // Shared sources reach the patch through voice 1, so keep it running when they are patched.
     // A patch that plays by itself needs it too: a cycling envelope, or FLUX in use.
     // A cycling envelope whose output goes somewhere may be about to play a voice that is
@@ -2533,6 +2546,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32], ext: [f32
         e.shared.ext = if i < ext.len() { 5.0 * ext[i].to_f64() } else { 0.0 }
         for half in 0..2 {
             let (l, r) = e.half(limit_v, monitor, self_playing)
+            e.tap.tick(e.voices, e.shared.used)
             // 5 V is full scale; leave 6 dB of headroom for four voices, then limit. The limiter
             // works here, before the decimator, so that what its knee adds above the band is
             // filtered out with everything else up there instead of folding into the output.

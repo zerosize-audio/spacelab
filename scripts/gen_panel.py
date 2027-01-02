@@ -145,6 +145,11 @@ b += ['/// Display name of control `i`, module first.', 'pub fn param_name(i: u6
 for i, (m, kind, name, label, dflt, mx, st) in enumerate(params):
     b.append('        %d => "%s %s"' % (i, m.upper(), label))
 b += ['        _ => ""', '    }', '}', '']
+b += ['/// The legend beside control `i`, for the displays.', 'pub fn param_label(i: u64) -> str {', '    match i {']
+b += ['        %d => "%s"' % (i, label.upper()) for i, (m, kind, name, label, dflt, mx, st) in enumerate(params)] + ['        _ => ""', '    }', '}', '']
+for what, lst in (('in', ins), ('out', outs)):
+    b += ['/// The legend under %sput socket `i`, for the displays.' % what, 'pub fn %s_label(i: u64) -> str {' % what, '    match i {']
+    b += ['        %d => "%s"' % (i, name.replace('_', ' ')) for i, (m, name, aud) in enumerate(lst)] + ['        _ => ""', '    }', '}', '']
 open(os.path.join(root, 'src', 'panel_gen.blood'), 'w').write('\n'.join(b))
 def pos_of(kind, m, name):
     if kind == 'P':

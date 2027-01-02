@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
     const clap_plugin_state_t *sp = p->get_extension(p, CLAP_EXT_STATE);
     typedef struct { bool (*connect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*disconnect)(const clap_plugin_t *, uint32_t, uint32_t); bool (*clear)(const clap_plugin_t *); uint32_t (*count)(const clap_plugin_t *); void (*flush)(const clap_plugin_t *); bool (*random)(const clap_plugin_t *, uint32_t, uint32_t); bool (*undo)(const clap_plugin_t *); uint32_t (*rolled)(const clap_plugin_t *); } patch_ext;
     const patch_ext *px = p->get_extension(p, "spacelab.patch/1");
-    typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); uint32_t (*trace)(const clap_plugin_t *, uint8_t *, const char **); } editor_ext;
+    typedef struct { void (*size)(const clap_plugin_t *, uint32_t *, uint32_t *); bool (*attach)(const clap_plugin_t *, const char *); void (*mouse)(const clap_plugin_t *, uint32_t, double, double, bool); const uint8_t *(*frame)(const clap_plugin_t *); uint32_t (*trace)(const clap_plugin_t *, uint8_t *, const char **); void (*wheel)(const clap_plugin_t *, double, double, double, bool); uint32_t (*pointer)(const clap_plugin_t *); } editor_ext;
     const editor_ext *ed = p->get_extension(p, "spacelab.editor/1");
 #ifdef __APPLE__
     const bool want_gui = true;      /* the editor window exists on macOS only */
@@ -191,6 +191,21 @@ int main(int argc, char **argv) {
             { list.n = 0; clap_process_t pr = {0, 16, NULL, NULL, &out, 0, 1, &in, &oe}; p->process(p, &pr); }
             pp->get_value(p, K_HELIX_SYMMETRY, &v1);
             printf("editor: knob drag moved SYMMETRY %.2f -> %.2f; host told: %d value, %d begin, %d end (last %.2f); cable drag: %u -> %u cables\n", v0, v1, out_values, out_begin, out_end, out_last, before_c, px->count(p));
+            /* the wheel turns the same knob in one gesture, which ends by itself; a double click resets it */
+            { out_values = out_begin = out_end = 0; double v2, v3, kx = spl_test_xy[0][0], ky = spl_test_xy[0][1];
+              { list.n = 0; clap_process_t pr = {0, 16, NULL, NULL, &out, 0, 1, &in, &oe}; for (int q = 0; q < 300; q++) p->process(p, &pr); }  /* the drag's value is reached in steps, over some 50 ms */
+              ed->mouse(p, 1, kx, ky, false); uint32_t shape = ed->pointer(p);
+              for (int q = 0; q < 5; q++) ed->wheel(p, kx, ky, 0.02, false);
+              list.n = 0; clap_process_t pr = {0, 16, NULL, NULL, &out, 0, 1, &in, &oe}; p->process(p, &pr);
+              int open = out_begin == 1 && out_end == 0; for (int q = 0; q < 300; q++) p->process(p, &pr);
+              pp->get_value(p, K_HELIX_SYMMETRY, &v2);
+              for (int q = 0; q < 60; q++) ed->frame(p);
+              p->process(p, &pr); int closed = out_end == 1;
+              ed->mouse(p, 3, kx, ky, false); ed->mouse(p, 2, kx, ky, false); for (int q = 0; q < 300; q++) p->process(p, &pr);
+              pp->get_value(p, K_HELIX_SYMMETRY, &v3);
+              ed->mouse(p, 4, 0, 0, false);
+              int good = shape == 1 && fabs(v2 - v1 - 0.10) < 1e-3 && open && closed && v3 == 0.0;
+              printf("editor: wheel moved SYMMETRY %.2f -> %.2f in one gesture, double click put it back to %.2f: %s\n", v1, v2, v3, good ? "yes" : "NO"); if (!good) return 1; }
             const uint8_t *fb = ed->frame(p);
             FILE *pf = fopen("build/host_frame.ppm", "wb"); fprintf(pf, "P6\n%u %u\n255\n", ew, eh);
             for (uint32_t i = 0; i < ew * eh; i++) fwrite(fb + 4 * i, 1, 3, pf);

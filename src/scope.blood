@@ -1,0 +1,228 @@
+/// The small scope that opens beside a socket: from the samples the engine keeps (tap.blood) it
+/// makes a trace that stands still, and says how large the signal is and how high. Audio is shown
+/// two and a half periods wide (less for the lowest notes), or a hundredth of a second when it has no pitch; control voltages
+/// and pulses as the last two seconds, rolling. Runs on the window's thread; no allocation.
+namespace spacelab.scope
+
+pub const POINTS: u64 = 160
+const NEED: u64 = 4096              // samples looked at, of the 8192 there are
+const WINDOW: u64 = 1024            // samples compared when looking for a period
+const LONGEST: u64 = 1800           // samples of the longest period looked for: 27 Hz
+const PERIODS: f64 = 2.5
+const ROLL: u64 = 6                 // samples a point of a slow trace stands for: 1.9 s in all
+const SURE: f64 = 0.15              // how alike two periods must be to be called a pitch
+
+@repr(C)
+@derive(Copy)
+pub struct Scope {
+    code: u64               // what is being looked at, as tap.blood has it; 0 nothing
+    age: u64                // frames since it was taken up
+    ready: u64              // 1 when there is a trace to show
+    from: u64               // the first point that holds something
+    full: f64               // volts at the top edge
+    low: f64                // and at the bottom
+    hz: f64                 // its pitch, 0 for none
+    peak: f64               // peak to peak, volts
+    now: f64                // the newest value
+    locked: u64             // 1 when `pts` is a trace to hold the next one against
+    pts: [f64; 160]         // volts
+}
+
+pub fn closed() -> Scope {
+    Scope { code: 0, age: 0, ready: 0, from: 0, full: 5.0, low: -5.0, hz: 0.0, peak: 0.0, now: 0.0, locked: 0, pts: [0.0; 160] }
+}
+
+/// The value between samples, on a smooth curve through four of them.
+fn between(x: [f64; 4096], at: f64) -> f64 {
+    let p = std.f64.clamp(at, 1.0, (NEED - 3).to_f64())
+    let i = p.to_u64()
+    let t = p - i.to_f64()
+    let a = x[i - 1]
+    let b = x[i]
+    let c = x[i + 1]
+    let d = x[i + 2]
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// How unlike `x` is to itself `lag` samples later, over `n` samples from `from`, `hop` apart.
+fn unlike(x: [f64; 4096], from: u64, n: u64, hop: u64, lag: u64) -> f64 {
+    let sum: f64 = 0.0
+    let i: u64 = 0
+    loop {
+        if i >= n { break }
+        let d = x[from + i] - x[from + i + lag]
+        sum += d * d
+        i += hop
+    }
+    sum * hop.to_f64()
+}
+
+/// The period of `x` in samples, or 0 when it has none: the first lag at which the signal is nearly
+/// itself again, by the measure of de Cheveigné and Kawahara's YIN. Short periods are looked for
+/// sample by sample; long ones on a signal evened out over four samples, then again closely.
+pub fn period(x: [f64; 4096]) -> f64 {
+    let from = NEED - WINDOW - LONGEST - 16
+    let sum: f64 = 0.0
+    let last: f64 = 1.0
+    let found: u64 = 0
+    for lag in 1..100u64 {
+        let d = unlike(x, from, WINDOW, 2, lag)
+        sum += d
+        let like = if sum > 0.0 { d * lag.to_f64() / sum } else { 1.0 }
+        if found != 0 {
+            if like >= last { break }
+            found = lag
+        } else if lag >= 4 && like < SURE { found = lag }
+        last = like
+    }
+    if found == 0 || found >= 99 {
+        let soft: [f64; 1024] = [0.0; 1024]
+        for i in 0..1024u64 { soft[i] = 0.25 * (x[4 * i] + x[4 * i + 1] + x[4 * i + 2] + x[4 * i + 3]) }
+        sum = 0.0
+        last = 1.0
+        found = 0
+        for lag in 1..(LONGEST / 4) {
+            let d: f64 = 0.0
+            for i in 300..(300 + WINDOW / 4) {
+                let e = soft[i] - soft[i + lag]
+                d += e * e
+            }
+            sum += d
+            let like = if sum > 0.0 { d * lag.to_f64() / sum } else { 1.0 }
+            if found != 0 {
+                if like >= last { break }
+                found = lag
+            } else if lag >= 20 && like < SURE { found = lag }
+            last = like
+        }
+        if found == 0 { return 0.0 }
+        // closely, round where it was found
+        let best = 4 * found
+        let least = unlike(x, from, WINDOW, 1, best)
+        for lag in (4 * found - 6)..(4 * found + 7) {
+            let d = unlike(x, from, WINDOW, 1, lag)
+            if d < least {
+                least = d
+                best = lag
+            }
+        }
+        found = best
+    }
+    // between samples: the bottom of the parabola through three
+    let a = unlike(x, from, WINDOW, 1, found - 1)
+    let b = unlike(x, from, WINDOW, 1, found)
+    let c = unlike(x, from, WINDOW, 1, found + 1)
+    let bend = a - 2.0 * b + c
+    found.to_f64() + if bend > 1.0e-12 { std.f64.clamp(0.5 * (a - c) / bend, -1.0, 1.0) } else { 0.0 }
+}
+
+/// The scale the trace is drawn to: the first of a few round figures that holds `most` volts. It
+/// grows at once and shrinks only when there is room to spare, so that it does not flicker.
+fn scale_for(most: f64, was: f64) -> f64 {
+    let steps: [f64; 6] = [0.5, 1.0, 2.5, 5.0, 10.0, 20.0]
+    let want: f64 = 40.0
+    for q in 0..6 { if want == 40.0 && most <= steps[q] * 1.02 { want = steps[q] } }
+    if want < was && most > 0.8 * want { was } else { want }
+}
+
+/// Look at the signal `code` once more: called for each frame while it is wanted.
+pub fn Scope.look(mut s: Scope, t: spacelab.tap.Tap, code: u64) {
+    if s.code != code {
+        s = closed()
+        s.code = code
+    }
+    s.age += 1
+    let count = t.count
+    if t.have != code || code == 0 { return }
+    if code >= spacelab.tap.SLOW { s.roll(t, count) } else if count >= NEED && (s.ready == 0 || s.age % 2 == 0) { s.steady(t, count) }
+}
+
+/// Two seconds of a slow signal, the newest at the right.
+fn Scope.roll(mut s: Scope, t: spacelab.tap.Tap, count: u64) {
+    if count < 2 * ROLL { return }
+    let last = count / ROLL           // whole points so far: a point's samples stay the same as it moves
+    s.from = if last >= POINTS { 0 } else { POINTS - last }
+    let least: f64 = 0.0
+    let most: f64 = 0.0
+    for q in s.from..POINTS {
+        let at = (last + q - POINTS) * ROLL
+        let v: f64 = 0.0
+        for i in 0..ROLL {
+            let w = t.ring[(at + i) % spacelab.tap.RING].to_f64()
+            if std.f64.abs(w) >= std.f64.abs(v) { v = w }
+        }
+        s.pts[q] = v
+        least = std.f64.min(least, v)
+        most = std.f64.max(most, v)
+    }
+    if s.ready == 0 || s.age % 6 == 0 { s.now = s.pts[POINTS - 1] }      // a figure that runs cannot be read
+    s.peak = most - least
+    s.full = scale_for(std.f64.max(most, -least), s.full)
+    s.low = if least < -0.02 { -s.full } else { 0.0 }
+    s.ready = 1
+}
+
+/// How far the trace taken from `at` lies from the one shown.
+fn Scope.apart(s: Scope, x: [f64; 4096], at: f64, step: f64) -> f64 {
+    let off: f64 = 0.0
+    for q in 0..40u64 {
+        let d = between(x, at + step * (4 * q).to_f64()) - s.pts[4 * q]
+        off += d * d
+    }
+    off
+}
+
+/// A few periods of an audio signal, taken where they fit best on what was shown before.
+fn Scope.steady(mut s: Scope, t: spacelab.tap.Tap, count: u64) {
+    let x: [f64; 4096] = [0.0; 4096]
+    let least: f64 = 1.0e9
+    let most: f64 = -1.0e9
+    for i in 0..NEED {
+        x[i] = t.ring[(count - NEED + i) % spacelab.tap.RING].to_f64()
+        if i >= NEED - 2048 {
+            least = std.f64.min(least, x[i])
+            most = std.f64.max(most, x[i])
+        }
+    }
+    s.now = x[NEED - 1]
+    // size and pitch are taken eight times a second: they are read, and a figure that runs is not
+    if s.ready == 0 || s.age % 8 == 0 {
+        s.peak = most - least
+        let p = if s.peak < 0.002 { 0.0 } else { period(x) }
+        let hz = if p > 0.0 { t.rate / p } else { 0.0 }
+        s.hz = if s.hz > 0.0 && hz > 0.0 && std.f64.abs(hz / s.hz - 1.0) < 0.02 { s.hz + 0.3 * (hz - s.hz) } else { hz }
+    }
+    s.full = scale_for(std.f64.max(std.f64.abs(most), std.f64.abs(least)), s.full)
+    s.low = -s.full
+    let one = if s.hz > 0.0 { t.rate / s.hz } else { 0.0 }
+    // (of the lowest notes there are not that many samples: a little less than two periods)
+    let step = (if one > 0.0 { std.f64.min(PERIODS * one, (NEED - 6).to_f64() - 1.03 * one) } else { 0.01 * t.rate }) / (POINTS - 1).to_f64()
+    let wide = step * (POINTS - 1).to_f64()
+    let first = (NEED - 4).to_f64() - wide - 1.02 * one
+    let best = first
+    if one > 0.0 {
+        // of 96 places in a period, the one where the trace lies nearest to the last; for a
+        // new signal, the one that has its highest point a quarter of a period in
+        let least_off: f64 = 1.0e30
+        for k in 0..96u64 {
+            let at = first + one * k.to_f64() / 96.0
+            let off = if s.locked == 1 { s.apart(x, at, step) } else { -between(x, at + 0.25 * one) }
+            if off < least_off {
+                least_off = off
+                best = at
+            }
+        }
+        // and then between those places, or the trace would creep by half of one each time
+        if s.locked == 1 {
+            let d = one / 96.0
+            let a = s.apart(x, best - d, step)
+            let c = s.apart(x, best + d, step)
+            let bend = a - 2.0 * least_off + c
+            if bend > 1.0e-12 { best += d * std.f64.clamp(0.5 * (a - c) / bend, -1.0, 1.0) }
+        }
+    }
+    for q in 0..POINTS { s.pts[q] = between(x, best + step * q.to_f64()) }
+    s.locked = if one > 0.0 { 1 } else { 0 }
+    s.from = 0
+    s.ready = 1
+}

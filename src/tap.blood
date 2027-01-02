@@ -1,0 +1,95 @@
+/// What the editor listens to: the signal at one socket, for the scope that opens beside it, and
+/// how strong the signal on every cable is, for the rings of light round the plugs.
+///
+/// The audio thread writes and the window's thread reads, both plain words in a buffer that is
+/// there from the start: nothing is allocated, nobody waits. A read that meets a write gets a
+/// picture a fraction of a millisecond out, for one frame.
+namespace spacelab.tap
+
+pub const RING: u64 = 8192          // samples kept; a reader stays well behind the newest
+pub const FAST_HZ: f64 = 48000.0    // about how many samples a second of an audio signal are kept
+pub const SLOW_HZ: f64 = 512.0      // and of a control voltage or pulse
+pub const SLOW: u64 = 1024          // in `want`: take it slowly
+
+const LEVEL_EVERY: u64 = 31         // ticks between looks at the cables; a prime, so as not to keep step with a note
+const LEVEL_FALL: f64 = 0.06        // seconds for a ring to fall to a third
+
+@repr(C)
+pub struct Tap {
+    want: u64           // the window's: 0 nothing, 1 + output, 257 + input, and SLOW
+    have: u64           // what `ring` holds
+    count: u64          // samples since it took that up; the newest is at count - 1
+    rate: f64           // samples a second
+    every: u64          // ticks a sample stands for
+    wait: u64
+    held: f64           // the largest value since the last sample, for slow signals
+    voice: u64          // the voice listened to
+    beat: u64           // ticks run
+    fall: f64
+    level: [f32; 87]    // each patched output's peak, volts
+    ring: [f32; 8192]
+}
+
+/// Nothing listened to yet.
+pub fn silent() -> Tap {
+    Tap { want: 0, have: 0, count: 0, rate: 1.0, every: 1, wait: 0, held: 0.0, voice: 0, beat: 0, fall: 0.0, level: [0.0; 87], ring: [0.0; 8192] }
+}
+
+/// The output being listened to, or 999: its module has to run even when nothing is patched to it.
+pub fn Tap.output(t: Tap) -> u64 {
+    let at = t.have % SLOW
+    if at >= 1 && at < 257 { at - 1 } else { 999 }
+}
+
+/// What to ask for: output or input `id`.
+pub fn code(input: bool, id: u64, slow: bool) -> u64 { (if input { 257 } else { 1 }) + id + (if slow { SLOW } else { 0 }) }
+
+/// Before a run of ticks at `sr2` a second: take up what is wanted. True when that is something new.
+pub fn Tap.ready(mut t: Tap, sr2: f64, voice: u64) -> bool {
+    t.voice = voice
+    t.fall = spacelab.dsp.exp(-LEVEL_EVERY.to_f64() / (LEVEL_FALL * sr2))
+    let every = std.num.max((sr2 / (if t.want >= SLOW { SLOW_HZ } else { FAST_HZ }) + 0.5).to_u64(), 1)
+    let other = t.have != t.want
+    if other || t.every != every {
+        t.count = 0
+        t.have = t.want
+        t.every = every
+        t.rate = sr2 / every.to_f64()
+        t.wait = 0
+        t.held = 0.0
+    }
+    other
+}
+
+/// One tick's value of the signal listened to.
+@inline
+pub fn Tap.push(mut t: Tap, v: f64) {
+    if std.f64.abs(v) >= std.f64.abs(t.held) || t.have < SLOW { t.held = v }
+    t.wait += 1
+    if t.wait >= t.every {
+        t.ring[t.count % RING] = t.held.to_f32()
+        t.count += 1
+        t.wait = 0
+        t.held = 0.0
+    }
+}
+
+/// One tick of the engine: the signal at the socket listened to, and now and then the cables' levels.
+@inline
+pub fn Tap.tick(mut t: Tap, voices: [spacelab.engine.Voice; 4], used: [u8; 87]) {
+    t.beat += 1
+    if t.have != 0 {
+        let q = t.voice
+        let at = t.have % SLOW
+        t.push(if voices[q].live == 0 { 0.0 } else if at > 256 { voices[q].inp[at - 257] } else { voices[q].out[at - 1] })
+    }
+    if t.beat % LEVEL_EVERY == 0 {
+        for o in 0..spacelab.engine.NOUT {
+            if used[o] == 0 && t.level[o] == 0.0 { continue }
+            let most: f64 = 0.0
+            if used[o] != 0 { for q in 0..4 { if voices[q].live == 1 { most = std.f64.max(most, std.f64.abs(voices[q].out[o])) } } }
+            let kept = t.level[o].to_f64() * t.fall
+            t.level[o] = (if kept > most { if kept < 1.0e-4 { 0.0 } else { kept } } else { most }).to_f32()
+        }
+    }
+}

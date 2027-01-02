@@ -11,11 +11,11 @@ if command -v git > /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 sed -E 's/\.(xy|zw|yzw|rgb|xyz)\b/.\1()/g' shaders/panel.metal | grep -v '#include <metal_stdlib>' > build/panel_cpu.h
 ${CXX:-g++} -std=c++17 -O2 -fopenmp -fsingle-precision-constant -Ibuild tools/trace_preview.cpp -o build/trace_preview
-for n in scene bare list settings colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
+for n in scene bare list settings rings scope tag colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
 python3 - <<'PY'
 import numpy as np
 from PIL import Image
-im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', *('colours_%d' % q for q in range(1, 6)))}
+im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', 'rings', 'scope', 'tag', *('colours_%d' % q for q in range(1, 6)))}
 bad = 0
 def check(what, ok, said):
     global bad
@@ -34,6 +34,15 @@ lit, unlit = (bare[420:434, x - 10:x + 10].mean((0, 1)) for x in (97, 236))     
 check('lamps', lit[2] > 220 and lit[2] > lit[0] + 80 and unlit.max() < 110, 'a lit button at blue %.0f, red %.0f; an unlit one at %.0f' % (lit[2], lit[0], unlit.max()))
 # In every scheme: CADENCE's START B (its collar at the left, the metal beside it) and a lit button.
 # The collars are rendered in red, so a pink rim or glow would mean some of it was left in.
+# the rings round the plugs are blue light near their sockets and nowhere else
+r = (im['rings'].sum(2) - full.sum(2)); seen = np.argwhere(r != 0)
+ends = np.array([(723, 414), (723, 117), (361, 355), (656, 1012), (656, 1289), (1093, 1426), (1093, 1478), (637, 1840), (129, 1840), (234, 1840), (1001, 1199), (1050, 546)])
+far = np.sqrt(((seen[:, None] - ends[None]) ** 2).sum(2)).min(1).max() if len(seen) else 999
+check('ring lights', (r > 90).sum() > 300 and far < 75, '%d pixels lit, none further than %.0f units from a plug' % ((r > 90).sum(), far))
+box = im['scope'][585:695, 452:680]; lit = box[30:].max(2) > 150
+check('the scope', np.median(box) < 40 and 400 < lit.sum() < 6000 and lit.any(0).mean() > 0.9, 'a trace from side to side, %d pixels of it' % lit.sum())
+box = im['tag'][440:464, 262:314]; strip = im['tag'][8:38, 950:1228]
+check("a knob's tag", np.median(box) < 90 and (box.min(2) > 150).sum() > 60 and (strip.max(2) > 150).sum() > 300 and (bare[8:38, 950:1228].max(2) > 150).sum() == 0, 'its figure is lit, and its name on the case strip')
 names = ('cobalt', 'amber', 'graphite', 'orange', 'yellow', 'violet'); collars = []; metal = []
 for q, name in enumerate(names):
     a = im['scene' if q == 0 else 'colours_%d' % q]

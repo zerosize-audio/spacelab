@@ -3,7 +3,7 @@ namespace spacelab.engine
 /// A zeroed engine on the stack, initialised the way the plugin does it.
 fn fresh(mut e: Engine) { e.init(48000.0) }
 
-fn blank() -> Engine {
+pub fn blank() -> Engine {
     let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, idle: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], off: [0.0; 89], hold: [0.0; 89], pend: [0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx: spacelab.b259.voice(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), pr_w: 0.0, pr_osc: spacelab.cbspmp.blank_osc(), hx_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), pr_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), hx_wander: spacelab.wander.wander(1), fm_jack: [spacelab.cbinput.sampled(); 4], cv_centre: [spacelab.cbinput.centre(); 4], pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1, noise_ph: 1.0, noise_w: 0.0,
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], fx_src: [0.0; 2], fx_ring: [spacelab.exco.ring(); 2], svf: [0.0; 4], sb_ap: [0.0; 48], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3], isle: isle() }
@@ -11,7 +11,7 @@ fn blank() -> Engine {
         shared: Shared { sr2: 0.0, fade_left: 0, fade_k: 0.0, centre_slow: 0.0, centre_mean: 0.0, index_reach: 1.0, gate_up: 0.0, gate_down: 0.0, params: [0.0; 204], src: [0; 256], dst: [0; 256], ncab: 0, patched: [0; 89], b259: spacelab.b259.board(96000.0), wander: spacelab.wander.law(0.0, 96000.0), bus_set: [0.0; 20], ptab: [0.0; 4096], cb: spacelab.cbspmp.blank_tables(), proj: spacelab.exco.projector(), circuit: spacelab.exco.default_circuit(), cad_out: [0.0; 8], used: [0; 87], order: [0; 10], cab_at: [0; 11], cab_idx: [0; 256], need: [0; 5], ctrl: [0.0; 12], arp_out: [0.0; 3], lift: 0.0, ext: 0.0, pre: 0.0, env: 0.0, isl: spacelab.engine.no_isles() },
         hb: [0.0; 127], ring_lr: [0.0; 256], ring_pos: 0, meter: [0.0; 2], cad_phase: 0.0, cad_stage: [0; 4], cad_pulse: [0; 4], cad_table: [0.0; 64], cad_len: [1; 64], cad_gate: [1; 64], cad_cents: [0.0; 64], cad_clip: [0.0; 9], ctrl_cc: [0; 12], cad_time: [1.0; 4], cad_mult: [0; 64], cad_sync: [0; 64], cad_lstart: [0; 64], cad_loop: [0; 64], cad_count: [10; 64], cad_end: [15; 4], cad_cycle: [1; 4], cad_loops_left: [0; 64], cad_starts: [0; 64], cad_wait: [0; 4], cad_copy: 0, cad_run: [0; 4], cad_trig: [0.0; 8], tempo: 120.0, chan_in: -1.0,
         held: [0.0; 16], held_vel: [0.0; 16], nheld: 0, down: 0, hold_stale: 0, arp_phase: 0.0, arp_step: 0, arp_key: -1.0, arp_gate: 0, arp_clock: 0.0, arp_rng: 1,
-        slot_used: [0; 130], slot_params: [0.0; 26520], slot_src: [0; 33280], slot_dst: [0; 33280], slot_ncab: [0; 130], slot_cad_f: [0.0; 16640], slot_cad_b: [0; 59280], slot_factory: [0; 130], glide_id: [0; 16], glide_to: [0.0; 16], nglide: 0, glide_step: 1.0, undo_at: 0, undo_level: [0; 2], undo_own: [0; 2], roll_level: 0, roll_own: 0, tone: spacelab.tone.tone(96000.0) }
+        slot_used: [0; 130], slot_params: [0.0; 26520], slot_src: [0; 33280], slot_dst: [0; 33280], slot_ncab: [0; 130], slot_cad_f: [0.0; 16640], slot_cad_b: [0; 59280], slot_factory: [0; 130], glide_id: [0; 16], glide_to: [0.0; 16], nglide: 0, glide_step: 1.0, undo_at: 0, undo_level: [0; 2], undo_own: [0; 2], roll_level: 0, roll_own: 0, tone: spacelab.tone.tone(96000.0), tap: spacelab.tap.silent() }
 }
 
 fn peak(xs: [f32]) -> f64 {
@@ -994,4 +994,58 @@ test "FLUX: the noise is as loud in the audio band whatever the engine's rate" {
         }
         assert changes > 88100 && changes <= 88201
     }
+}
+
+@budget(max_heap_allocs: 0)
+fn render_listening(mut e: Engine, mut l: [f32], mut r: [f32]) { e.render(mut l, mut r, []) }
+
+test "listening to a socket leaves the sound as it is and allocates nothing" {
+    let a = blank()
+    let b = blank()
+    fresh(mut a)
+    fresh(mut b)
+    let la: [f32; 256] = [0.0; 256]
+    let lb: [f32; 256] = [0.0; 256]
+    let ra: [f32; 256] = [0.0; 256]
+    let rb: [f32; 256] = [0.0; 256]
+    a.note_on(57.0, 0.9)
+    b.note_on(57.0, 0.9)
+    let apart: f64 = 0.0
+    for k in 0..(4 * NOUT) {
+        // every output in turn, patched or not, as audio and as a slow signal, then inputs
+        let o = k % NOUT
+        b.tap.want = if k < 2 * NOUT { spacelab.tap.code(false, o, k >= NOUT) } else { spacelab.tap.code(true, o % NIN, k >= 3 * NOUT) }
+        a.render(mut la, mut ra, [])
+        render_listening(mut b, mut lb, mut rb)
+        for i in 0..256 { apart = std.f64.max(apart, std.f64.max(std.f64.abs(la[i].to_f64() - lb[i].to_f64()), std.f64.abs(ra[i].to_f64() - rb[i].to_f64()))) }
+    }
+    // (the modulation oscillator is worked out in full while somebody listens to it, and what of it
+    // reaches the other one at INDEX 0 is then counted too: 140 dB down)
+    assert apart < 1.0e-7
+    assert peak(la) > 0.05
+}
+
+test "the scope reads the init patch's oscillator, patched or not, and a ring follows its cable" {
+    let e = blank()
+    fresh(mut e)
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    e.note_on(69.0, 0.9)
+    let c = spacelab.scope.closed()
+    for o in [O_HELIX_MAIN_WAVE, O_PRISM_OUT_1, O_HELIX_MAIN_SINE] {
+        let code = spacelab.tap.code(false, o, false)
+        e.tap.want = code
+        for k in 0..60 {
+            e.render(mut l, mut r, [])
+            c.look(e.tap, code)
+        }
+        assert c.ready == 1 && c.peak > 1.0 && std.f64.abs(c.hz / 440.0 - 1.0) < 0.01
+    }
+    // the envelope is open and the oscillator plays: both cables' rings are lit; nobody else's is
+    assert e.tap.level[O_HELIX_MAIN_WAVE] > 1.0 && e.tap.level[O_ARC_OUT_A] > 1.0
+    assert e.tap.level[O_FLUX_OUT_B] == 0.0 && e.tap.level[O_PRISM_OUT_1] < 0.2
+    e.tap.want = 0
+    e.note_off(69.0, 0.5)
+    for k in 0..800 { e.render(mut l, mut r, []) }
+    assert e.tap.level[O_ARC_OUT_A] == 0.0 && e.shared.need[0] == 0
 }

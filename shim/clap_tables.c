@@ -25,7 +25,7 @@ F(spl_gui_is_api_supported); F(spl_gui_get_preferred_api); F(spl_gui_create); F(
 F(spl_gui_set_scale); F(spl_gui_get_size); F(spl_gui_can_resize); F(spl_gui_get_resize_hints);
 F(spl_gui_adjust_size); F(spl_gui_set_size); F(spl_gui_set_parent); F(spl_gui_set_transient);
 F(spl_gui_suggest_title); F(spl_gui_show); F(spl_gui_hide);
-F(spl_editor_size); F(spl_editor_attach); F(spl_editor_mouse); F(spl_editor_frame); F(spl_editor_trace);
+F(spl_editor_size); F(spl_editor_attach); F(spl_editor_mouse); F(spl_editor_frame); F(spl_editor_trace); F(spl_editor_wheel); F(spl_editor_pointer);
 F(spl_latency_get); F(spl_render_hard_rt); F(spl_render_set);
 
 typedef struct { unsigned major, minor, revision; } version_t;
@@ -48,7 +48,7 @@ static const char *const spl_features[] = {"instrument", "synthesizer", "stereo"
 
 static const descriptor_t spl_descriptor = {
     SPL_CLAP_VERSION, "audio.zerosize.spacelab", "SpaceLab", "Zerosize Audio", "https://zerosize.dev",
-    "", "", "0.1.28", "Patchable modular synthesizer", spl_features};
+    "", "", "0.1.29", "Patchable modular synthesizer", spl_features};
 
 static fn *const spl_audio_ports[] = {spl_audio_ports_count, spl_audio_ports_get};
 static fn *const spl_note_ports[] = {spl_note_ports_count, spl_note_ports_get};
@@ -66,10 +66,12 @@ static fn *const spl_gui[] = {spl_gui_is_api_supported, spl_gui_get_preferred_ap
                               spl_gui_adjust_size, spl_gui_set_size, spl_gui_set_parent, spl_gui_set_transient,
                               spl_gui_suggest_title, spl_gui_show, spl_gui_hide};
 /* SpaceLab's own extension for a window layer or a test to drive the editor, "spacelab.editor/1":
- * size(plugin, &w, &h), attach(plugin, assets_dir) -> bool, mouse(plugin, kind, x, y, fine),
+ * size(plugin, &w, &h), attach(plugin, assets_dir) -> bool, mouse(plugin, kind, x, y, fine) with kind 0 down, 1 move, 2 up,
+ * 3 double click, 4 left the window,
  * frame(plugin) -> RGBA8 pixels, composed now, trace(plugin, dst, &why) -> 0 when the Metal
- * renderer drew a frame into dst (BGRA8). */
-static fn *const spl_editor[] = {spl_editor_size, spl_editor_attach, spl_editor_mouse, spl_editor_frame, spl_editor_trace};
+ * renderer drew a frame into dst (BGRA8), wheel(plugin, x, y, share of travel, fine), pointer(plugin)
+ * -> its shape. */
+static fn *const spl_editor[] = {spl_editor_size, spl_editor_attach, spl_editor_mouse, spl_editor_frame, spl_editor_trace, spl_editor_wheel, spl_editor_pointer};
 
 /* clap.latency */
 static fn *const spl_latency[] = {spl_latency_get};
