@@ -35,8 +35,9 @@ pub const TARGET: [f64; 26] = [-5.77, -0.21, 4.49, 6.11, 6.49, 6.42, 7.72, 10.02
 /// it up there). Chosen by ear.
 pub const LIFT: f64 = 6.0                        // [C] by ear
 
-/// The lift in band `j`: nothing up to 1.6 kHz, all of it from 3.2 kHz.
-@inline pub fn lift_db(j: u64) -> f64 { LIFT * std.f64.clamp((j.to_f64() - 16.0) / 3.0, 0.0, 1.0) }
+/// The lift in band `j`: a tilt of LIFT between the bands up to 1.6 kHz and those from 3.2 kHz,
+/// about its own mean over the bands, as the target is about its mean.
+@inline pub fn lift_db(j: u64) -> f64 { LIFT * (std.f64.clamp((j.to_f64() - 16.0) / 3.0, 0.0, 1.0) - 8.0 / 26.0) }
 
 /// The ceiling's curve is tanh(DRIVE x) / tanh(DRIVE), with the patch's peak brought to KNEE.
 const DRIVE: f64 = 1.8
