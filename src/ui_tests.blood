@@ -194,6 +194,17 @@ fn spill_scene(path: str, ed: Editor, s: spacelab.engine.Shared, live: Live) nee
     Mem.free(base)
 }
 
+/// The same with the panel half lit up.
+fn spill_waking(path: str, ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe, std.sys.Fs, Mem } {
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    a.waking = 0.5
+    let base = Mem.calloc(std.ffi.CSize.from_u64(spacelab.scene.SCENE_BYTES), std.ffi.CSize.from_u64(1))
+    spacelab.scene.write(a, ed, s, live, base.raw(), 1.0)
+    spill(path, base.raw(), spacelab.scene.BOXES_AT)
+    Mem.free(base)
+}
+
 test "write the renderer's list for the panel and the open pages" {
     provide { std.Unsafe, std.sys.Host } { provide { Mem } {
         let ed = editor()
@@ -206,6 +217,7 @@ test "write the renderer's list for the panel and the open pages" {
         // knob's tag
         for c in 0..s.ncab { live.ring[s.src[c].to_u64()] = 0.35 + 0.13 * (c % 6).to_f64() }
         spill_scene("build/editor_rings.bin", ed, s, live)
+        spill_waking("build/editor_waking.bin", ed, s, live)
         ed.hover = 3
         ed.hover_id = spacelab.engine.O_HELIX_MAIN_WAVE
         live.scope = heard()
@@ -714,7 +726,7 @@ test "tag, scope and rings rest when nothing changes, and close when the pointer
     a.advance(ed, s, live)
     assert a.busy == 1 && a.scope > 0.0 && a.glow[s.src[0].to_u64()] > 0.2
     for q in 0..900 { a.advance(ed, s, live) }
-    assert a.busy == 0 && a.scope == 1.0 && a.glow[s.src[0].to_u64()] == 0.75
+    assert a.scope == 1.0 && a.glow[s.src[0].to_u64()] == 0.75
     ed.mouse_move(4.0, 900.0, false)
     live.ring[s.src[0].to_u64()] = 0.0
     ed.wheel(spacelab.engine.PARAM_X[11], spacelab.engine.PARAM_Y[11], 0.1, false, s)
@@ -723,4 +735,43 @@ test "tag, scope and rings rest when nothing changes, and close when the pointer
     ed.settle()
     for q in 0..900 { a.advance(ed, s, live) }
     assert a.busy == 0 && a.tag == 0.0 && a.over == 0.0 && a.glow[s.src[0].to_u64()] == 0.0
+}
+
+test "lights run in the cables only while there is a signal, and the panel lights up once" {
+    let ed = editor()
+    let s = shown_patch()
+    let live = playing()
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    for q in 0..900 { a.advance(ed, s, live) }
+    assert a.busy == 0 && a.flow == 0.0
+    // a signal in an output with no cable moves nothing
+    let bare: u64 = 999
+    for o in 0..spacelab.engine.NOUT {
+        let used = false
+        for c in 0..s.ncab { if s.src[c].to_u64() == o { used = true } }
+        if !used { bare = o }
+    }
+    live.ring[bare] = 0.5
+    for q in 0..100 { a.advance(ed, s, live) }
+    assert a.busy == 0 && a.flow == 0.0
+    live.ring[s.src[0].to_u64()] = 0.5
+    for q in 0..36 { a.advance(ed, s, live) }
+    assert a.busy == 1 && std.f64.abs(a.flow - 0.5) < 1.0e-9
+    for q in 0..36 { a.advance(ed, s, live) }
+    assert a.flow < 1.0e-6 || a.flow > 1.0 - 1.0e-6
+    live.ring[s.src[0].to_u64()] = 0.0
+    for q in 0..100 { a.advance(ed, s, live) }
+    assert a.busy == 0
+    a.waking = 1.0
+    let frames: u64 = 0
+    while a.busy == 1 || frames == 0 {
+        a.advance(ed, s, live)
+        frames += 1
+        assert frames < 90
+    }
+    assert a.waking == 0.0 && frames > 50
+    // from dark, from the left, and to the last corner as bright as it stays
+    assert spacelab.scene.awake(0.001, 0.0, 0.0) == 0.0 && spacelab.scene.awake(0.3, 100.0, 100.0) > 1.0 && spacelab.scene.awake(0.3, 2000.0, 100.0) == 0.0
+    assert std.f64.abs(spacelab.scene.awake(1.0, 2232.0, 1512.0) - 1.0) < 0.03 && spacelab.scene.awake(0.0, 2232.0, 1512.0) == 1.0
 }

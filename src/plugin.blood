@@ -53,6 +53,8 @@ pub struct State {
     live: spacelab.ui.Live          // what the engine was doing at the last frame
     editor: spacelab.ui.Editor
     scope: spacelab.scope.Scope     // what the editor makes of the signal it listens to
+    beat: u64           // the engine's ticks at the editor's last frame, and the frames since it last ran
+    hush: u64
     engine: spacelab.engine.Engine
     offline: u32        // 1 while the host says it is rendering offline (clap.render)
     bounce: u64         // the setting: oversampling of an offline render, 2, 4, 8 or 16
@@ -1530,12 +1532,15 @@ pub fn editor_frame(mut st: State) -> u64 {
     provide { std.Unsafe } { provide { Files } { take_actions(mut st) } }
     st.engine.tap.want = st.editor.listens(st.engine.shared)
     st.scope.look(st.engine.tap, st.engine.tap.want)
+    // a host that has stopped calling the engine leaves the cables' levels as they were: they are dark then
+    st.hush = if st.engine.tap.beat == st.beat { st.hush + 1 } else { 0 }
+    st.beat = st.engine.tap.beat
     let ring: [f64; 87] = [0.0; 87]
-    for o in 0..spacelab.engine.NOUT {
+    if st.hush < 30 { for o in 0..spacelab.engine.NOUT {
         // 5 V is a full audio signal or a held gate, 10 V a full control voltage; in steps too small to see
         let full: f64 = if spacelab.engine.OUT_KIND[o] == 1 { 10.0 } else { 5.0 }
         ring[o] = std.f64.floor(48.0 * std.f64.sqrt(std.f64.clamp(st.engine.tap.level[o].to_f64() / full, 0.0, 1.0)) + 0.2) / 48.0
-    }
+    } }
     let v = st.engine.voices[0]
     let stage = (std.f64.clamp(st.engine.param(spacelab.engine.K_CADENCE_STAGE), 0.0, 1.0) * 15.0 + 0.5).to_u64()
     let slot = st.engine.slot_index()

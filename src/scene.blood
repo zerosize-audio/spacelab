@@ -60,6 +60,10 @@ const SCOPE_WAIT: u64 = 8               // frames the pointer rests on a socket 
 
 pub const LAMPS: u64 = 26
 
+const WAKE: f64 = 66.0             // frames the panel takes to light up when its window opens
+const FLOW: f64 = 1.0 / 72.0       // how far a cable's lights run in a frame, in the distance between two
+const APART: f64 = 320.0           // that distance, in panel units
+
 /// A cable's state: 0 no cable, 1 patched, 2 in the hand, 3 pulled out and falling.
 @repr(C)
 pub struct Anim {
@@ -85,6 +89,8 @@ pub struct Anim {
     over_id: u64                // the control the pointer is on, and how lit its edge is
     over: f64
     scope: f64                  // how far the scope is open
+    flow: f64                   // where the lights that run in the cables are, 0 to 1 and round again
+    waking: f64                 // what is left of the panel's lighting up, 1 to 0
     own: [f64; 260]             // a number of its own, 0 to 1: its length and shade
     x: [f64; 3900]
     y: [f64; 3900]
@@ -94,7 +100,7 @@ pub struct Anim {
 
 pub fn no_anim() -> Anim {
     Anim { opened: 0, busy: 0, shown: [0.0; 204], press: [0.0; 204], was: [0.0; 204], lamp: [0.0; 26], meter: [0.0; 2], peak: [0.0; 2], held: [0.0; 2],
-        lean_x: 0.0, lean_y: 0.0, glow: [0.0; 87], tag_id: 0, tag: 0.0, tag_says: 0.0, over_id: 0, over: 0.0, scope: 0.0, state: [0; 260], key: [0; 260], still: [0; 260], solid: [0.0; 260], own: [0.0; 260],
+        lean_x: 0.0, lean_y: 0.0, glow: [0.0; 87], tag_id: 0, tag: 0.0, tag_says: 0.0, over_id: 0, over: 0.0, scope: 0.0, flow: 0.0, waking: 0.0, state: [0; 260], key: [0; 260], still: [0; 260], solid: [0.0; 260], own: [0.0; 260],
         x: [0.0; 3900], y: [0.0; 3900], px: [0.0; 3900], py: [0.0; 3900] }
 }
 
@@ -374,6 +380,17 @@ pub fn Anim.advance(mut a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shar
         a.glow[o] = toward(a.glow[o], want, if first { 1.0 } else if want > a.glow[o] { 0.60 } else { 0.25 })
         if a.glow[o] != want { a.busy = 1 }
     }
+    // the lights in the cables run while there is a signal in any
+    let runs = false
+    for c in 0..s.ncab { if live.ring[s.src[c].to_u64()] > 0.0 { runs = true } }
+    if runs {
+        if !first { a.flow = std.f64.fract(a.flow + FLOW) }
+        a.busy = 1
+    }
+    if a.waking > 0.0 {
+        a.waking = std.f64.max(a.waking - 1.0 / WAKE, 0.0)
+        a.busy = 1
+    }
     // what follows the pointer: the tag of the knob being turned, the light round a control, the scope
     let (knob, says) = ed.turning()
     if knob != 0 {
@@ -417,6 +434,7 @@ struct Pen {
     parts: u64
     lamps: u64
     chars: u64
+    awake: f64          // how far the panel has lit up since the window opened, 0 to 1, or 0 once it has
 }
 
 fn Pen.row(p: Pen, at: u64, n: u64, x: f64, y: f64, z: f64, w: f64) needs { std.Unsafe } {
@@ -438,7 +456,16 @@ fn Pen.part(mut p: Pen, kind: f64, x: f64, y: f64, v: f64, x0: f64, y0: f64, x1:
     n
 }
 
-fn Pen.lamp(mut p: Pen, x: f64, y: f64, level: f64, r: f64, g: f64, b: f64, lens: f64) needs { std.Unsafe } {
+/// How much of its light something at (x, y) gives while the panel lights up, as `awake` in the shader.
+pub fn awake(t: f64, x: f64, y: f64) -> f64 {
+    if t <= 0.0 { return 1.0 }
+    let front = t * 3100.0 - 60.0 - x - 0.25 * y
+    let in_ = std.f64.clamp(front / 60.0, 0.0, 1.0)
+    in_ * in_ * (3.0 - 2.0 * in_) * (1.0 + 1.1 * spacelab.dsp.exp(-std.f64.max(front, 0.0) * 0.010))
+}
+
+fn Pen.lamp(mut p: Pen, x: f64, y: f64, full: f64, r: f64, g: f64, b: f64, lens: f64) needs { std.Unsafe } {
+    let level = full * awake(p.awake, x, y)
     if level < 0.004 || p.lamps >= LAMPS_MOST { return }
     p.row(LAMPS_AT, 2 * p.lamps, x, y, level, 0.0)
     p.row(LAMPS_AT, 2 * p.lamps + 1, r, g, b, lens)
@@ -690,14 +717,14 @@ fn Pen.case_strip(mut p: Pen, ed: spacelab.ui.Editor, s: spacelab.engine.Shared,
 /// Write the whole list for this frame at `base`, SCENE_BYTES of it. `scale` is how many pixels
 /// of the picture a panel unit takes.
 pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: spacelab.ui.Live, base: u64, scale: f64) needs { std.Unsafe } {
-    let p = Pen { base: base, parts: 0, lamps: 0, chars: 0 }
+    let p = Pen { base: base, parts: 0, lamps: 0, chars: 0, awake: if a.waking > 0.0 { 1.0 - a.waking + 1.0e-3 } else { 0.0 } }
     let long = std.f64.sqrt(spacelab.ui.LIGHT_X * spacelab.ui.LIGHT_X + spacelab.ui.LIGHT_Y * spacelab.ui.LIGHT_Y + spacelab.ui.LIGHT_Z * spacelab.ui.LIGHT_Z)
     p.row(FRAME_AT, 0, spacelab.ui.LIGHT_X / long, spacelab.ui.LIGHT_Y / long, spacelab.ui.LIGHT_Z / long, scale)
     // The soft boxes' reflections shift from one to the next as the view leans.
     let box = BOX_LIGHT
     p.row(FRAME_AT, 1, KEY_LIGHT, box * (1.0 - 9.0 * a.lean_x), box * (1.0 - 9.0 * a.lean_y), box * (1.0 + 9.0 * a.lean_x))
     p.row(FRAME_AT, 2, a.lean_x, a.lean_y, 0.0, 0.0)
-    p.row(FRAME_AT, 3, 0.0, 0.0, 0.0, 0.0)
+    p.row(FRAME_AT, 3, a.flow, p.awake, 0.0, 0.0)
     for q in 0..spacelab.palette.ROLES {
         let (r, g, b) = spacelab.palette.tone(ed.colours, q)
         p.row(FRAME_AT, 4 + q, r, g, b, 0.0)
@@ -784,15 +811,25 @@ pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: s
             sx[i] = if end { a.x[at] } else { 0.25 * a.x[at - 1] + 0.5 * a.x[at] + 0.25 * a.x[at + 1] }
             sy[i] = if end { a.y[at] } else { 0.25 * a.y[at - 1] + 0.5 * a.y[at] + 0.25 * a.y[at + 1] }
         }
+        let way: f64 = 0.0
+        let last_x = sx[0]
+        let last_y = sy[0]
         for n in 0..DRAWN {
             let i = n / 2
             let t = n.to_f64() / (DRAWN - 1).to_f64()
             let z = 23.0 + (18.0 + 12.0 * a.own[c]) * std.f64.sin(std.f64.PI * t)
-            if n % 2 == 0 { p.row(NODES_AT, c * 32 + n, sx[i], sy[i], z, 0.0) } else {
+            let at_x = sx[i]
+            let at_y = sy[i]
+            if n % 2 == 1 {
                 let before = if i > 0 { i - 1 } else { i }
                 let after = std.num.min(i + 2, NODES - 1)
-                p.row(NODES_AT, c * 32 + n, (9.0 * (sx[i] + sx[i + 1]) - sx[before] - sx[after]) / 16.0, (9.0 * (sy[i] + sy[i + 1]) - sy[before] - sy[after]) / 16.0, z, 0.0)
+                at_x = (9.0 * (sx[i] + sx[i + 1]) - sx[before] - sx[after]) / 16.0
+                at_y = (9.0 * (sy[i] + sy[i + 1]) - sy[before] - sy[after]) / 16.0
             }
+            way += std.f64.sqrt((at_x - last_x) * (at_x - last_x) + (at_y - last_y) * (at_y - last_y)) / APART
+            last_x = at_x
+            last_y = at_y
+            p.row(NODES_AT, c * 32 + n, at_x, at_y, z, way)
         }
     }
     sort_into_cells(a, p)

@@ -170,7 +170,7 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
 - An open editor over a panel that is not changing costs nothing: each frame's inputs
   (controls, cables, lamps, meters, pointer) are folded into one number, and when it is the
   last frame's, nothing is composed and nothing is sent to the GPU. While sound is playing the
-  lamps and meters move, and the GPU draws the panel again, up to sixty times a second, from a
+  lamps, meters and the lights in the cables move, and the GPU draws the panel again, up to sixty times a second, from a
   list of about a megabyte at most; no pictures are composed or sent for it.
 - A hundred factory presets in 128 slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
@@ -438,6 +438,11 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
     light the panel, the knobs' sides and the cables near them, and what stands between a lamp
     and a surface shades it. The meters hold their peaks. A ring round each plug follows the
     signal in its cable: in the displays' colour for audio and control voltages, in the accent colour for pulses.
+    Lights run along each cable from the output to the input, as bright as its signal, and stand
+    still and dark where there is none. When the window opens, the lamps and displays come on from
+    left to right in about a second; the controls work from the first frame.
+  - *Reflections.* The turned caps of the big knobs mirror the room in streaks that swing round as
+    the pointer moves, and two broad bands of light cross the brushed panel and the displays' glass.
   - *Colours.* COLOURS on the settings page chooses among six schemes (`src/palette.blood`):
     COBALT, the default, AMBER, GRAPHITE, ORANGE, YELLOW and VIOLET (`colours=` in the settings
     file, 0 to 5). A scheme sets the displays, the lit buttons and lamps, the arcs, the pulse

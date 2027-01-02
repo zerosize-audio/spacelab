@@ -262,6 +262,7 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
                     st.gpu_wide = spacelab.ui.FB_W
                     st.editor.traced = 1
                     st.anim.opened = 0          // opens with everything at rest
+                    st.anim.waking = 1.0        // and its lights come on
                     st.editor.seen = 0
                 }
             }
@@ -509,6 +510,7 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
             }
             st.editor.traced = 1
             st.anim.opened = 0      // a frame asked for by name has everything at rest
+            st.anim.waking = 0.0
             let pixels = spacelab.plugin.editor_frame(mut st)
             if pixels == 0 || dst == 0 {
                 st.editor.traced = if st.gpu_layer == 0 { 0 } else { 1 }

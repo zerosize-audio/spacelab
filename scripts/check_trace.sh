@@ -11,11 +11,11 @@ if command -v git > /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 sed -E 's/\.(xy|zw|yzw|rgb|xyz)\b/.\1()/g' shaders/panel.metal | grep -v '#include <metal_stdlib>' > build/panel_cpu.h
 ${CXX:-g++} -std=c++17 -O2 -fopenmp -fsingle-precision-constant -Ibuild tools/trace_preview.cpp -o build/trace_preview
-for n in scene bare list settings rings scope tag colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
+for n in scene bare list settings rings waking scope tag colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
 python3 - <<'PY'
 import numpy as np
 from PIL import Image
-im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', 'rings', 'scope', 'tag', *('colours_%d' % q for q in range(1, 6)))}
+im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', 'rings', 'waking', 'scope', 'tag', *('colours_%d' % q for q in range(1, 6)))}
 bad = 0
 def check(what, ok, said):
     global bad
@@ -34,10 +34,17 @@ lit, unlit = (bare[420:434, x - 10:x + 10].mean((0, 1)) for x in (97, 236))     
 check('lamps', lit[2] > 220 and lit[2] > lit[0] + 80 and unlit.max() < 110, 'a lit button at blue %.0f, red %.0f; an unlit one at %.0f' % (lit[2], lit[0], unlit.max()))
 # In every scheme: CADENCE's START B (its collar at the left, the metal beside it) and a lit button.
 # The collars are rendered in red, so a pink rim or glow would mean some of it was left in.
-# the rings round the plugs are blue light near their sockets and nowhere else
+# the rings round the plugs are blue light near their sockets, the lights that run in the cables are on the cables
 r = (im['rings'].sum(2) - full.sum(2)); seen = np.argwhere(r != 0)
 ends = np.array([(723, 414), (723, 117), (361, 355), (656, 1012), (656, 1289), (1093, 1426), (1093, 1478), (637, 1840), (129, 1840), (234, 1840), (1001, 1199), (1050, 546)])
-far = np.sqrt(((seen[:, None] - ends[None]) ** 2).sum(2)).min(1).max() if len(seen) else 999
+gap = np.sqrt(((seen[:, None] - ends[None]) ** 2).sum(2)).min(1); cable = np.pad(d != 0, 3)
+near_cable = np.max([cable[3 + y:cable.shape[0] - 3 + y, 3 + x:cable.shape[1] - 3 + x] for y in (-3, 0, 3) for x in (-3, 0, 3)], axis=0).astype(bool)[seen[:, 0], seen[:, 1]]
+far = gap[~near_cable].max(); runs = (r[tuple(seen[gap > 75].T)] > 60).sum()
+check('lights in the cables', 1500 < runs < 40000 and (r < -60).sum() < 40 + (gap < 20).sum(), '%d pixels of them along the cables' % runs)
+# half lit up: the left as it stays or brighter, the right still dark, the metal the same
+w = im['waking']; q = im['rings']
+box = lambda p, x0, x1: (p[8:38, x0:x1].max(2) > 150).sum()
+check('lighting up', box(w, 450, 560) > 300 and box(w, 1904, 2200) == 0 and box(q, 1904, 2200) > 300 and abs(np.median(w) - np.median(q)) < 3, 'RANDOM is lit, the preset\'s name still dark, the metal the same')
 check('ring lights', (r > 90).sum() > 300 and far < 75, '%d pixels lit, none further than %.0f units from a plug' % ((r > 90).sum(), far))
 box = im['scope'][585:695, 452:680]; lit = box[30:].max(2) > 150
 check('the scope', np.median(box) < 40 and 400 < lit.sum() < 6000 and lit.any(0).mean() > 0.9, 'a trace from side to side, %d pixels of it' % lit.sum())
