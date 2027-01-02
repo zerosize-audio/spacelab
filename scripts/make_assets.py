@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
-"""Convert assets/*.png to the raw RGB files the editor loads. Development tooling.
-Needs Pillow. Run after cloning and whenever the PNGs change."""
+"""Unpack the pictures in assets/ to the raw pixels the editor loads. Development tooling.
+Needs Pillow. Run after cloning and whenever the pictures change."""
 import os
 from PIL import Image
 d = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
-for n in ('plate', 'knob_big', 'knob_small'):
-    im = Image.open(os.path.join(d, n + '.png')).convert('RGB')
-    open(os.path.join(d, n + '.rgb'), 'wb').write(im.tobytes())
-    print(n, im.size)
-for n in ('knob_big_a', 'knob_small_a'):      # the knobs alone, with their coverage
-    if os.path.exists(os.path.join(d, n + '.png')):
-        im = Image.open(os.path.join(d, n + '.png')).convert('RGBA')
-        open(os.path.join(d, n + '.rgba'), 'wb').write(im.tobytes())
-        print(n, im.size)
-if os.path.exists(os.path.join(d, 'plate_albedo.png')):      # every surface unlit, for the live shading
-    im = Image.open(os.path.join(d, 'plate_albedo.png')).convert('RGB')
-    open(os.path.join(d, 'plate_albedo.rgb'), 'wb').write(im.tobytes())
-    for n in ('plate_shape', 'knob_big_g', 'knob_big_s', 'knob_small_g', 'knob_small_s'):
-        im = Image.open(os.path.join(d, n + '.png'))
-        assert im.mode == 'RGBA', n
-        open(os.path.join(d, n + '.rgba'), 'wb').write(im.tobytes())
-        print(n, im.size)
-im = Image.open(os.path.join(d, 'font.png')).convert('L')
-open(os.path.join(d, 'font.a8'), 'wb').write(im.tobytes())
-print('font', im.size)
+for name, mode, ext in (('panel_key.webp', 'RGB', 'rgb'), ('panel_side.webp', 'RGB', 'rgb'), ('parts_key.png', 'RGBA', 'rgba'), ('parts_side.png', 'RGB', 'rgb'),
+                        ('plate.png', 'RGB', 'rgb'), ('parts.png', 'RGBA', 'rgba'), ('font.png', 'L', 'a8'), ('font_fine.png', 'L', 'a8')):
+    im = Image.open(os.path.join(d, name)).convert(mode)
+    open(os.path.join(d, name.rsplit('.', 1)[0] + '.' + ext), 'wb').write(im.tobytes())
+    print(name, im.size)

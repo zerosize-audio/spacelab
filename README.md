@@ -8,7 +8,7 @@ them, four voices. CLAP first; VST3 through a wrapper. It builds for Apple Silic
 Linux, the two targets Blood has; Blood does not build for Windows, so there is no Windows
 version.
 
-![The SpaceLab panel with a patch: the panel and knobs path traced once, the cables and their shadows ray traced by the plugin's shader](docs/editor.jpg)
+![The SpaceLab panel with a patch: drawn by the plugin's own shader from path-traced parts, with lit displays and ray-traced cables](docs/editor.jpg)
 
 **Status: pre-alpha.** It loads, plays, patches, automates and saves its state, and CI checks
 that on Linux and macOS. The sound engine is partly scaffolding, the editor window exists on
@@ -166,8 +166,8 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
 - An open editor over a panel that is not changing costs nothing: each frame's inputs
   (controls, cables, lamps, meters, pointer) are folded into one number, and when it is the
   last frame's, nothing is composed and nothing is sent to the GPU. While sound is playing the
-  lamps and meters move, and the whole panel is still composed and uploaded thirty times a
-  second; that is the editor's main cost and it is not yet reduced.
+  lamps and meters move, and the GPU draws the panel again, up to sixty times a second, from a
+  list of about a megabyte at most; no pictures are composed or sent for it.
 - A hundred factory presets in 128 slots, and a preset browser: the display at the upper
   right of the case shows the slot's number and the preset's name. Its arrows step to the
   previous and the next preset; a click on the name opens the list of all 128 slots, and
@@ -393,49 +393,44 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
   is projected onto the band with CB-SPMP's kernel.
 - APERTURE's gates filter through a Blood port of the circuit and collocation step of
   [EXCO](https://github.com/zerosize-audio/exco).
-- The editor's drawing, composed in software: the rendered panel, 64-frame knob strips,
-  switches, lit buttons, displays, lamps and a level meter. Knob caps come in two finishes, black
-  on the small amount knobs and plain metal on the rest, and
-  pulse sockets have red collars. Cables are coloured by what they
-  carry (graphite for audio, teal for control voltages, red for pulses), slightly see-through,
-  and the ones at the socket under the pointer stand out. A teal arc round a knob shows where
-  a control voltage has moved its value.
+- The editor's plainer drawing, composed in software (`src/ui.blood`), for where there is no Metal:
+  the panel and its parts as path-traced pictures, with cables, lamps, displays and a meter drawn
+  over them. Cables are coloured by what they carry (graphite for audio, teal for control
+  voltages, red for pulses). They are solid; with the pointer on a socket, the ones at that
+  socket stay so and the others fade back. A teal arc round a knob shows where a control
+  voltage has moved its value.
 
 **New and lightly tested**
 
 - The macOS editor window (`src/gui.blood`): a view made through the Objective-C runtime. CI
   builds it on Apple Silicon and checks, without a screen, that the plugin accepts a parent
   view, adds its own view and draws on it. It has been opened in one host on a Mac.
-- The traced renderer. Where Metal is available the window sits on a Metal layer, and a shader
-  (`shaders/cables.metal`) ray traces the cables every frame: each cable is a chain of capsules
-  hanging above the panel with a plug at each end, a ray per sample finds what is visible, and a
-  second ray toward the key light gives cables and plugs soft shadows on the panel and on each
-  other, four samples a pixel. The knobs are in the scene as geometry. Their pictures are the
-  path-traced frames of each knob alone (`assets/knob_*_a.png`), and their shadows on the panel
-  are part of the plate's picture, path traced with the knobs standing unseen in the scene: a
-  knob's body does not move when it is turned. A cable's shadow falls on a knob's cap at
-  the cap's height, and a knob shades a cable that passes it. The lamps that are lit, the
-  buttons and the route and activity lamps, are lights in the scene: each lights the panel, the
-  knobs' sides and the cables near it in its own colour, and what stands between a lamp and a
-  surface shades it. The panel and the knobs themselves are not shaded in the window: they are
-  shown as they were path traced once, offline (`assets/plate.png` and `knob_*_a.png`, rendered
-  by `tools/render_panel.py` at three times the size the window draws and 256 samples, then
-  brought down to 2232 by 1512 by `tools/assemble_lit.py`, so each pixel is the average of nine):
-  brushed aluminium as real metal under a small hard sun and a large soft box, matte black
-  plastics, lathe-turned satin caps with a cut chamfer on the big knobs, moulded plastic small
-  knobs. Every big silver cap is one
-  picture, rendered from HELIX's SHAPE knob: a smooth metal cap mirrors the lights differently
-  from place to place, and one rendered mid-panel came out dark. The shader adds
-  only what moves. Run on a CPU, the frame of 0.1.8 took 10.8 s this way against 17.4 s with the
-  panel shaded live, so about 38% less work a frame; that has not been timed on a GPU, and
-  the cables are still traced at four samples a pixel. The shader can still shade the panel
-  from unlit pictures (`assets/plate_albedo.png`, `plate_shape.png`, `knob_*_g.png`,
-  `knob_*_s.png`, put together by `tools/assemble_unlit.py`; those still show the earlier
-  look); `SHADE_LIVE` in `src/ui.blood` turns that on, and the window does not use it.
-  Legends, displays and the levers are drawn flat over the pictures. Without Metal the window
-  shows the same path-traced pictures with the software cables. CI runs the
-  shader's source on a CPU on Linux and checks what it draws, and on macOS asks Metal for a
-  frame without a window and checks it against the software frame.
+- The window's renderer (`shaders/panel.metal`), where Metal is available. The plugin hands it a
+  short list of what is on the panel (`src/scene.blood`): controls, lamps, displays, meters, legends
+  and the points of each cable. The shader draws the whole window from it, at the window's own number of
+  pixels, up to 4464 by 3024.
+  - *Light.* The panel and its parts are path traced once, offline, under each group of lights by
+    itself (`tools/render_panel.py`, `tools/bake.sh`, `tools/assemble.py`). The shader adds those layers
+    up in linear light and rolls the highlights off as film does. The reflections of the three
+    soft boxes are balanced anew as the pointer moves, and tall parts lean over the panel a
+    little, as they would if you moved your head.
+  - *Controls.* A knob's markings are drawn from its value, so it turns smoothly and the light on
+    it stays where the lamp is. Levers are pictures of nine positions, blended, with a
+    shadow that follows them. Buttons are smoked caps with a lamp inside that go down when
+    pressed. A recalled preset turns the knobs and throws the levers to their new settings.
+  - *Lights.* Displays are dot matrices behind glass, unlit dots included. Lamps and lit buttons
+    light the panel, the knobs' sides and the cables near them, and what stands between a lamp
+    and a surface shades it. The meters hold their peaks.
+  - *Cables.* Each is a chain of fifteen points with weight and a length of its own. It swings
+    when it is moved, falls when it is pulled out and comes to rest. The shader ray traces
+    them, four rays a pixel, with soft shadows on the panel, the knobs and each other.
+  - *Cost.* The panel is divided into cells of 32 units, and a pixel looks only at what its cell
+    lists. A frame is drawn up to sixty times a second while something moves, and not at all
+    while nothing does.
+  - *Room.* ROOM LIGHT on the settings page dims the room, so that the panel's own lights show.
+  - *Checks.* CI runs the shader's source on a CPU on Linux and checks what it draws, and on
+    macOS asks Metal for a frame without a window and compares it with the software one. Its
+    speed has not been measured on a GPU.
 - The VST3 wrapper passes all 47 tests of Steinberg's validator on Linux and on Apple Silicon;
   CI runs the validator on every push. It has not been loaded in a DAW.
 
@@ -537,10 +532,6 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
   filters, two chains), and two lanes can be used once. Putting voices in those lanes instead
   would move the work, not halve it; four voices at once needs four-lane vectors, which on
   Apple Silicon are two two-lane ones.
-- A knob's own look changing with what is around it. Each knob is a picture rendered alone:
-  it does not darken under a cable's plug beyond the traced shadow, and the levers are drawn flat.
-- The window at more than 2232 by 1512 pixels: the pictures are rendered at that size and
-  are stretched beyond it.
 - An editor window on Linux. There is no Windows build: Blood does not target Windows.
 - **CB-SPMP's analog core, sampled input and control laws** (its update of December 2026) are
   ported and in use; its low-latency output chain is not.
@@ -651,12 +642,13 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |
-| `shaders/cables.metal` | The shader that ray traces cables and their shadows; `src/shader_gen.blood` is its source as a string |
+| `src/scene.blood` | What is on the panel at this moment, as the list the shader reads: animation, hanging cables, cells |
+| `shaders/panel.metal` | The shader that draws the window; `src/shader_gen.blood` is its source as a string |
 | `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
 | `panel.json`, `panel_geometry.json`, `panel_roles.json` | The panel definition, the position of every part and each knob's function, exported from the design |
 | `assets/` | The rendered panel, knob film strips (with their shadows for the software compositor, alone for the traced renderer) and the glyph atlas |
 | `tools/render_panel.py` | The Blender script that renders the panel and the assets |
-| `tools/assemble_lit.py`, `tools/assemble_unlit.py` | Put the renders together into `assets/`: the path-traced pictures the window shows, and the unlit ones for live shading |
+| `tools/bake.sh`, `tools/assemble.py` | Render the panel's light layers with it, and put them together into `assets/` |
 | `tools/b259_reference.py`, `tools/real259_harmonics.json` | The reference model of the Buchla 259's principal oscillator in Python, the oracle for `src/b259_tests.blood`, and the harmonics measured from recordings of a real one |
 | `tools/b259_accept.py` | Measures `src/b259_voice.blood` against the reference: harmonics, what lies between them, TIMBRE at audio rate, and what a tick costs; `--presets` weighs the factory presets against `tools/helix_levels_before.json`, `--am` HELIX's level with TO AMP on, `--fixture` writes `src/b259_golden_tests.blood` |
 | `shim/clap_tables.c` | The one C file in the plugin: constant tables CLAP needs as exported data |
@@ -677,7 +669,7 @@ The rule is everything in Blood. These are the exceptions.
    shared-library link exports functions only.
 3. The VST3 binary is the open-source clap-wrapper and Steinberg's VST3 SDK, built unchanged.
    The instrument stays in the CLAP.
-4. `shaders/cables.metal` is Metal Shading Language, the only language a Metal GPU runs. The
+4. `shaders/panel.metal` is Metal Shading Language, the only language a Metal GPU runs. The
    plugin carries its source and the system compiles it when the window opens; everything that
    drives Metal is Blood.
 5. `scripts/`, `tools/` and `host/` are development tooling in shell, Python, C and C++.

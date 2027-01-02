@@ -6,8 +6,8 @@ extern service Mem {
 }
 
 fn editor() -> Editor {
-    Editor { fb: 0, plate: 0, big: 0, small: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, big_a: 0, small_a: 0, lamps: 0, plate_albedo: 0, plate_shape: 0, big_g: 0, big_s: 0, small_g: 0, small_s: 0, shape: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, seen: 0, fresh: 0, level: 0 }
+    Editor { fb: 0, plate: 0, sheet: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, room: 0, seen: 0, fresh: 0, level: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -94,110 +94,53 @@ test "dragging between sockets makes a cable, either way round, and lifting a pl
     assert ed.drag == 2 && ed.drag_id == o
 }
 
+/// A patch to look at: six cables, a few knobs turned, buttons lit, something playing.
+fn shown_patch() -> spacelab.engine.Shared {
+    let s = patch()
+    let pairs: [u64; 12] = [spacelab.engine.O_HELIX_MAIN_WAVE, spacelab.engine.I_APERTURE_IN_A, spacelab.engine.O_ARC_OUT_A, spacelab.engine.I_APERTURE_CV_A,
+        spacelab.engine.O_APERTURE_OUT_A, spacelab.engine.I_DOCK_IN_1, spacelab.engine.O_FLUX_OUT_A, spacelab.engine.I_DOCK_IN_2,
+        spacelab.engine.O_CADENCE_CV_A, spacelab.engine.I_HELIX_MAIN_CV, spacelab.engine.O_HELIX_MOD_WAVE, spacelab.engine.I_FLUX_FRQ_CV_A]
+    for c in 0..6 {
+        s.src[c] = pairs[2 * c].to_u8()
+        s.dst[c] = pairs[2 * c + 1].to_u8()
+        s.patched[pairs[2 * c + 1]] = 1
+    }
+    s.ncab = 6
+    s.patched[spacelab.engine.I_HELIX_TIMBRE_CV] = 1
+    s.patched[spacelab.engine.I_HELIX_INDEX_CV] = 1
+    s.params[spacelab.engine.K_HELIX_TIMBRE] = 0.0
+    s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
+    s.params[spacelab.engine.S_HELIX_RANGE] = 2.0
+    s.params[spacelab.engine.B_HELIX_TO_TIMBRE] = 1.0
+    s
+}
+
+fn playing() -> Live {
+    Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
+        stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4, rolled: 0, rolled_own: false, undo: false }
+}
+
 test "compose a frame from the real assets and write it out" {
     provide { std.Unsafe, std.sys.Host } { provide { Mem } {
         let ed = editor()
-        let plate = try { std.sys.Fs.read("assets/plate.rgb")? } catch { std.sys.IoError { .. } => [] }
-        let big = try { std.sys.Fs.read("assets/knob_big.rgb")? } catch { std.sys.IoError { .. } => [] }
-        let small = try { std.sys.Fs.read("assets/knob_small.rgb")? } catch { std.sys.IoError { .. } => [] }
-        assert plate.len() == PLATE_BYTES && big.len() == BIG_BYTES && small.len() == SMALL_BYTES
-        let fb = Mem.calloc(std.ffi.CSize.from_u64(FB_BYTES), std.ffi.CSize.from_u64(1))
-        let pp = Mem.calloc(std.ffi.CSize.from_u64(PLATE_BYTES), std.ffi.CSize.from_u64(1))
-        let pb = Mem.calloc(std.ffi.CSize.from_u64(BIG_BYTES), std.ffi.CSize.from_u64(1))
-        let ps = Mem.calloc(std.ffi.CSize.from_u64(SMALL_BYTES), std.ffi.CSize.from_u64(1))
-        for i in 0..PLATE_BYTES { pp.write_at(i, plate[i]) }
-        for i in 0..BIG_BYTES { pb.write_at(i, big[i]) }
-        for i in 0..SMALL_BYTES { ps.write_at(i, small[i]) }
-        ed.fb = fb.raw()
-        ed.plate = pp.raw()
-        ed.big = pb.raw()
-        ed.small = ps.raw()
-        let s = patch()
-        let pairs: [u64; 12] = [spacelab.engine.O_HELIX_MAIN_WAVE, spacelab.engine.I_APERTURE_IN_A, spacelab.engine.O_ARC_OUT_A, spacelab.engine.I_APERTURE_CV_A,
-            spacelab.engine.O_APERTURE_OUT_A, spacelab.engine.I_DOCK_IN_1, spacelab.engine.O_FLUX_OUT_A, spacelab.engine.I_DOCK_IN_2,
-            spacelab.engine.O_CADENCE_CV_A, spacelab.engine.I_HELIX_MAIN_CV, spacelab.engine.O_HELIX_MOD_WAVE, spacelab.engine.I_FLUX_FRQ_CV_A]
-        for c in 0..6 {
-            s.src[c] = pairs[2 * c].to_u8()
-            s.dst[c] = pairs[2 * c + 1].to_u8()
-        }
-        s.ncab = 6
-        s.patched[spacelab.engine.I_HELIX_TIMBRE_CV] = 1
-        s.patched[spacelab.engine.I_HELIX_INDEX_CV] = 1
-        s.patched[spacelab.engine.I_APERTURE_CV_A] = 1
-        s.params[spacelab.engine.K_HELIX_TIMBRE] = 0.0
-        s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
-        s.params[spacelab.engine.S_HELIX_RANGE] = 2.0
-        s.params[spacelab.engine.B_HELIX_TO_TIMBRE] = 1.0
-        let font = try { std.sys.Fs.read("assets/font.a8")? } catch { std.sys.IoError { .. } => [] }
-        assert font.len() == FONT_BYTES
-        let pf = Mem.calloc(std.ffi.CSize.from_u64(FONT_BYTES), std.ffi.CSize.from_u64(1))
-        for i in 0..FONT_BYTES { pf.write_at(i, font[i]) }
-        ed.font = pf.raw()
-        let pm = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1))
-        ed.mask = pm.raw()
-        let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4, rolled: 0, rolled_own: false, undo: false }
-        // The knobs alone, where they have been rendered: the traced renderer casts their shadows.
-        let big_a = try { std.sys.Fs.read("assets/knob_big_a.rgba")? } catch { std.sys.IoError { .. } => [] }
-        let small_a = try { std.sys.Fs.read("assets/knob_small_a.rgba")? } catch { std.sys.IoError { .. } => [] }
-        let alone = big_a.len() == BIG_A_BYTES && small_a.len() == SMALL_A_BYTES
-        let pba = Mem.calloc(std.ffi.CSize.from_u64(BIG_A_BYTES), std.ffi.CSize.from_u64(1))
-        let psa = Mem.calloc(std.ffi.CSize.from_u64(SMALL_A_BYTES), std.ffi.CSize.from_u64(1))
-        if alone {
-            for i in 0..BIG_A_BYTES { pba.write_at(i, big_a[i]) }
-            for i in 0..SMALL_A_BYTES { psa.write_at(i, small_a[i]) }
-            ed.big_a = pba.raw()
-            ed.small_a = psa.raw()
-        }
-        let plamps = Mem.calloc(std.ffi.CSize.from_u64(LAMPS_BYTES), std.ffi.CSize.from_u64(1))
-        ed.lamps = plamps.raw()
-        // First the frame as the traced renderer is given it, cables left out, with the cable list
-        // beside it: tools/trace_preview runs the shader over the pair on a CPU.
-        ed.traced = 1
+        ed.plate = slurp("assets/plate.rgb", PLATE_BYTES)
+        ed.sheet = slurp("assets/parts.rgba", SHEET_BYTES)
+        ed.font = slurp("assets/font.a8", FONT_BYTES)
+        assert ed.plate != 0 && ed.sheet != 0 && ed.font != 0
+        ed.fb = Mem.calloc(std.ffi.CSize.from_u64(FB_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        ed.mask = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        let s = shown_patch()
+        let live = playing()
         ed.compose(s, live)
-        let bare = std.bytes.Bytes.with_capacity(PLATE_BYTES + 32)
-        bare.push_str("P6\n2232 1512\n255\n")
-        for i in 0..FB_W * FB_H {
-            bare.push_byte(fb.read_at(i * 4))
-            bare.push_byte(fb.read_at(i * 4 + 1))
-            bare.push_byte(fb.read_at(i * 4 + 2))
-        }
-        let _ = try { std.sys.Fs.write("build/editor_bare.ppm", std.bytes.Bytes.into_vec(move bare))? } catch { std.sys.IoError { .. } => () }
-        let pl = Mem.calloc(std.ffi.CSize.from_u64(TRACE_BYTES), std.ffi.CSize.from_u64(1))
-        ed.cables_into(s, std.ffi.MutPtr<f32>.from_raw(pl.raw()))
-        let list = std.bytes.Bytes.with_capacity(TRACE_BYTES)
-        for i in 0..TRACE_BYTES { list.push_byte(pl.read_at(i)) }
-        let _ = try { std.sys.Fs.write("build/editor_cables.f32", std.bytes.Bytes.into_vec(move list))? } catch { std.sys.IoError { .. } => () }
-        Mem.free(pl)
-        // the lamps lit in that frame: the buttons the patch has on, the route and activity lamps
-        let lit = std.bytes.Bytes.with_capacity(LAMPS_BYTES)
-        for i in 0..LAMPS_BYTES { lit.push_byte(plamps.read_at(i)) }
-        let _ = try { std.sys.Fs.write("build/editor_lamps.f32", std.bytes.Bytes.into_vec(move lit))? } catch { std.sys.IoError { .. } => () }
-        assert std.ffi.Ptr<f32>.from_raw(plamps.raw()).read_at(0).to_f64() >= 5.0
-        let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
-        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), false, false)      // as the window does: the plate has the knobs' shadows
-        let posts = std.bytes.Bytes.with_capacity(POSTS_BYTES)
-        for i in 0..POSTS_BYTES { posts.push_byte(pk.read_at(i)) }
-        let _ = try { std.sys.Fs.write("build/editor_posts.f32", std.bytes.Bytes.into_vec(move posts))? } catch { std.sys.IoError { .. } => () }
-        assert std.ffi.Ptr<f32>.from_raw(pk.raw()).read_at(0).to_f64() == 102.0      // 38 large knobs and 64 small
-        Mem.free(pk)
-        ed.traced = 0
-        ed.big_a = 0
-        ed.small_a = 0
-        ed.lamps = 0
-        Mem.free(plamps)
-        Mem.free(pba)
-        Mem.free(psa)
-        ed.compose(s, live)
-        Mem.free(pf)
-        Mem.free(pm)
-        // The frame is opaque, and a knob set to its minimum differs from the plate under it.
+        let fb = std.ffi.Ptr<u8>.from_raw(ed.fb)
+        let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
+        // The frame is opaque, and a knob differs from the plate under it.
         assert fb.read_at(3) == 255
         let k = spacelab.engine.K_HELIX_TIMBRE
-        let at = (spacelab.engine.PARAM_Y[k].to_u64() * FB_W + spacelab.engine.PARAM_X[k].to_u64() - 20) * 4
+        let at = spacelab.engine.PARAM_Y[k].to_u64() * FB_W + spacelab.engine.PARAM_X[k].to_u64() - 20
         let diff: u64 = 0
-        for d in 0..160 { if fb.read_at(at + d) != (if d % 4 == 3 { 255 } else { pp.read_at(at / 4 * 3 + d / 4 * 3 + d % 4) }) { diff += 1 } }
-        assert diff > 0
+        for d in 0..40 { if fb.read_at((at + d) * 4) != plate.read_at((at + d) * 3) { diff += 1 } }
+        assert diff > 20
         // Write a PPM so a person can look at it.
         let out = std.bytes.Bytes.with_capacity(PLATE_BYTES + 32)
         out.push_str("P6\n2232 1512\n255\n")
@@ -207,18 +150,211 @@ test "compose a frame from the real assets and write it out" {
             out.push_byte(fb.read_at(i * 4 + 2))
         }
         let _ = try { std.sys.Fs.write("build/editor_frame.ppm", std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => () }
-        Mem.free(fb)
-        Mem.free(pp)
-        Mem.free(pb)
-        Mem.free(ps)
+        // the preset list, open, with the pointer on a row, and the settings page with 16X chosen
+        ed.browser = 1
+        ed.mx = LIST_X0 + LIST_COL + 30.0
+        ed.my = LIST_Y0 + 12.0 + 4.5 * LIST_ROW
+        ed.compose(s, live)
+        assert fb.read_at(((LIST_Y0.to_u64() + 4) * FB_W + LIST_X0.to_u64() + 4) * 4) < 40
+        ed.browser = 0
+        ed.settings = 1
+        ed.compose(s, live)
+        let chosen = ((CHOICE_Y0.to_u64() + 4) * FB_W + (CHOICE_X0 + 3.0 * CHOICE_W).to_u64() + 8) * 4
+        let other = ((CHOICE_Y0.to_u64() + 4) * FB_W + CHOICE_X0.to_u64() + 8) * 4
+        assert fb.read_at(chosen + 1) > fb.read_at(other + 1) + 40
+        for at in [ed.plate, ed.sheet, ed.font, ed.fb, ed.mask] { Mem.free(std.ffi.MutPtr<u8>.from_raw(at)) }
     } }
+}
+
+/// Write the renderer's list for what `ed`, `s` and `live` show once everything is at rest.
+fn spill_scene(path: str, ed: Editor, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe, std.sys.Fs, Mem } {
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    let base = Mem.calloc(std.ffi.CSize.from_u64(spacelab.scene.SCENE_BYTES), std.ffi.CSize.from_u64(1))
+    spacelab.scene.write(a, ed, s, live, base.raw(), 1.0)
+    spill(path, base.raw(), spacelab.scene.BOXES_AT)
+    Mem.free(base)
+}
+
+test "write the renderer's list for the bright room, the dim one and the open pages" {
+    provide { std.Unsafe, std.sys.Host } { provide { Mem } {
+        let ed = editor()
+        let s = shown_patch()
+        let live = playing()
+        ed.mx = 1116.0
+        ed.my = 756.0
+        spill_scene("build/editor_scene.bin", ed, s, live)
+        ed.room = 1
+        spill_scene("build/editor_dim.bin", ed, s, live)
+        ed.room = 0
+        ed.browser = 1
+        spill_scene("build/editor_list.bin", ed, s, live)
+        ed.browser = 0
+        ed.settings = 1
+        spill_scene("build/editor_settings.bin", ed, s, live)
+        ed.settings = 0
+        s.ncab = 0
+        spill_scene("build/editor_bare.bin", ed, s, live)
+    } }
+}
+
+test "a cell of the panel lists the parts, lamps and cable pieces that reach into it" {
+    provide { std.Unsafe } { provide { Mem } {
+        let base = Mem.calloc(std.ffi.CSize.from_u64(spacelab.scene.SCENE_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        let ed = editor()
+        let s = shown_patch()
+        let a = spacelab.scene.no_anim()
+        a.advance(ed, s, playing())
+        spacelab.scene.write(a, ed, s, playing(), base, 1.0)
+        let parts = std.ffi.Ptr<f32>.from_raw(base + spacelab.scene.PARTS_AT)
+        let cells = std.ffi.Ptr<u32>.from_raw(base + spacelab.scene.CELLS_AT)
+        // every control is in the list of the cell it stands in
+        for i in 0..spacelab.engine.NP {
+            let cell = (spacelab.engine.PARAM_Y[i] / 32.0).to_u64() * 70 + (spacelab.engine.PARAM_X[i] / 32.0).to_u64()
+            let found = false
+            for q in cells.read_at(cell).to_u64()..cells.read_at(cell + 1).to_u64() {
+                let n = cells.read_at(q).to_u64()
+                if parts.read_at(n * 12) == spacelab.engine.PARAM_X[i].to_f32() && parts.read_at(n * 12 + 1) == spacelab.engine.PARAM_Y[i].to_f32() { found = true }
+            }
+            assert found
+        }
+        // the three tables run on from each other, upward, inside the buffer
+        for t in 0..3 {
+            for c in 0..3360 { assert cells.read_at(t * 3361 + c) <= cells.read_at(t * 3361 + c + 1) }
+        }
+        assert cells.read_at(0).to_u64() == 3 * 3361
+        assert cells.read_at(3360) == cells.read_at(3361) && cells.read_at(2 * 3361 - 1) == cells.read_at(2 * 3361)
+        assert cells.read_at(3 * 3361 - 1).to_u64() < spacelab.scene.CELLS_MOST
+        // and a cable's plug is listed where its socket is
+        let o = s.src[0].to_u64()
+        let cell = 2 * 3361 + (spacelab.engine.OUT_Y[o] / 32.0).to_u64() * 70 + (spacelab.engine.OUT_X[o] / 32.0).to_u64()
+        let plugs: u64 = 0
+        for q in cells.read_at(cell).to_u64()..cells.read_at(cell + 1).to_u64() { if cells.read_at(q).to_u64() % 32 == 29 { plugs += 1 } }
+        assert plugs >= 1
+        Mem.free(std.ffi.MutPtr<u8>.from_raw(base))
+    } }
+}
+
+test "the buffer for the renderer has room for everything at its most" {
+    provide { std.Unsafe } { provide { Mem } {
+        let base = Mem.calloc(std.ffi.CSize.from_u64(spacelab.scene.SCENE_BYTES), std.ffi.CSize.from_u64(1)).raw()
+        let ed = editor()
+        let s = patch()
+        // 256 cables, every lamp and button lit, and the longest page open
+        for c in 0..256u64 {
+            s.src[c] = ((c * 37) % spacelab.engine.NOUT).to_u8()
+            s.dst[c] = ((c * 53 + c / 89) % spacelab.engine.NIN).to_u8()
+        }
+        s.ncab = 256
+        for i in 0..spacelab.engine.NP { if spacelab.engine.PARAM_KIND[i] == 3 { s.params[i] = 1.0 } }
+        ed.browser = 1
+        let a = spacelab.scene.no_anim()
+        a.advance(ed, s, playing())
+        spacelab.scene.write(a, ed, s, playing(), base, 2.0)
+        let cells = std.ffi.Ptr<u32>.from_raw(base + spacelab.scene.CELLS_AT)
+        assert cells.read_at(3 * 3361 - 1).to_u64() < spacelab.scene.CELLS_MOST
+        Mem.free(std.ffi.MutPtr<u8>.from_raw(base))
+    } }
+}
+
+test "a cable hangs below its ends, swings when it is moved and comes to rest" {
+    let ed = editor()
+    let s = shown_patch()
+    s.ncab = 1
+    let live = playing()
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    // it opens already hanging: below both sockets in the middle, its ends in them
+    let o = s.src[0].to_u64()
+    let i = s.dst[0].to_u64()
+    assert a.state[0] == 1 && std.f64.abs(a.x[0] - spacelab.engine.OUT_X[o]) < 0.01 && std.f64.abs(a.y[14] - spacelab.engine.IN_Y[i]) < 0.01
+    assert a.y[7] > spacelab.engine.OUT_Y[o] + 20.0 && a.y[7] > spacelab.engine.IN_Y[i] + 20.0
+    // left alone, the whole panel comes to rest and asks for no more frames
+    for q in 0..900 { a.advance(ed, s, live) }
+    assert a.busy == 0
+    let rest = a.y[7]
+    // a new cable is strung tight, drops and settles; the other does not move
+    s.src[1] = spacelab.engine.O_FLUX_OUT_A.to_u8()
+    s.dst[1] = spacelab.engine.I_DOCK_IN_2.to_u8()
+    s.ncab = 2
+    a.advance(ed, s, live)
+    assert a.busy == 1 && a.state[1] == 1
+    let tight = a.y[15 + 7]
+    for q in 0..900 { a.advance(ed, s, live) }
+    assert a.y[15 + 7] > tight + 15.0 && a.busy == 0 && std.f64.abs(a.y[7] - rest) < 0.5
+    // pulled out, it falls and is gone
+    s.ncab = 1
+    for q in 0..60 { a.advance(ed, s, live) }
+    assert a.state[1] == 0 && a.state[0] == 1
+}
+
+test "the cable in the hand follows the pointer, and is the one that is then plugged in" {
+    let ed = editor()
+    let s = patch()
+    let live = playing()
+    let a = spacelab.scene.no_anim()
+    a.advance(ed, s, live)
+    ed.drag = 2
+    ed.drag_id = spacelab.engine.O_PRISM_OUT_1
+    ed.mx = 900.0
+    ed.my = 700.0
+    for q in 0..30 { a.advance(ed, s, live) }
+    assert a.state[0] == 2 && a.x[14] == 900.0 && a.y[14] == 700.0 && a.solid[0] == 1.0
+    let middle = a.y[7]
+    ed.drag = 0
+    a.advance(ed, s, live)
+    assert a.state[0] == 3
+    s.src[0] = spacelab.engine.O_PRISM_OUT_1.to_u8()
+    s.dst[0] = spacelab.engine.I_DOCK_IN_1.to_u8()
+    s.ncab = 1
+    a.advance(ed, s, live)
+    assert a.state[0] == 1 && a.state[1] == 0 && std.f64.abs(a.y[7] - middle) < 80.0
+}
+
+test "controls and lamps move to where they are going over a few frames" {
+    let ed = editor()
+    let s = patch()
+    let live = playing()
+    let a = spacelab.scene.no_anim()
+    let sw = spacelab.engine.S_HELIX_RANGE
+    let k = spacelab.engine.K_HELIX_TIMBRE
+    let b = spacelab.engine.B_HELIX_TO_AMP
+    s.params[sw] = 0.0
+    s.params[k] = 0.0
+    s.params[b] = 0.0
+    a.advance(ed, s, live)
+    assert a.shown[sw] == 0.0 && a.lamp[11] == 1.0
+    s.params[sw] = 2.0
+    s.params[k] = 1.0
+    s.params[b] = 1.0
+    live.arc[0] = 0.0
+    a.advance(ed, s, live)
+    assert a.shown[sw] > 0.1 && a.shown[sw] < 0.9 && a.shown[k] > 0.1 && a.shown[k] < 0.9
+    assert a.press[b] == 1.0 && a.lamp[11] > 0.5 && a.lamp[11] < 1.0
+    for q in 0..120 { a.advance(ed, s, live) }
+    assert a.shown[sw] == 1.0 && a.shown[k] == 1.0 && a.shown[b] == 1.0 && a.press[b] == 0.0 && a.lamp[11] == 0.0
+    // a knob in the hand does not lag behind it
+    ed.drag = 1
+    ed.drag_id = k
+    s.params[k] = 0.3
+    a.advance(ed, s, live)
+    assert a.shown[k] == 0.3
+}
+
+test "the settings page's fourth row sets the light in the room" {
+    let ed = editor()
+    let s = patch()
+    ed.settings = 1
+    assert room_choice(CHOICE_X0 + 5.0, ROOM_Y0 + 5.0) == 0 && room_choice(CHOICE_X0 + INDEX_W + 5.0, ROOM_Y0 + 5.0) == 1
+    assert room_choice(CHOICE_X0 + 5.0, INDEX_Y0 + 5.0) == 999 && ROOM_Y1 < PAGE_Y1 - 30.0
+    ed.mouse_down(CHOICE_X0 + INDEX_W + 5.0, ROOM_Y0 + 5.0, s)
+    assert ed.room == 1 && ed.settings == 1 && ed.nact == 1 && ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 3 && ed.act_v[0] == 1.0
 }
 
 test "the buffer sizes match the frame and strip dimensions" {
     assert FB_BYTES == FB_W * FB_H * 4
     assert PLATE_BYTES == FB_W * FB_H * 3
-    assert BIG_ONE == BIG_CELL * 8 * BIG_CELL * 8 * 3 && BIG_BYTES == 3 * BIG_ONE
-    assert SMALL_ONE == SMALL_CELL * 8 * SMALL_CELL * 8 * 3 && SMALL_BYTES == 4 * SMALL_ONE
+    assert SHEET_BYTES == SHEET_W * SHEET_H * 4
     assert FONT_BYTES == 95 * spacelab.engine.FONT_CW * spacelab.engine.FONT_CH
     assert MASK_BYTES == FB_W * FB_H
     assert FB_W == spacelab.engine.PANEL_W && FB_H == spacelab.engine.PANEL_H
@@ -232,31 +368,6 @@ test "the pointer over a socket is remembered, and forgotten over bare panel" {
     assert ed.hover == 2 && ed.hover_id == 7
     ed.mouse_move(4.0, 4.0, false)
     assert ed.hover == 0
-}
-
-test "the traced renderer is handed every cable and the one in the hand" {
-    provide { std.Unsafe } { provide { Mem } {
-        let raw = Mem.calloc(std.ffi.CSize.from_u64(TRACE_BYTES), std.ffi.CSize.from_u64(1))
-        let buf = std.ffi.MutPtr<f32>.from_raw(raw.raw())
-        let ed = editor()
-        let s = patch()
-        s.src[0] = spacelab.engine.O_HELIX_MAIN_WAVE.to_u8()
-        s.dst[0] = spacelab.engine.I_DOCK_IN_1.to_u8()
-        s.ncab = 1
-        ed.drag = 2
-        ed.drag_id = spacelab.engine.O_PRISM_OUT_1
-        ed.mx = 900.0
-        ed.my = 700.0
-        ed.cables_into(s, buf)
-        let rd = std.ffi.Ptr<f32>.from_raw(raw.raw())
-        assert rd.read_at(0).to_f64() == 2.0                                   // the patched cable and the one in the hand
-        assert rd.read_at(4) == spacelab.engine.OUT_X[spacelab.engine.O_HELIX_MAIN_WAVE].to_f32()
-        assert rd.read_at(7) == spacelab.engine.IN_Y[spacelab.engine.I_DOCK_IN_1].to_f32()
-        assert rd.read_at(9) > rd.read_at(5) && rd.read_at(9) > rd.read_at(7)      // it hangs below both ends
-        assert rd.read_at(14).to_f64() == 900.0                                 // the held end follows the pointer
-        assert rd.read_at(19).to_f64() == 1.0                                   // and is solid
-        Mem.free(raw)
-    } }
 }
 
 /// A file's bytes in memory of the test's own, or 0 when it is missing or not `bytes` long.
@@ -273,72 +384,6 @@ fn spill(path: str, from: u64, bytes: u64) needs { std.Unsafe, std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(bytes)
     for i in 0..bytes { out.push_byte(p.read_at(i)) }
     let _ = try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => () }
-}
-
-test "compose the unlit frame and its shape for a renderer that shades the panel" {
-    provide { std.Unsafe, std.sys.Host } { provide { Mem } {
-        let ed = editor()
-        ed.plate_albedo = slurp("assets/plate_albedo.rgb", PLATE_BYTES)
-        ed.plate_shape = slurp("assets/plate_shape.rgba", FB_BYTES)
-        ed.shape = slurp("assets/plate_shape.rgba", FB_BYTES)
-        ed.big_g = slurp("assets/knob_big_g.rgba", BIG_A_BYTES)
-        ed.big_s = slurp("assets/knob_big_s.rgba", BIG_A_BYTES)
-        ed.small_g = slurp("assets/knob_small_g.rgba", SMALL_A_BYTES)
-        ed.small_s = slurp("assets/knob_small_s.rgba", SMALL_A_BYTES)
-        ed.font = slurp("assets/font.a8", FONT_BYTES)
-        assert ed.can_shade() && ed.font != 0
-        ed.fb = Mem.calloc(std.ffi.CSize.from_u64(FB_BYTES), std.ffi.CSize.from_u64(1)).raw()
-        ed.mask = Mem.calloc(std.ffi.CSize.from_u64(MASK_BYTES), std.ffi.CSize.from_u64(1)).raw()
-        ed.lamps = Mem.calloc(std.ffi.CSize.from_u64(LAMPS_BYTES), std.ffi.CSize.from_u64(1)).raw()
-        let s = patch()
-        s.params[spacelab.engine.B_HELIX_TO_TIMBRE] = 1.0
-        s.params[spacelab.engine.K_HELIX_MAIN_PITCH] = 1.0
-        let live = Live { meter: [0.5, 0.2], arc: [1.0, 0.4, 0.0, 0.0], gate: [0.8, 0.0, 0.0, 0.0], pulse: [1.0, 0.0, 0.0, 0.0], hold: [6.0, 0.0], arp_gate: 0.0, eff: [0.9, 0.2, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0],
-            stage: [4, 0, 0, 0], stage_volts: 3.2, slot: 6, slot_used: true, slot_factory: true, used: [1; 128], factory: [1; 128], voices: 4, rolled: 0, rolled_own: false, undo: false }
-        ed.traced = 2
-        ed.compose(s, live)
-        let fb = std.ffi.Ptr<u8>.from_raw(ed.fb)
-        let shape = std.ffi.Ptr<u8>.from_raw(ed.shape)
-        let under = std.ffi.Ptr<u8>.from_raw(ed.plate_shape)
-        // Bare plate is left to be shaded; a knob changes the shape under it but is shaded too;
-        // what is drawn flat over the panel is marked, somewhere, as not to be shaded.
-        assert fb.read_at(3) == 0
-        let k = spacelab.engine.K_HELIX_MAIN_PITCH
-        let at = (spacelab.engine.PARAM_Y[k].to_u64() * FB_W + spacelab.engine.PARAM_X[k].to_u64()) * 4
-        assert fb.read_at(at + 3) == 0
-        let changed: u64 = 0
-        for d in 0..FB_BYTES { if shape.read_at(d) != under.read_at(d) { changed += 1 } }
-        assert changed > 100000
-        let _ = at
-        let flat: u64 = 0
-        for i in 0..FB_W * FB_H { if fb.read_at(i * 4 + 3) > 200 { flat += 1 } }
-        assert flat > 2000 && flat < FB_W * FB_H / 4
-        spill("build/editor_unlit.rgba", ed.fb, FB_BYTES)
-        spill("build/editor_shape.rgba", ed.shape, FB_BYTES)
-        spill("build/editor_lamps_live.f32", ed.lamps, LAMPS_BYTES)
-        let pk = Mem.calloc(std.ffi.CSize.from_u64(POSTS_BYTES), std.ffi.CSize.from_u64(1))
-        posts_into(std.ffi.MutPtr<f32>.from_raw(pk.raw()), true, true)
-        let posts = std.ffi.Ptr<f32>.from_raw(pk.raw())
-        assert posts.read_at(0).to_f64() > 102.0 && posts.read_at(2).to_f64() == 1.0
-        spill("build/editor_posts_live.f32", pk.raw(), POSTS_BYTES)
-        Mem.free(pk)
-        // the preset list, open, with the pointer on a row: drawn flat over the panel
-        ed.browser = 1
-        ed.mx = LIST_X0 + LIST_COL + 30.0
-        ed.my = LIST_Y0 + 12.0 + 4.5 * LIST_ROW
-        ed.compose(s, live)
-        let inside = ((LIST_Y0.to_u64() + 4) * FB_W + LIST_X0.to_u64() + 4) * 4
-        assert fb.read_at(inside) < 40 && fb.read_at(inside + 3) > 240
-        spill("build/editor_list.rgba", ed.fb, FB_BYTES)
-        // the settings page, open, with 16X chosen: drawn flat over the panel
-        ed.browser = 0
-        ed.settings = 1
-        ed.compose(s, live)
-        let chosen = ((CHOICE_Y0.to_u64() + 4) * FB_W + (CHOICE_X0 + 3.0 * CHOICE_W).to_u64() + 8) * 4
-        let other = ((CHOICE_Y0.to_u64() + 4) * FB_W + CHOICE_X0.to_u64() + 8) * 4
-        assert fb.read_at(chosen + 1) > fb.read_at(other + 1) + 40 && fb.read_at(chosen + 3) > 240
-        spill("build/editor_settings.rgba", ed.fb, FB_BYTES)
-    } }
 }
 
 test "the case strip's display is the preset browser: arrows step, the middle opens the list" {

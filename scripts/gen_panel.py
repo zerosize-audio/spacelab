@@ -123,6 +123,7 @@ b += ['pub const METER_LEDS: u64 = %d' % met[0][2], '']
 font = json.load(open(os.path.join(root, 'assets', 'font.json')))
 b += ['pub const FONT_CW: u64 = %d' % font['cw'], 'pub const FONT_CH: u64 = %d' % font['ch'], '']
 b += arr('FONT_ADVANCE', 'u8', font['advance'], str)
+b += ['/// The same letters\' widths in font_fine.png, which is four times as fine.'] + arr('FONT_FINE', 'f64', font['fine'], str)
 # switch position names
 sw = {}
 for row in d['order']:

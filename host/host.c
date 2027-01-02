@@ -244,10 +244,10 @@ int main(int argc, char **argv) {
         gui->destroy(p);
         if (!par || nsub != 1 || (!contents && !metal)) { printf("FAIL gui\n"); return 1; }
     }
-    {   /* The traced renderer without a window: one frame into memory, compared with the frame
-           the software compositor draws of the same patch. Away from the cables the two must
-           agree, since the panel passes through the shader untouched; the cables' shadows must
-           darken the panel somewhere. A machine with no Metal device is reported, not failed. */
+    {   /* The window's renderer without a window: one frame into memory, compared with the plainer
+           frame the software compositor draws of the same patch. Both put the same pictures
+           together, so nearly all of the panel must be near in both. A machine with no Metal
+           device is reported, not failed. */
         uint32_t ew = 0, eh = 0; ed->size(p, &ew, &eh);
         uint8_t *shot = calloc((size_t)ew * eh, 4); const char *why = NULL;
         uint32_t code = ed->trace(p, shot, &why);
@@ -265,8 +265,6 @@ int main(int argc, char **argv) {
             }
             FILE *pf = fopen("build/editor_metal.ppm", "wb");
             if (pf) { fprintf(pf, "P6\n%u %u\n255\n", ew, eh); for (size_t i = 0; i < n; i++) { fputc(shot[4 * i + 2], pf); fputc(shot[4 * i + 1], pf); fputc(shot[4 * i], pf); } fclose(pf); }
-            /* A renderer that shades the panel itself gives its own picture of the same panel: no
-               pixel need match the pre-lit frame, but nearly all must be near it. */
             printf("traced renderer: %ux%u drawn by Metal, mean level %.1f, %.1f%% of pixels match the software frame, %.1f%% are near it, %zu darker (shadows)\n",
                    ew, eh, sum / (3.0 * n), 100.0 * same / n, 100.0 * near / n, darker);
             if (sum / (3.0 * n) < 40 || near < n * 8 / 10 || darker < 2000) { printf("FAIL traced frame\n"); return 1; }

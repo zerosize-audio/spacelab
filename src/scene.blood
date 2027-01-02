@@ -1,0 +1,723 @@
+/// The window's picture as a list of things, for the renderer in shaders/panel.metal: what every
+/// control, lamp, display and cable looks like at this moment, and which of them each part of
+/// the panel has to look at. Nothing is drawn here.
+///
+/// What is shown follows the patch with a little inertia: a knob turns to a recalled setting, a
+/// lever is thrown, a lamp dies away, a cable swings and comes to rest. `Anim` holds where those
+/// things are; `Anim.advance` moves them on by one frame of a sixtieth of a second.
+namespace spacelab.scene
+
+// ---- The buffer: one frame's list, as the shader has it -----------------------------------
+
+pub const FRAME_AT: u64 = 0             // 4 rows of four floats
+pub const PARTS_AT: u64 = 256           // three rows each
+pub const PARTS_MOST: u64 = 1000
+pub const LAMPS_AT: u64 = 48384         // two rows each
+pub const LAMPS_MOST: u64 = 160
+pub const NODES_AT: u64 = 53504         // 32 rows a cable
+pub const CABLES_MOST: u64 = 260
+pub const CABLES_AT: u64 = 186624       // a row each
+pub const CHARS_AT: u64 = 190976        // a word each
+pub const CHARS_MOST: u64 = 8192
+pub const CELLS_AT: u64 = 223744        // three tables of starts, then the lists
+pub const CELLS_MOST: u64 = 200000       // words
+pub const BOXES_AT: u64 = 1023744        // not for the shader: each part's and lamp's reach
+pub const SCENE_BYTES: u64 = 1042944
+
+const COLUMNS: u64 = 70
+const ROWS: u64 = 48
+const TABLE: u64 = 3361
+
+const NODES: u64 = 15                   // the simulated points of a cable
+const DRAWN: u64 = 29                   // and the points it is drawn through
+
+/// The bright room: how much of the key light there is, and of each soft box. tools/assemble.py
+/// reads these too.
+pub const KEY_LIGHT: f64 = 0.74
+pub const BOX_LIGHT: f64 = 0.23
+
+const KIND_BIG: f64 = 0.0
+const KIND_SILVER: f64 = 1.0
+const KIND_BLACK: f64 = 2.0
+const KIND_LEVER: f64 = 3.0
+const KIND_BUTTON: f64 = 4.0
+const KIND_HEADER: f64 = 5.0
+const KIND_DISPLAY: f64 = 6.0
+const KIND_METER: f64 = 7.0
+const KIND_LEGEND: f64 = 8.0
+const KIND_PAGE: f64 = 9.0              // and above: over the panel and the cables
+const KIND_PAGE_TEXT: f64 = 10.0
+
+// ---- What moves ---------------------------------------------------------------------------
+
+pub const LAMPS: u64 = 26
+
+/// A cable's state: 0 no cable, 1 patched, 2 in the hand, 3 pulled out and falling.
+@repr(C)
+pub struct Anim {
+    opened: u64                 // 0 until the first frame, which shows everything already at rest
+    busy: u64                   // 1 while anything is still moving
+    shown: [f64; 204]           // the controls as drawn
+    press: [f64; 204]           // how far a button is down
+    was: [f64; 204]             // the controls at the last frame
+    lamp: [f64; 26]
+    meter: [f64; 2]             // lit segments
+    peak: [f64; 2]              // the segment held
+    held: [f64; 2]              // frames it has been held
+    lean_x: f64
+    lean_y: f64
+    room: f64                   // 0 bright, 1 dim
+    state: [u64; 260]
+    key: [u64; 260]             // output * 256 + input
+    still: [u64; 260]           // frames a cable has not moved
+    solid: [f64; 260]
+    own: [f64; 260]             // a number of its own, 0 to 1: its length and shade
+    x: [f64; 3900]
+    y: [f64; 3900]
+    px: [f64; 3900]             // the same a frame earlier
+    py: [f64; 3900]
+}
+
+pub fn no_anim() -> Anim {
+    Anim { opened: 0, busy: 0, shown: [0.0; 204], press: [0.0; 204], was: [0.0; 204], lamp: [0.0; 26], meter: [0.0; 2], peak: [0.0; 2], held: [0.0; 2],
+        lean_x: 0.0, lean_y: 0.0, room: 0.0, state: [0; 260], key: [0; 260], still: [0; 260], solid: [0.0; 260], own: [0.0; 260],
+        x: [0.0; 3900], y: [0.0; 3900], px: [0.0; 3900], py: [0.0; 3900] }
+}
+
+/// The lamps beside sockets, where the panel has their lenses: first the eleven red ones that say
+/// an internal route feeds an input, then the fifteen teal ones that follow an output.
+pub fn lamp_place(q: u64) -> (f64, f64) {
+    if q < 11 {
+        let i = if q < 4 { spacelab.engine.I_ARC_TRIG_A + 3 * q } else if q < 8 { spacelab.engine.I_APERTURE_VEL_A + (q - 4) }
+            else if q < 10 { spacelab.engine.I_FLUX_IN_A + 5 * (q - 8) } else { spacelab.engine.I_DOCK_EXT_IN }
+        (spacelab.engine.IN_X[i] - 21.0, spacelab.engine.IN_Y[i] - 21.0)
+    } else {
+        let g = q - 11
+        let o = if g < 4 { spacelab.engine.O_ARC_OUT_A + 2 * g } else if g < 8 { spacelab.engine.O_APERTURE_OUT_A + (g - 4) }
+            else if g < 12 { spacelab.engine.O_CADENCE_PULSE_A + 2 * (g - 8) } else if g < 14 { spacelab.engine.O_FLUX_HOLD_A + 2 * (g - 12) }
+            else { spacelab.engine.O_VECTOR_ARP_GATE }
+        (spacelab.engine.OUT_X[o] + 21.0, spacelab.engine.OUT_Y[o] - 21.0)
+    }
+}
+
+/// How bright lamp `q` is to be, 0 to 1.
+pub fn lamp_level(q: u64, s: spacelab.engine.Shared, live: spacelab.ui.Live) -> f64 {
+    if q < 4 { return if s.patched[spacelab.engine.I_ARC_TRIG_A + 3 * q] == 0 { 1.0 } else { 0.0 } }
+    if q < 8 { return if s.patched[spacelab.engine.I_APERTURE_VEL_A + (q - 4)] == 0 && s.params[spacelab.engine.B_APERTURE_NOTE_VEL] > 0.5 { 1.0 } else { 0.0 } }
+    if q < 10 { return if s.patched[spacelab.engine.I_FLUX_IN_A + 5 * (q - 8)] == 0 { 1.0 } else { 0.0 } }
+    if q == 10 { return if s.patched[spacelab.engine.I_DOCK_EXT_IN] == 0 { 1.0 } else { 0.0 } }
+    let v = if q < 15 { live.arc[q - 11] } else if q < 19 { live.gate[q - 15] } else if q < 23 { live.pulse[q - 19] }
+        else if q < 25 { live.hold[q - 23] / 10.0 } else { live.arp_gate }
+    std.f64.clamp(v, 0.0, 1.0)
+}
+
+/// `from` moved a share `k` of the way to `to`, and there at once when it is nearly so.
+fn toward(from: f64, to: f64, k: f64) -> f64 {
+    let v = from + (to - from) * k
+    if std.f64.abs(to - v) < 0.002 { to } else { v }
+}
+
+/// How long a cable between two points is made: enough to hang below the controls between them.
+fn slack(ax: f64, ay: f64, bx: f64, by: f64, own: f64) -> f64 {
+    let d = std.f64.max(std.f64.hypot(bx - ax, by - ay), 50.0)
+    let sag = (34.0 + 0.15 * d) * (0.72 + 0.62 * own)
+    d * (1.0 + 2.6667 * (sag / d) * (sag / d))
+}
+
+/// Hang cable `c` between two points, as a curve `depth` of its full sag deep and at rest.
+fn Anim.hang(mut a: Anim, c: u64, ax: f64, ay: f64, bx: f64, by: f64, depth: f64) {
+    let d = std.f64.hypot(bx - ax, by - ay)
+    let sag = (34.0 + 0.15 * std.f64.max(d, 50.0)) * (0.72 + 0.62 * a.own[c]) * depth
+    for i in 0..NODES {
+        let t = i.to_f64() / (NODES - 1).to_f64()
+        let at = c * NODES + i
+        a.x[at] = ax + (bx - ax) * t
+        a.y[at] = ay + (by - ay) * t + 4.0 * sag * t * (1.0 - t)
+        a.px[at] = a.x[at]
+        a.py[at] = a.y[at]
+    }
+    a.still[c] = 0
+}
+
+/// One sixtieth of a second of cable `c`: gravity, a little drag, and a length that holds. An end
+/// that is plugged in or in the hand is where it is put; without ends (`free`) the cable falls.
+fn Anim.swing(mut a: Anim, c: u64, ax: f64, ay: f64, bx: f64, by: f64, free: bool) {
+    let first = c * NODES
+    let last = first + NODES - 1
+    if !free {
+        // at rest, and its ends where they were: nothing to do
+        let moved = std.f64.abs(a.x[first] - ax) + std.f64.abs(a.y[first] - ay) + std.f64.abs(a.x[last] - bx) + std.f64.abs(a.y[last] - by)
+        if moved > 0.01 { a.still[c] = 0 }
+        if a.still[c] > 20 { return }
+    }
+    let most = 0.0
+    for i in 0..NODES {
+        let at = first + i
+        let vx = std.f64.clamp((a.x[at] - a.px[at]) * 0.965, -60.0, 60.0)
+        let vy = std.f64.clamp((a.y[at] - a.py[at]) * 0.965, -60.0, 60.0)
+        a.px[at] = a.x[at]
+        a.py[at] = a.y[at]
+        a.x[at] += vx
+        a.y[at] += vy + 1.3
+    }
+    let long = if free { slack(a.px[first], a.py[first], a.px[last], a.py[last], a.own[c]) } else { slack(ax, ay, bx, by, a.own[c]) }
+    let rest = long / (NODES - 1).to_f64()
+    for round in 0..18 {
+        if !free {
+            a.x[first] = ax
+            a.y[first] = ay
+            a.x[last] = bx
+            a.y[last] = by
+        }
+        for i in 0..(NODES - 1) {
+            let p = first + i
+            let dx = a.x[p + 1] - a.x[p]
+            let dy = a.y[p + 1] - a.y[p]
+            let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+            let k = 0.5 * (d - rest) / d
+            a.x[p] += dx * k
+            a.y[p] += dy * k
+            a.x[p + 1] -= dx * k
+            a.y[p + 1] -= dy * k
+        }
+        // rubber over copper does not fold: three points in a row are kept from closing up
+        for i in 0..(NODES - 2) {
+            let p = first + i
+            let dx = a.x[p + 2] - a.x[p]
+            let dy = a.y[p + 2] - a.y[p]
+            let d = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+            if d < 1.93 * rest {
+                let k = 0.22 * (d - 1.93 * rest) / d
+                a.x[p] += dx * k
+                a.y[p] += dy * k
+                a.x[p + 2] -= dx * k
+                a.y[p + 2] -= dy * k
+            }
+        }
+    }
+    if !free {
+        a.x[first] = ax
+        a.y[first] = ay
+        a.x[last] = bx
+        a.y[last] = by
+    }
+    for i in 0..NODES {
+        let at = first + i
+        most = std.f64.max(most, std.f64.abs(a.x[at] - a.px[at]) + std.f64.abs(a.y[at] - a.py[at]))
+    }
+    if most < 0.06 { a.still[c] += 1 } else { a.still[c] = 0 }
+}
+
+/// A free place for a cable, or CABLES_MOST when there is none.
+fn Anim.place(a: Anim) -> u64 {
+    for c in 0..CABLES_MOST { if a.state[c] == 0 { return c } }
+    for c in 0..CABLES_MOST { if a.state[c] == 3 { return c } }
+    CABLES_MOST
+}
+
+/// The place whose cable should carry on as the one in the hand or as the one just plugged in:
+/// of the output `o` when it is known, in a hand or falling.
+fn Anim.carried(a: Anim, state: u64) -> u64 {
+    for c in 0..CABLES_MOST { if a.state[c] == state { return c } }
+    CABLES_MOST
+}
+
+fn Anim.cables(mut a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, at_rest: bool) {
+    // Which cables are there: a place whose cable is no longer patched lets it fall.
+    for c in 0..CABLES_MOST {
+        if a.state[c] != 1 { continue }
+        let there = false
+        for q in 0..s.ncab { if s.src[q].to_u64() * 256 + s.dst[q].to_u64() == a.key[c] { there = true } }
+        if !there {
+            a.state[c] = 3
+            a.still[c] = 0
+        }
+    }
+    // The one in the hand: the very cable that was pulled out of its socket, when one was.
+    let hand = a.carried(2)
+    if ed.drag == 2 || ed.drag == 3 {
+        let ax = if ed.drag == 2 { spacelab.engine.OUT_X[ed.drag_id] } else { ed.mx }
+        let ay = if ed.drag == 2 { spacelab.engine.OUT_Y[ed.drag_id] } else { ed.my }
+        let bx = if ed.drag == 2 { ed.mx } else { spacelab.engine.IN_X[ed.drag_id] }
+        let by = if ed.drag == 2 { ed.my } else { spacelab.engine.IN_Y[ed.drag_id] }
+        if hand == CABLES_MOST {
+            let c = CABLES_MOST
+            for q in 0..CABLES_MOST { if a.state[q] == 3 && ed.drag == 2 && a.key[q] / 256 == ed.drag_id && a.solid[q] > 0.9 { c = q } }
+            if c == CABLES_MOST {
+                c = a.place()
+                if c < CABLES_MOST {
+                    a.own[c] = own_number(ed.drag_id * 7 + ed.drag)
+                    a.hang(c, ax, ay, bx, by, 1.0)
+                }
+            }
+            if c < CABLES_MOST {
+                a.state[c] = 2
+                a.key[c] = if ed.drag == 2 { ed.drag_id * 256 } else { 65536 }
+                a.solid[c] = 1.0
+                a.still[c] = 0
+            }
+        }
+    } else if hand < CABLES_MOST {
+        a.state[hand] = 3           // let go: it falls, unless it turns out to be plugged in
+        a.still[hand] = 0
+    }
+    // New ones. One that was in the hand a moment ago goes on from where it hung.
+    for q in 0..s.ncab {
+        let o = s.src[q].to_u64()
+        let i = s.dst[q].to_u64()
+        let key = o * 256 + i
+        let there = false
+        for c in 0..CABLES_MOST { if a.state[c] == 1 && a.key[c] == key { there = true } }
+        if there { continue }
+        let c = CABLES_MOST
+        for p in 0..CABLES_MOST {
+            if a.state[p] == 3 && a.solid[p] > 0.5 && (a.key[p] == o * 256 || a.key[p] == 65536) { c = p }
+        }
+        if c == CABLES_MOST {
+            c = a.place()
+            if c == CABLES_MOST { break }
+            a.own[c] = own_number(key)
+            a.solid[c] = if at_rest { 1.0 } else { 0.0 }
+            a.hang(c, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], if at_rest { 1.0 } else { 0.35 })
+        }
+        a.state[c] = 1
+        a.key[c] = key
+        a.still[c] = 0
+    }
+    for c in 0..CABLES_MOST {
+        if a.state[c] == 0 { continue }
+        if a.state[c] == 3 {
+            // (a cable just let go waits a moment for the engine to say it was plugged in)
+            a.solid[c] -= 0.045
+            if a.solid[c] <= 0.0 { a.state[c] = 0 } else if a.solid[c] < 0.8 { a.swing(c, 0.0, 0.0, 0.0, 0.0, true) }
+            a.busy = 1
+            continue
+        }
+        let o = a.key[c] / 256
+        let i = a.key[c] % 256
+        // with the pointer on a socket, the cables at that socket stand out and the others fade
+        let mine = ed.hover == 0 || ed.drag != 0 || a.state[c] == 2 || (ed.hover == 3 && ed.hover_id == o) || (ed.hover == 2 && ed.hover_id == i)
+        let want: f64 = if mine { 1.0 } else { 0.22 }
+        a.solid[c] = toward(a.solid[c], want, 0.22)
+        if a.solid[c] != want { a.busy = 1 }
+        let ax = if a.state[c] == 1 || ed.drag == 2 { spacelab.engine.OUT_X[if a.state[c] == 1 { o } else { ed.drag_id }] } else { ed.mx }
+        let ay = if a.state[c] == 1 || ed.drag == 2 { spacelab.engine.OUT_Y[if a.state[c] == 1 { o } else { ed.drag_id }] } else { ed.my }
+        let bx = if a.state[c] == 1 || ed.drag == 3 { spacelab.engine.IN_X[if a.state[c] == 1 { i } else { ed.drag_id }] } else { ed.mx }
+        let by = if a.state[c] == 1 || ed.drag == 3 { spacelab.engine.IN_Y[if a.state[c] == 1 { i } else { ed.drag_id }] } else { ed.my }
+        if at_rest { for round in 0..160 { a.swing(c, ax, ay, bx, by, false) } } else { a.swing(c, ax, ay, bx, by, false) }
+        if a.still[c] <= 20 { a.busy = 1 }
+    }
+}
+
+/// A number from 0 to 1 that belongs to `n`.
+@overflow(wrap)
+fn own_number(n: u64) -> f64 { (((n + 1) * 11400714819323198485) >> 48).to_f64() / 65536.0 }
+
+/// Move everything on by a frame toward what the patch `s` and `live` say. `busy` then says
+/// whether another frame is needed even if nothing else changes.
+pub fn Anim.advance(mut a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: spacelab.ui.Live) {
+    let first = a.opened == 0
+    a.opened = 1
+    a.busy = 0
+    for i in 0..spacelab.engine.NP {
+        let kind = spacelab.engine.PARAM_KIND[i]
+        let want = if kind <= 1 { s.params[i] } else if kind == 2 { s.params[i] / std.f64.max(spacelab.engine.PARAM_MAX[i], 1.0) } else if s.params[i] > 0.5 { 1.0 } else { 0.0 }
+        // a knob in the hand is where the hand has it
+        let k: f64 = if first || (ed.drag == 1 && ed.drag_id == i) { 1.0 } else if kind <= 1 { 0.24 } else if kind == 2 { 0.34 } else { 0.40 }
+        a.shown[i] = toward(a.shown[i], std.f64.clamp(want, 0.0, 1.0), k)
+        if kind == 3 {
+            if !first && s.params[i] != a.was[i] { a.press[i] = 1.0 } else { a.press[i] = toward(a.press[i], 0.0, 0.20) }
+            if a.press[i] > 0.0 { a.busy = 1 }
+        }
+        a.was[i] = s.params[i]
+        if a.shown[i] != std.f64.clamp(want, 0.0, 1.0) { a.busy = 1 }
+    }
+    for q in 0..LAMPS {
+        let want = lamp_level(q, s, live)
+        // quick to light, slower to die away
+        a.lamp[q] = toward(a.lamp[q], want, if first { 1.0 } else if want > a.lamp[q] { 0.65 } else { 0.16 })
+        if a.lamp[q] != want { a.busy = 1 }
+    }
+    for c in 0..2 {
+        let db = 20.0 * std.f64.log10(std.f64.max(live.meter[c], 1.0e-6))
+        let want = std.f64.clamp((db + 54.0) / 54.0, 0.0, 1.0) * spacelab.engine.METER_LEDS.to_f64()
+        a.meter[c] = if first || want > a.meter[c] { want } else { std.f64.max(want, a.meter[c] - 0.30) }
+        if a.meter[c] > a.peak[c] {
+            a.peak[c] = a.meter[c]
+            a.held[c] = 50.0
+        } else if a.held[c] > 0.0 { a.held[c] -= 1.0 } else { a.peak[c] = std.f64.max(a.peak[c] - 0.35, a.meter[c]) }
+        if a.meter[c] != want || a.peak[c] > a.meter[c] { a.busy = 1 }
+    }
+    // The view leans a little toward the pointer, as a head does.
+    let to_x = std.f64.clamp(ed.mx / spacelab.ui.FB_W.to_f64() - 0.5, -0.5, 0.5) * 0.13
+    let to_y = std.f64.clamp(ed.my / spacelab.ui.FB_H.to_f64() - 0.5, -0.5, 0.5) * 0.10
+    a.lean_x = if first { to_x } else { a.lean_x + (to_x - a.lean_x) * 0.14 }
+    a.lean_y = if first { to_y } else { a.lean_y + (to_y - a.lean_y) * 0.14 }
+    if std.f64.abs(to_x - a.lean_x) + std.f64.abs(to_y - a.lean_y) > 0.0004 { a.busy = 1 }
+    let dim: f64 = if ed.room == 1 { 1.0 } else { 0.0 }
+    a.room = toward(a.room, dim, if first { 1.0 } else { 0.07 })
+    if a.room != dim { a.busy = 1 }
+    a.cables(ed, s, first)
+}
+
+// ---- The list -----------------------------------------------------------------------------
+
+/// Where the list being written stands.
+struct Pen {
+    base: u64
+    parts: u64
+    lamps: u64
+    chars: u64
+}
+
+fn Pen.row(p: Pen, at: u64, n: u64, x: f64, y: f64, z: f64, w: f64) needs { std.Unsafe } {
+    let to = std.ffi.MutPtr<f32>.from_raw(p.base + at + n * 16)
+    to.write_at(0, x.to_f32())
+    to.write_at(1, y.to_f32())
+    to.write_at(2, z.to_f32())
+    to.write_at(3, w.to_f32())
+}
+
+/// Start a part that reaches over the box given: its first row. The others are zero until set.
+fn Pen.part(mut p: Pen, kind: f64, x: f64, y: f64, v: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> u64 needs { std.Unsafe } {
+    let n = std.num.min(p.parts, PARTS_MOST - 1)
+    p.row(PARTS_AT, 3 * n, x, y, kind, v)
+    p.row(PARTS_AT, 3 * n + 1, 0.0, 0.0, 0.0, 0.0)
+    p.row(PARTS_AT, 3 * n + 2, 0.0, 0.0, 0.0, 0.0)
+    p.row(BOXES_AT, n, x0, y0, x1, y1)
+    p.parts = n + 1
+    n
+}
+
+fn Pen.lamp(mut p: Pen, x: f64, y: f64, level: f64, r: f64, g: f64, b: f64, lens: f64) needs { std.Unsafe } {
+    if level < 0.004 || p.lamps >= LAMPS_MOST { return }
+    p.row(LAMPS_AT, 2 * p.lamps, x, y, level, 0.0)
+    p.row(LAMPS_AT, 2 * p.lamps + 1, r, g, b, lens)
+    p.row(BOXES_AT, PARTS_MOST + p.lamps, x - 88.0, y - 88.0, x + 88.0, y + 88.0)
+    p.lamps += 1
+}
+
+fn Pen.word(mut p: Pen, w: u64) needs { std.Unsafe } {
+    if p.chars >= CHARS_MOST { return }
+    std.ffi.MutPtr<u32>.from_raw(p.base + CHARS_AT).write_at(p.chars, w.to_u32())
+    p.chars += 1
+}
+
+/// How wide `text` is set in the legends' letters, in panel units.
+pub fn text_width(text: [u8]) -> f64 {
+    let w: f64 = 0.0
+    for ch in text { if ch >= 32 && ch <= 126 { w += spacelab.engine.FONT_FINE[(ch - 32).to_u64()] } }
+    w
+}
+
+/// A line of letters with its left edge at x and its middle at y, in linear light.
+fn Pen.text(mut p: Pen, kind: f64, x: f64, y: f64, text: [u8], r: f64, g: f64, b: f64, cover: f64) needs { std.Unsafe } {
+    let first = p.chars
+    let pen: f64 = 0.0
+    for ch in text {
+        if ch < 32 || ch > 126 { continue }
+        p.word(ch.to_u64() + ((pen * 16.0 + 0.5).to_u64() << 16))
+        pen += spacelab.engine.FONT_FINE[(ch - 32).to_u64()]
+    }
+    let n = p.part(kind, x, y, 1.0, x - 3.0, y - 10.0, x + pen + 3.0, y + 10.0)
+    p.row(PARTS_AT, 3 * n + 1, r, g, b, cover)
+    p.row(PARTS_AT, 3 * n + 2, first.to_f64(), (p.chars - first).to_f64(), pen, 0.0)
+}
+
+/// A box of a page over the panel.
+fn Pen.page(mut p: Pen, x0: f64, y0: f64, x1: f64, y1: f64, r: f64, g: f64, b: f64, cover: f64) needs { std.Unsafe } {
+    let n = p.part(KIND_PAGE, x0, y0, 0.0, x0, y0, x1, y1)
+    p.row(PARTS_AT, 3 * n + 1, r, g, b, cover)
+    p.row(PARTS_AT, 3 * n + 2, x1, y1, 3.0, 0.0)
+}
+
+/// A dot-matrix display in the glass x0..x1, y0..y1, its dots `pitch` apart: `left` in teal from
+/// the left end, `right` in `tone` (0 teal, 1 warm white, 2 dim) up to the right end.
+fn Pen.display(mut p: Pen, x0: f64, y0: f64, x1: f64, y1: f64, pitch: f64, left: [u8], right: [u8], tone: u64) needs { std.Unsafe } {
+    let columns = ((x1 - x0 - 10.0 + pitch) / (6.0 * pitch)).to_u64()
+    let wide = (columns.to_f64() * 6.0 - 1.0) * pitch
+    let first = p.chars
+    for q in 0..columns {
+        let from_right = columns - q
+        if q < left.len() { p.word(left[q].to_u64()) }
+        else if from_right <= right.len() { p.word(right[right.len() - from_right].to_u64() + (tone << 8)) }
+        else { p.word(32) }
+    }
+    let n = p.part(KIND_DISPLAY, 0.5 * (x0 + x1 - wide), 0.5 * (y0 + y1) - 3.5 * pitch, pitch, x0, y0, x1, y1)
+    p.row(PARTS_AT, 3 * n + 1, x0, y0, x1, y1)
+    p.row(PARTS_AT, 3 * n + 2, first.to_f64(), columns.to_f64(), 1.0, 0.0)
+}
+
+/// A word in the middle of a display of its own on the case strip. tone: 0 dim, 1 teal, 2 white.
+fn Pen.strip(mut p: Pen, x0: f64, x1: f64, text: [u8], tone: u64) needs { std.Unsafe } {
+    let first = p.chars
+    let pitch = 2.0
+    let columns = ((x1 - x0 - 10.0 + pitch) / (6.0 * pitch)).to_u64()
+    let wide = (columns.to_f64() * 6.0 - 1.0) * pitch
+    let from = if columns > text.len() { (columns - text.len()) / 2 } else { 0 }
+    for q in 0..columns {
+        let ch: u8 = if q >= from && q - from < text.len() { text[q - from] } else { 32 }
+        p.word(ch.to_u64() + ((if tone == 0 { 2 } else { tone - 1 }) << 8))
+    }
+    // the word in the middle to the dot, whatever the number of letters
+    let odd: f64 = if columns > text.len() && (columns - text.len()) % 2 == 1 { 3.0 * pitch } else { 0.0 }
+    let n = p.part(KIND_DISPLAY, 0.5 * (x0 + x1 - wide) + odd, 23.0 - 3.5 * pitch, pitch, x0, 7.0, x1, 39.0)
+    p.row(PARTS_AT, 3 * n + 1, x0, 7.0, x1, 39.0)
+    p.row(PARTS_AT, 3 * n + 2, first.to_f64(), columns.to_f64(), 1.0, 0.0)
+}
+
+fn Pen.choice(mut p: Pen, x0: f64, x1: f64, y0: f64, y1: f64, name: [u8], chosen: bool, over: bool) needs { std.Unsafe } {
+    p.page(x0 + 3.0, y0, x1 - 3.0, y1, 0.06, 0.75, 0.68, if chosen { 0.34 } else if over { 0.14 } else { 0.045 })
+    let lit: f64 = if chosen { 0.95 } else { 0.36 }
+    p.text(KIND_PAGE_TEXT, 0.5 * (x0 + x1 - text_width(name)), 0.5 * (y0 + y1), name, lit, lit, lit, 1.0)
+}
+
+fn Pen.settings(mut p: Pen, ed: spacelab.ui.Editor) needs { std.Unsafe } {
+    let x = spacelab.ui.PAGE_X0 + 20.0
+    let cx = spacelab.ui.CHOICE_X0
+    p.page(spacelab.ui.PAGE_X0, spacelab.ui.LIST_Y0, spacelab.ui.LIST_X1, spacelab.ui.PAGE_Y1, 0.006, 0.0068, 0.008, 0.993)
+    p.text(KIND_PAGE_TEXT, x, spacelab.ui.LIST_Y0 + 20.0, "SETTINGS", 0.06, 0.75, 0.68, 1.0)
+    let names: [[u8]; 4] = ["OFFLINE BOUNCE OVERSAMPLING", "TONE MATCH", "HELIX INDEX", "ROOM LIGHT"]
+    let tops: [f64; 4] = [spacelab.ui.CHOICE_Y0, spacelab.ui.TONE_Y0, spacelab.ui.INDEX_Y0, spacelab.ui.ROOM_Y0]
+    for q in 0..4 { p.text(KIND_PAGE_TEXT, x, tops[q] + 15.0, names[q], 0.90, 0.85, 0.73, 1.0) }
+    let times: [[u8]; 4] = ["2X", "4X", "8X", "16X"]
+    for q in 0..4u64 {
+        let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
+        p.choice(x0, x0 + spacelab.ui.CHOICE_W, tops[0], tops[0] + 30.0, times[q], ed.bounce == (2 << q), spacelab.ui.bounce_choice(ed.mx, ed.my) == (2 << q))
+    }
+    let much: [[u8]; 3] = ["OFF", "HALF", "FULL"]
+    for q in 0..3u64 {
+        let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
+        p.choice(x0, x0 + spacelab.ui.CHOICE_W, tops[1], tops[1] + 30.0, much[q], (ed.tone + 25) / 50 == q, spacelab.ui.tone_choice(ed.mx, ed.my) == 50 * q)
+    }
+    let pairs: [[u8]; 4] = ["AS BUILT", "TRIMMED", "BRIGHT", "DIM"]
+    for q in 0..2u64 {
+        let x0 = cx + q.to_f64() * spacelab.ui.INDEX_W
+        let x1 = x0 + spacelab.ui.INDEX_W
+        p.choice(x0, x1, tops[2], tops[2] + 30.0, pairs[q], ed.index == q, spacelab.ui.index_choice(ed.mx, ed.my) == q)
+        p.choice(x0, x1, tops[3], tops[3] + 30.0, pairs[2 + q], ed.room == q, spacelab.ui.room_choice(ed.mx, ed.my) == q)
+    }
+    p.text(KIND_PAGE_TEXT, x, spacelab.ui.PAGE_Y1 - 26.0, spacelab.ui.settings_note(ed), 0.30, 0.32, 0.35, 1.0)
+}
+
+fn Pen.presets(mut p: Pen, ed: spacelab.ui.Editor, live: spacelab.ui.Live) needs { std.Unsafe } {
+    p.page(spacelab.ui.LIST_X0, spacelab.ui.LIST_Y0, spacelab.ui.LIST_X1, spacelab.ui.LIST_Y1, 0.006, 0.0068, 0.008, 0.993)
+    let under = spacelab.ui.list_slot(ed.mx, ed.my)
+    for slot in 0..spacelab.engine.SLOTS {
+        let x = spacelab.ui.LIST_X0 + (slot / 16).to_f64() * spacelab.ui.LIST_COL
+        let y = spacelab.ui.LIST_Y0 + 12.0 + (slot % 16).to_f64() * spacelab.ui.LIST_ROW
+        if slot == under || slot == live.slot {
+            p.page(x + 4.0, y, x + spacelab.ui.LIST_COL - 4.0, y + spacelab.ui.LIST_ROW, 0.06, 0.75, 0.68, if slot == under { 0.17 } else { 0.07 })
+        }
+        let num: [u8; 3] = [0; 3]
+        let nn = spacelab.ui.put_slot(mut num, 0, slot + 1)
+        p.text(KIND_PAGE_TEXT, x + 8.0, y + spacelab.ui.LIST_ROW / 2.0, num[0..nn], 0.06, 0.75, 0.68, 1.0)
+        let held = live.used[slot] == 1
+        let shade: f64 = if held { 1.0 } else { 0.15 }
+        p.text(KIND_PAGE_TEXT, x + 44.0, y + spacelab.ui.LIST_ROW / 2.0, spacelab.ui.slot_words(slot, held, live.factory[slot] == 1), 0.90 * shade, 0.85 * shade, 0.73 * shade, 1.0)
+    }
+}
+
+/// The case strip's displays: what the software compositor draws there, in dots.
+fn Pen.case_strip(mut p: Pen, ed: spacelab.ui.Editor, live: spacelab.ui.Live) needs { std.Unsafe } {
+    p.strip(spacelab.ui.SET_X0, spacelab.ui.SET_X1, "SETTINGS", if spacelab.ui.in_settings_button(ed.mx, ed.my) || ed.settings == 1 { 2 } else { 1 })
+    p.strip(spacelab.ui.RND_X0, spacelab.ui.RND_X1, "RANDOM", if spacelab.ui.in_strip(ed.mx, ed.my, spacelab.ui.RND_X0, spacelab.ui.RND_X1) { 2 } else { 1 })
+    p.strip(spacelab.ui.BACK_X0, spacelab.ui.BACK_X1, "BACK", if !live.undo { 0 } else if spacelab.ui.in_strip(ed.mx, ed.my, spacelab.ui.BACK_X0, spacelab.ui.BACK_X1) { 2 } else { 1 })
+    // RANDOM's levels share one glass: ANY, then the five figures, each a field of its own.
+    let over = spacelab.ui.level_choice(ed.mx, ed.my)
+    let figures: [u8; 5] = ['1', '2', '3', '4', '5']
+    for q in 0..6 {
+        let tone: u64 = if q == ed.level.to_u64() { 1 } else if q == over { 2 } else { 0 }
+        let x0 = if q == 0 { spacelab.ui.LEVEL_X0 } else { spacelab.ui.LEVEL_X0 + spacelab.ui.LEVEL_ANY + (q - 1).to_f64() * spacelab.ui.LEVEL_W }
+        let x1 = x0 + if q == 0 { spacelab.ui.LEVEL_ANY } else { spacelab.ui.LEVEL_W }
+        if q == 0 { p.strip(x0, x1, "ANY", tone) } else { p.strip(x0, x1, figures[(q - 1)..q], tone) }
+    }
+    let line: [u8; 32] = [0; 32]
+    if live.rolled != 0 {
+        line[0] = '0' + live.rolled.to_u8()
+        let at = spacelab.ui.put(mut line, 1, " ")
+        let n = spacelab.ui.put(mut line, at, spacelab.engine.level_name(live.rolled))
+        p.display(spacelab.ui.ROLLED_X0, 7.0, spacelab.ui.ROLLED_X1, 39.0, 2.0, line[0..n], if live.rolled_own { "PLAYS ITSELF" } else { "PLAY A NOTE" }, 1)
+    } else { p.display(spacelab.ui.ROLLED_X0, 7.0, spacelab.ui.ROLLED_X1, 39.0, 2.0, "", "", 1) }
+    line[0] = '<'
+    line[1] = ' '
+    let n = spacelab.ui.put_slot(mut line, 2, live.slot + 1)
+    let name: [u8; 32] = [0; 32]
+    let m = spacelab.ui.put(mut name, 0, spacelab.ui.slot_words(live.slot, live.slot_used, live.slot_factory))
+    let e = spacelab.ui.put(mut name, m, " >")
+    p.display(spacelab.ui.BROWSER_X0, 7.0, spacelab.ui.BROWSER_X1, 39.0, 2.0, line[0..n], name[0..e], 1)
+}
+
+/// Write the whole list for this frame at `base`, SCENE_BYTES of it. `scale` is how many pixels
+/// of the picture a panel unit takes.
+pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: spacelab.ui.Live, base: u64, scale: f64) needs { std.Unsafe } {
+    let p = Pen { base: base, parts: 0, lamps: 0, chars: 0 }
+    let long = std.f64.sqrt(spacelab.ui.LIGHT_X * spacelab.ui.LIGHT_X + spacelab.ui.LIGHT_Y * spacelab.ui.LIGHT_Y + spacelab.ui.LIGHT_Z * spacelab.ui.LIGHT_Z)
+    p.row(FRAME_AT, 0, spacelab.ui.LIGHT_X / long, spacelab.ui.LIGHT_Y / long, spacelab.ui.LIGHT_Z / long, scale)
+    // The soft boxes' reflections shift from one to the next as the view leans.
+    let dark = a.room
+    let box = BOX_LIGHT * (1.0 - dark) + 0.030 * dark
+    p.row(FRAME_AT, 1, KEY_LIGHT * (1.0 - dark) + 0.085 * dark, box * (1.0 - 9.0 * a.lean_x), box * (1.0 - 9.0 * a.lean_y), box * (1.0 + 9.0 * a.lean_x))
+    p.row(FRAME_AT, 2, a.lean_x, a.lean_y, dark, 1.0 + 1.1 * dark)
+    p.row(FRAME_AT, 3, 0.0, 0.0, 0.0, 0.0)
+
+    for i in 0..spacelab.engine.NP {
+        let x = spacelab.engine.PARAM_X[i]
+        let y = spacelab.engine.PARAM_Y[i]
+        let kind = spacelab.engine.PARAM_KIND[i]
+        let v = a.shown[i]
+        if kind <= 1 {
+            // the reach takes in the shadow a knob casts on a cable beside it
+            let reach: f64 = if kind == 0 { 60.0 } else { 46.0 }
+            let n = p.part(if kind == 0 { KIND_BIG } else if spacelab.engine.PARAM_ROLE[i] == 3 { KIND_BLACK } else { KIND_SILVER }, x, y, v, x - reach, y - reach, x + reach, y + reach)
+            p.row(PARTS_AT, 3 * n + 2, own_number(i), 0.0, 0.0, 0.0)
+            for q in 0..12 {
+                if spacelab.ui.MOD_KNOB[q] == i && s.patched[spacelab.ui.MOD_INPUT[q]] > 0 && std.f64.abs(live.eff[q] - v) > 0.004 {
+                    p.row(PARTS_AT, 3 * n + 1, std.f64.min(v, live.eff[q]), std.f64.max(v, live.eff[q]), 1.0, 0.0)
+                }
+            }
+        } else if kind == 2 {
+            let _ = p.part(KIND_LEVER, x, y, v, x - 34.0, y - 14.0, x + 56.0, y + 46.0)
+            let named = spacelab.engine.switch_text(i, s.params[i].to_u64())
+            p.text(KIND_LEGEND, x - 54.0 - text_width(named) / 2.0, y + 6.5, named, 0.30, 0.016, 0.010, 1.0)
+        } else {
+            let head = i >= spacelab.engine.HEADER_FIRST
+            let n = p.part(if head { KIND_HEADER } else { KIND_BUTTON }, x, y, v, x - 32.0, y - 26.0, x + 32.0, y + 26.0)
+            p.row(PARTS_AT, 3 * n + 1, a.press[i], 0.0, 0.0, 0.0)
+            p.lamp(x, y, v * (if head { 0.40 } else { 0.70 }), 1.0, 0.13, 0.06, 0.0)
+        }
+    }
+    let left: [u8; 32] = [0; 32]
+    let right: [u8; 32] = [0; 32]
+    for d in 0..6 {
+        let x = spacelab.engine.DISPLAY_X[d]
+        let y = spacelab.engine.DISPLAY_Y[d]
+        let n = spacelab.ui.display_line(d, false, s, live, mut left)
+        let m = spacelab.ui.display_line(d, true, s, live, mut right)
+        p.display(x - 10.0, y - 15.5, x + spacelab.engine.DISPLAY_W + 10.0, y + 15.5, 2.4, left[0..n], right[0..m], 1)
+    }
+    p.case_strip(ed, live)
+    for c in 0..2 {
+        let x = spacelab.engine.METER_X[0]
+        let y = spacelab.engine.METER_Y[0] + c.to_f64() * 13.0
+        let n = p.part(KIND_METER, x, y, 0.0, x - 24.0, y - 22.0, x + 354.0, y + 30.0)
+        let over = a.peak[c] - a.meter[c]
+        p.row(PARTS_AT, 3 * n + 1, a.meter[c], std.f64.floor(a.peak[c]), if over > 0.5 { 0.9 } else { 0.0 }, 0.0)
+    }
+    // what the two rows throw on the panel: a lamp at every other light, between the rows, close
+    // enough together to be one strip
+    for q in 0..15 {
+        let at = q.to_f64() * 2.0 + 1.0
+        let lit = (std.f64.clamp((a.meter[0] - at + 1.0) / 2.0, 0.0, 1.0) + std.f64.clamp((a.meter[1] - at + 1.0) / 2.0, 0.0, 1.0)) * 0.075
+        let x = spacelab.engine.METER_X[0] + at * 11.0 - 1.5
+        let y = spacelab.engine.METER_Y[0] + 10.5
+        if q < 10 { p.lamp(x, y, lit, 0.08, 0.84, 0.76, 0.0) } else if q < 13 { p.lamp(x, y, lit, 1.0, 0.45, 0.08, 0.0) } else { p.lamp(x, y, lit, 1.0, 0.13, 0.06, 0.0) }
+    }
+    for q in 0..LAMPS {
+        let (x, y) = lamp_place(q)
+        if q < 11 { p.lamp(x, y, a.lamp[q], 1.0, 0.13, 0.06, 1.0) } else { p.lamp(x, y, a.lamp[q], 0.08, 0.84, 0.76, 1.0) }
+    }
+    if ed.browser == 1 { p.presets(ed, live) }
+    if ed.settings == 1 { p.settings(ed) }
+
+    // The cables: each simulated curve drawn through twice as many points, and lifted.
+    for c in 0..CABLES_MOST {
+        let there = a.state[c] != 0
+        let kind = if !there { 0 } else if a.key[c] >= 65536 { 1 } else { spacelab.engine.OUT_KIND[a.key[c] / 256].to_u64() }
+        p.row(CABLES_AT, c, kind.to_f64(), if there { std.f64.max(a.solid[c], 0.0) } else { 0.0 }, a.own[c], 0.0)
+        if !there { continue }
+        let first = c * NODES
+        // the chain's corners rounded off, its ends where they are
+        let sx: [f64; 15] = [0.0; 15]
+        let sy: [f64; 15] = [0.0; 15]
+        for i in 0..NODES {
+            let at = first + i
+            let end = i == 0 || i == NODES - 1
+            sx[i] = if end { a.x[at] } else { 0.25 * a.x[at - 1] + 0.5 * a.x[at] + 0.25 * a.x[at + 1] }
+            sy[i] = if end { a.y[at] } else { 0.25 * a.y[at - 1] + 0.5 * a.y[at] + 0.25 * a.y[at + 1] }
+        }
+        for n in 0..DRAWN {
+            let i = n / 2
+            let t = n.to_f64() / (DRAWN - 1).to_f64()
+            let z = 23.0 + (18.0 + 12.0 * a.own[c]) * std.f64.sin(std.f64.PI * t)
+            if n % 2 == 0 { p.row(NODES_AT, c * 32 + n, sx[i], sy[i], z, 0.0) } else {
+                let before = if i > 0 { i - 1 } else { i }
+                let after = std.num.min(i + 2, NODES - 1)
+                p.row(NODES_AT, c * 32 + n, (9.0 * (sx[i] + sx[i + 1]) - sx[before] - sx[after]) / 16.0, (9.0 * (sy[i] + sy[i + 1]) - sy[before] - sy[after]) / 16.0, z, 0.0)
+            }
+        }
+    }
+    sort_into_cells(a, p)
+}
+
+/// A panel coordinate as a cell's, held inside the panel.
+fn cell_of(v: f64, most: u64) -> u64 { std.num.min((std.f64.max(v, 0.0) / 32.0).to_u64(), most - 1) }
+
+/// The box piece `n` of cable `c` can be seen or cast a shadow in. Pieces 29 and 30 are the plugs.
+fn piece_box(nodes: std.ffi.Ptr<f32>, c: u64, n: u64) -> (f64, f64, f64, f64) needs { std.Unsafe } {
+    if n >= 29 {
+        let at = (c * 32 + (if n == 29 { 0 } else { DRAWN - 1 })) * 4
+        let x = nodes.read_at(at).to_f64()
+        let y = nodes.read_at(at + 1).to_f64()
+        return (x - 24.0, y - 24.0, x + 34.0, y + 40.0)
+    }
+    let at = (c * 32 + n) * 4
+    let ax = nodes.read_at(at).to_f64()
+    let ay = nodes.read_at(at + 1).to_f64()
+    let bx = nodes.read_at(at + 4).to_f64()
+    let by = nodes.read_at(at + 5).to_f64()
+    let z = std.f64.max(nodes.read_at(at + 2).to_f64(), nodes.read_at(at + 6).to_f64())
+    // the shadow falls down and to the right, as far as the cable is high, and softens
+    let wide: f64 = 24.0
+    (std.f64.min(ax, bx) - wide, std.f64.min(ay, by) - wide, std.f64.max(ax, bx) + std.f64.max(wide, 0.58 * z + 12.0), std.f64.max(ay, by) + std.f64.max(wide, 0.79 * z + 12.0))
+}
+
+/// List, for each cell of the panel, the parts, lamps and pieces of cable that reach into it: once
+/// over everything to count, once more to write.
+fn sort_into_cells(a: Anim, p: Pen) needs { std.Unsafe } {
+    let cells = std.ffi.MutPtr<u32>.from_raw(p.base + CELLS_AT)
+    let boxes = std.ffi.Ptr<f32>.from_raw(p.base + BOXES_AT)
+    let nodes = std.ffi.Ptr<f32>.from_raw(p.base + NODES_AT)
+    let next = 3 * TABLE
+    for table in 0..3u64 {
+        let starts = table * TABLE
+        for q in 0..TABLE { cells.write_at(starts + q, 0) }
+        let count = if table == 0 { p.parts } else if table == 1 { p.lamps } else { CABLES_MOST * 32 }
+        for pass in 0..2 {
+            for n in 0..count {
+                if table == 2 && (a.state[n / 32] == 0 || n % 32 == 28 || n % 32 == 31) { continue }
+                let (x0, y0, x1, y1) = if table == 2 { piece_box(nodes, n / 32, n % 32) } else {
+                    let at = (n + (if table == 1 { PARTS_MOST } else { 0 })) * 4
+                    (boxes.read_at(at).to_f64(), boxes.read_at(at + 1).to_f64(), boxes.read_at(at + 2).to_f64(), boxes.read_at(at + 3).to_f64())
+                }
+                if x1 < 0.0 || y1 < 0.0 || y0 > 1536.0 || x0 > 2240.0 { continue }
+                for cy in cell_of(y0, ROWS)..=cell_of(y1, ROWS) {
+                    for cx in cell_of(x0, COLUMNS)..=cell_of(x1, COLUMNS) {
+                        let cell = starts + cy * COLUMNS + cx
+                        let v = cells.read_at(cell).to_u64()
+                        if pass == 0 { cells.write_at(cell, (v + 1).to_u32()) } else if v < CELLS_MOST {
+                            cells.write_at(v, n.to_u32())
+                            cells.write_at(cell, (v + 1).to_u32())
+                        }
+                    }
+                }
+            }
+            if pass == 0 {
+                // counts into starts
+                for q in 0..TABLE {
+                    let v = cells.read_at(starts + q).to_u64()
+                    cells.write_at(starts + q, next.to_u32())
+                    next += v
+                }
+            } else {
+                // writing moved each start to its list's end, which is the next one's start
+                loop (q: u64 = TABLE - 1) {
+                    if q == 0 { break }
+                    cells.write_at(starts + q, std.num.min(cells.read_at(starts + q - 1).to_u64(), CELLS_MOST).to_u32())
+                    continue(q - 1)
+                }
+                cells.write_at(starts, (if table == 0 { 3 * TABLE } else { std.num.min(cells.read_at(starts - 1).to_u64(), CELLS_MOST) }).to_u32())
+            }
+        }
+    }
+}
