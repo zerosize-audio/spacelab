@@ -143,6 +143,12 @@ pub const GATE_FADE_HZ: f64 = 30.0               // [P]
     hz / (hz + GATE_FADE_HZ)
 }
 
+/// LOWPASS in the published circuit (Parker and D'Angelo, DAFx-13) has two poles 7.6 times
+/// apart, which falls about 8 dB an octave over the two octaves above its cutoff where two
+/// poles together fall 12. The first pole is placed so that the -3 dB point is where it was.
+pub const LOWPASS_FIRST: f64 = 0.655             // [P] with the cutoff kept
+pub const LOWPASS_SPREAD: f64 = 7.586            // [P]
+
 /// The filter's angle a tick at level `g`.
 @inline pub fn gate_angle(g: f64, sr2: f64) -> f64 { TAU * std.f64.min(gate_hz(g), 0.45 * sr2) / sr2 }
 
@@ -165,10 +171,11 @@ pub fn gate_slopes(c: spacelab.exco.Circuit, p: GatePar, k40: f64, x: [f64; 32],
         r[at + 3] = k40 * (xin * g - x[at + 3])
         return
     }
-    let w = gate_angle(g, p.sr2)
+    let w = gate_angle(g, p.sr2) * (if p.mode == 2 { LOWPASS_FIRST } else { 1.0 })
+    let w2 = if p.mode == 2 { std.f64.min(w * LOWPASS_SPREAD, 0.45 * TAU) } else { w }
     let u = c.input_ceiling * spacelab.exco.tanh(xin / 20.0 / c.input_ceiling)
     r[at] = w * c.headroom * spacelab.exco.tanh((u - x[at]) / c.headroom)
-    r[at + 1] = w * c.headroom * spacelab.exco.tanh((x[at] - x[at + 1]) / c.headroom)
+    r[at + 1] = w2 * c.headroom * spacelab.exco.tanh((x[at] - x[at + 1]) / c.headroom)
     r[at + 3] = k40 * (gate_output(c, p, x, at) - x[at + 3])
 }
 

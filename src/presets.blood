@@ -1055,7 +1055,7 @@ pub fn Engine.factory(mut e: Engine) {
     e.p_fm(9, 0.75, 0.2, 0.6, 0.0, false, true)                          // ELECTRIC KEYS
     e.slot_params[9 * NP + K_HELIX_INDEX_AMT] = 1.0
     e.p_fm(10, 0.83, 0.7, 0.5, 0.2, true, true)                          // CLANG
-    e.p_fm(11, 0.9, 0.45, 0.22, 0.0, false, true)                        // WOOD BLOCK
+    e.p_fm(11, 0.95, 0.45, 0.22, 0.0, false, true)                       // WOOD BLOCK (the modulator a little higher, for the rest of its edge)
     e.slot_params[11 * NP + K_HELIX_INDEX_AMT] = 1.0
     //            slot morph warp attack decay sweep depth sustain table_b
     e.p_table(12, 0.1, 0.45, 0.55, 0.7, 0.2, 0.85, true, false)          // TABLE PAD
