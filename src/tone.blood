@@ -30,6 +30,11 @@ const EDGE: f64 = 20.0
 /// with this file's own bank at 44.1 kHz: dB in each band, 40 Hz upwards, about their mean.
 pub const TARGET: [f64; 26] = [-5.77, -0.21, 4.49, 6.11, 6.49, 6.42, 7.72, 10.02, 9.30, 8.89, 9.17, 8.62, 7.26,
     6.72, 5.25, 3.25, 1.83, 0.69, -1.20, -4.39, -6.79, -9.68, -11.57, -15.72, -20.65, -26.24]
+/// The match takes none of a sound that fills SIMPLE bands or fewer and all of one that fills
+/// FULL or more. The whole patches it was tuned and approved on fill 10.6 and upwards.
+pub const SIMPLE: f64 = 4.0                      // [C]
+pub const FULL: f64 = 10.0                       // [C]
+
 /// What the target is lifted by above 3 kHz, dB: the recordings' own balance was heard as dark
 /// (their mean takes in some dull pieces, and the brighter quarter of them sits 5 to 7 dB above
 /// it up there). Chosen by ear.
@@ -138,9 +143,10 @@ pub struct Curve {
     amps: [f64; 48]     // how many samples had each size
     peak: f64
     sq: f64
+    reach: f64          // how much of the match this patch takes: none for a simple one, all for a full one
 }
 
-pub fn flat() -> Curve { Curve { db: [0.0; 26], push: 1.0, lift: 1.0, heard: 0, power: [0.0; 26], amps: [0.0; 48], peak: 0.0, sq: 0.0 } }
+pub fn flat() -> Curve { Curve { db: [0.0; 26], push: 1.0, lift: 1.0, heard: 0, power: [0.0; 26], amps: [0.0; 48], peak: 0.0, sq: 0.0, reach: 1.0 } }
 
 /// The ceiling: `u` in, with the patch's peak at 1 / `push`.
 @inline
@@ -196,6 +202,19 @@ pub fn Listener.curve(h: Listener) -> Curve {
     c.peak = h.peak
     c.sq = h.sq
     c.heard = 1
+    // How many bands the sound really fills: the exponential of the entropy of its power over the
+    // bands. A sine fills one, a single rich oscillator three to nine, a whole patch ten to
+    // eighteen, the recordings' own balance sixteen. The target is the balance of whole pieces,
+    // so a sound that fills few bands is not pulled to it: on a real 259 alone (a sine under slow
+    // modulation) the whole match left 800 Hz to 3.2 kHz some 15 dB too bright.
+    let all = 0.0
+    for j in 0..BANDS { all = all + h.sum[j] }
+    let entropy = 0.0
+    for j in 0..BANDS {
+        let q = h.sum[j] / std.f64.max(all, 1.0e-30)
+        if q > 0.0 { entropy = entropy - q * std.f64.ln(q) }
+    }
+    c.reach = std.f64.clamp((std.f64.exp(entropy) - SIMPLE) / (FULL - SIMPLE), 0.0, 1.0)
     let (push, lift) = gains(c, 1.0, 1.0)
     c.push = push
     c.lift = lift

@@ -124,3 +124,17 @@ test "the ceiling holds a peak at the knee near where it was and bends what is a
     assert std.f64.abs(small / 0.005 - 1.901) < 0.01
     assert over < 0.6 && over > at_peak
 }
+
+test "the match takes none of a sine and all of a sound balanced like whole pieces" {
+    let rate = 48000.0
+    let one = listener(rate)
+    for i in 0..96000u64 { one.hear(0.3 * std.f64.sin(spacelab.dsp.TAU * centre(10) * i.to_f64() / rate)) }
+    assert one.curve().reach == 0.0
+    let full = listener(rate)
+    for i in 0..96000u64 {
+        let x = 0.0
+        for j in 0..BANDS { x = x + 0.02 * std.f64.pow(10.0, TARGET[j] / 20.0) * std.f64.sin(spacelab.dsp.TAU * centre(j) * i.to_f64() / rate + j.to_f64()) }
+        full.hear(x)
+    }
+    assert full.curve().reach == 1.0
+}
