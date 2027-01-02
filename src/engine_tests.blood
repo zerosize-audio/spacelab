@@ -4,7 +4,7 @@ namespace spacelab.engine
 fn fresh(mut e: Engine) { e.init(48000.0) }
 
 fn blank() -> Engine {
-    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, idle: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], off: [0.0; 89], hold: [0.0; 89], pend: [0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx: spacelab.b259.voice(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), pr_w: 0.0, pr_osc: spacelab.cbspmp.blank_osc(), hx_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), pr_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), hx_wander: spacelab.wander.wander(1), fm_jack: [spacelab.cbinput.sampled(); 4], cv_centre: [spacelab.cbinput.centre(); 4], pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1,
+    let v = Voice { key: 0.0, vel: 0.0, gate: 0.0, held: 0, live: 0, quiet: 0, idle: 0, detune: 0.0, out: [0.0; 87], inp: [0.0; 89], off: [0.0; 89], hold: [0.0; 89], pend: [0; 89], chan: -1.0, hx_pm: 0.0, hx_p: 0.0, hx: spacelab.b259.voice(), hx_mod: spacelab.cbspmp.blank_osc(), pr_mod: spacelab.cbspmp.blank_osc(), hx_ring: spacelab.exco.ring(), pr_ring: spacelab.exco.ring(), pr_w: 0.0, pr_osc: spacelab.cbspmp.blank_osc(), hx_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), pr_core: spacelab.cbexact.core(spacelab.cbexact.ideal_core(), 1), hx_wander: spacelab.wander.wander(1), fm_jack: [spacelab.cbinput.sampled(); 4], cv_centre: [spacelab.cbinput.centre(); 4], pr_dc: [0.0; 2], pr_pm: 0.0, pr_p: 0.0, rng: 1, noise_ph: 1.0, noise_w: 0.0,
         pink: [0.0; 3], fx_ph: [0.0; 2], fx_hold: [0.0; 2], fx_slew: [0.0; 2], fx_trig: [0.0; 2], fx_src: [0.0; 2], fx_ring: [spacelab.exco.ring(); 2], svf: [0.0; 4], sb_ap: [0.0; 48], sb_z: 0.0, sb_ph: 0.0, sb_car: 0.0,
         ap_g: [0.0; 4], ap_f: [spacelab.exco.blank(); 4], arc_env: [0.0; 4], arc_stage: [0; 4], arc_trig: [0.0; 4], arc_end: [0; 4], arc_quad: [0; 2], hx_prev: 0.0, pr_prev: 0.0, expr: [0.0; 3], expr_s: [0.0; 3], isle: isle() }
     Engine { sr: 0.0, counter: 0, rotate: 0, voices: [v; 4],
@@ -976,4 +976,22 @@ test "FLUX: a step's moments are the integrals of the Legendre polynomials over 
     let none: [f64; 16] = [0.0; 16]
     spacelab.engine.step_moments(mut none, 1.0, 1.0)
     for d in 0..16u64 { assert(std.f64.abs(none[d]) < 1.0e-12) }
+}
+
+test "FLUX: the noise is as loud in the audio band whatever the engine's rate" {
+    // its values change 88,200 times a second at any rate, so over a second the count of changes is the same
+    for sr2 in [88200.0f64, 1411200.0f64] {
+        let e = blank()
+        e.init(sr2 / 2.0)
+        let v = e.voices[0]
+        let changes: u64 = 0
+        let last = 0.0
+        let n = sr2.to_u64()
+        for i in 0..n {
+            flux_noise(mut v, e.shared)
+            if v.out[O_FLUX_FLAT] != last { changes = changes + 1 }
+            last = v.out[O_FLUX_FLAT]
+        }
+        assert changes > 88100 && changes <= 88201
+    }
 }

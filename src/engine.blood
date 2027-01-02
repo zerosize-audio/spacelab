@@ -59,6 +59,8 @@ pub struct Voice {
     pr_pm: f64
     pr_p: f64
     rng: u64
+    noise_ph: f64           // FLUX's noise: how far to its next value, and the one it holds
+    noise_w: f64
     pink: [f64; 3]
     fx_ph: [f64; 2]
     fx_hold: [f64; 2]
@@ -202,6 +204,9 @@ pub struct Engine {
 @inline fn audio_hz(p: f64) -> f64 { 27.5 * spacelab.dsp.exp2(8.0 * p) }
 /// 0.25 Hz to 64 Hz over the knob's travel.
 @inline fn slow_hz(p: f64) -> f64 { 0.25 * spacelab.dsp.exp2(8.0 * p) }
+
+/// How often FLUX's noise takes a new value, a second.
+pub const NOISE_RATE: f64 = 88200.0
 
 @inline
 fn next_noise(mut v: Voice) -> f64 {
@@ -384,6 +389,8 @@ fn Voice.reset(mut v: Voice, index: u64) {
     v.pr_pm = 0.0
     v.pr_p = 0.0
     v.rng = 0x9E3779B97F4A7C15 ^ (index + 1).wrapping_mul(0x2545F4914F6CDD1D)   // a different seed per voice
+    v.noise_ph = 1.0
+    v.noise_w = 0.0
     v.hx_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x5851F42D4C957F2D)
     v.hx_wander = spacelab.wander.wander(v.rng ^ 0x2B992DDFA23249D6)
     v.pr_core = spacelab.cbexact.core(spacelab.cbexact.analog_core(96000.0), v.rng ^ 0x14057B7EF767814F)
@@ -1612,7 +1619,15 @@ pub fn step_moments(mut m: [f64; 16], size: f64, at: f64) {
 
 /// FLUX's noise and its two random voltages.
 fn flux_noise(mut v: Voice, s: Shared) {
-    let w = next_noise(mut v)
+    // A new value 88,200 times a second whatever the engine's rate, held between: one a tick
+    // spread the same power over a wider band when the engine ran faster, so the offline bounce
+    // (sixteen times the rate) came out 9 dB quieter in the audio band than the live sound.
+    v.noise_ph = v.noise_ph + NOISE_RATE / s.sr2
+    if v.noise_ph >= 1.0 {
+        v.noise_ph = v.noise_ph - std.f64.floor(v.noise_ph)
+        v.noise_w = next_noise(mut v)
+    }
+    let w = v.noise_w
     v.pink[0] = 0.99765 * v.pink[0] + w * 0.0990460
     v.pink[1] = 0.96300 * v.pink[1] + w * 0.2965164
     v.pink[2] = 0.57000 * v.pink[2] + w * 1.0526913
@@ -1832,7 +1847,9 @@ fn gate_open(mut v: Voice, s: Shared, c: u64) -> GateWork {
     // 20 Hz, along the three-quarter power of the level, so that 0.85 is already at 18 kHz
     // and a half-open gate is near 2 kHz. (Ten octaves straight left a fully open gate
     // 2 dB down at 10 kHz, and a note at ordinary velocity filtered near 7 kHz.)
-    let hz = std.f64.min(gate_hz(v.ap_g[c]), 0.45 * s.sr2)
+    // LOWPASS: the first pole lower and the second 7.6 times above it, as in the circuit
+    let hz = std.f64.min(gate_hz(v.ap_g[c]), 0.45 * s.sr2) * (if mode == 2 { LOWPASS_FIRST } else { 1.0 })
+    v.ap_f[c].spread = if mode == 2 { LOWPASS_SPREAD } else { 1.0 }
     // EXCO, low-pass poles and no resonance: one where the gate moves loudness and tone
     // together, two where it moves tone alone (`gate_poles`). Twenty volts is one unit of the
     // circuit, so a full-level signal sits well inside the cells' range.

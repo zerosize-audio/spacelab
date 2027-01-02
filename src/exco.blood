@@ -59,9 +59,13 @@ pub struct Ladder {
     v: [f64; 4]
     x_prev: f64
     w_prev: f64
+    spread: f64         // the poles after the first sit this many times higher (1: all together)
 }
 
-pub fn blank() -> Ladder { Ladder { v: [0.0; 4], x_prev: 0.0, w_prev: 0.0 } }
+pub fn blank() -> Ladder { Ladder { v: [0.0; 4], x_prev: 0.0, w_prev: 0.0, spread: 1.0 } }
+
+/// The highest angle a tick a spread pole is given: what a tick can hold.
+const SPREAD_TOP: f64 = 2.8274333882308
 
 /// `tanh`: the original's quotient of two cubics in x squared up to 2.5 (within 5e-11), and the
 /// library function beyond.
@@ -163,6 +167,9 @@ pub fn Ladder.step_open(mut l: Ladder, c: Circuit, n: u64, x: f64, w: f64) -> f6
         }
         l.v[p] = v0 + END[0] * vv[0] + END[1] * vv[1] + END[2] * vv[2] + END[3] * vv[3]
         u = vv
+        if p == 0 && l.spread != 1.0 {
+            for j in 0..4 { wn[j] = std.f64.min(wn[j] * l.spread, SPREAD_TOP) }
+        }
     }
     c.output_ceiling * tanh(l.v[n - 1] / c.output_ceiling)
 }
@@ -311,6 +318,14 @@ pub fn step_open2(mut la: Ladder, mut lb: Ladder, c: Circuit, n: u64, xa: f64, x
         u1 = vv1
         u2 = vv2
         u3 = vv3
+        if p == 0 && (la.spread != 1.0 || lb.spread != 1.0) {
+            let sp = std.simd.f64x2.from_array([la.spread, lb.spread])
+            let cap = std.simd.f64x2.splat(SPREAD_TOP)
+            wn0 = std.simd.f64x2.min(std.simd.f64x2.mul(wn0, sp), cap)
+            wn1 = std.simd.f64x2.min(std.simd.f64x2.mul(wn1, sp), cap)
+            wn2 = std.simd.f64x2.min(std.simd.f64x2.mul(wn2, sp), cap)
+            wn3 = std.simd.f64x2.min(std.simd.f64x2.mul(wn3, sp), cap)
+        }
     }
     std.simd.f64x2.mul(std.simd.f64x2.splat(c.output_ceiling), tanh2(std.simd.f64x2.mul(last, std.simd.f64x2.splat(1.0 / c.output_ceiling))))
 }
