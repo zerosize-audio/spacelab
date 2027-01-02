@@ -21,7 +21,15 @@ for _k, _v in dict(VIEW='Standard', LOOK='None', EXPO='-0.1', PCOL='#F4F5F7', PM
 SOFT = float(os.environ.get('SOFT', 210)); SUN = float(os.environ.get('SUN', 1.6))
 
 import json, glob
-MODDIR = os.environ.get('MODDIR', '/home/claude/modules')
+# BAKE=plate, big, silver, black, lever, button or hbutton renders one layer of the pictures the
+# window's renderer puts together (tools/bake.sh runs them all): the scene under one group of
+# lights alone, LIGHTS=key, left, top or right, in linear light. What moves is left out of the
+# plate (caps and levers, though the knobs' shadows are in it), and the knobs have no markings:
+# the renderer draws those, since they are all that changes when a knob is turned.
+BAKE = os.environ.get('BAKE'); LIGHTS = os.environ.get('LIGHTS', 'key')
+if BAKE:
+    os.environ['PLATE'] = '1'
+MODDIR = os.environ.get('MODDIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'modules'))
 ORDER = [['helix', 'prism', 'flux', 'sideband', 'aperture'], ['relay', 'cadence', 'arc', 'dock', 'vector']]
 UNITS = {}
 AUD = {'helix': {'MOD FM', 'MAIN FM', 'MOD SINE', 'MOD WAVE', 'MAIN SINE', 'MAIN WAVE'},
@@ -270,6 +278,9 @@ M['body'] = mat('body', '#0D0E12', 0.36, 0.0, coat=0.25)
 # The silver cap is matte too: a satin metal with no brushing and no bright ring of reflection.
 M['cap'] = mat('cap', '#B9BCC2', 0.62, 0.55)
 M['glass'] = mat('glass', '#020304', 0.06, 0.0, coat=1.0)
+M['lens'] = mat('lens', '#020304', 0.06, 0.0, coat=1.0)
+if BAKE:      # a coated display glass: it must not mirror the soft box overhead, or it reads as grey
+    M['glass'] = mat('glass', '#030405', 0.10); M['glass'].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = 0.10
 M['val'] = mat('val', '#8A2E00', 0.55)
 for _k in ('ivory', 'mute', 'val'):
     M[_k].node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = 0.03
@@ -382,6 +393,7 @@ def knob_std(R, h, cap='cap'):
         lathe(bm, [(R, 0), (R, 4 * k), (R - 0.8 * k, 5.2 * k), (R - 3.6 * k, 6.2 * k), (R - 4.4 * k, 6.6 * k), (R - 5.6 * k, h - 2.2 * k), (R - 6.4 * k, h - 0.7 * k), (R - 7.6 * k, h), (R - 9.5 * k, h)], 0)
         _d = 0.0
         lathe(bm, [(R - 9.5 * k, h), (R - 9.9 * k, h - 0.5 * k), (R - 10.4 * k, h - 0.5 * k), ((R - 10.4 * k) * 0.66, h - 0.5 * k - 0.45 * _d), ((R - 10.4 * k) * 0.33, h - 0.5 * k - 0.85 * _d), (0, h - 0.5 * k - _d)], 1)
+        if BAKE: return
         box(bm, 0, (R - 10.4 * k) * 0.56, h - 0.3 * k, 2.6 * k, (R - 10.4 * k) * 0.8, 0.6 * k, 2)
         box(bm, 0, R - 2.2 * k, 5.5 * k, 2.6 * k, 3.6 * k, 1.2 * k, 2)
     return mesh('knob%d%s' % (R, cap), build, [M['body'], capm, M['ink' if cap == 'cap_level' else 'ivory']])
@@ -393,6 +405,8 @@ SPUNV = int(os.environ.get('SPUNV', 0) or 0)       # which lathe-turned finish t
 SPUN_FINISH = {1: dict(col='#6E7074', rough=0.28, aniso=0.95, fine=0.10, dr=0.06, coat=0.0),      # turned on a lathe, left bare
                2: dict(col='#74767A', rough=0.38, aniso=0.80, fine=0.06, dr=0.04, coat=0.2),      # turned, then satin anodised
                3: dict(col='#6E7074', rough=0.20, aniso=0.97, fine=0.08, dr=0.05, coat=0.0)}      # diamond cut: crisp and bright
+if BAKE:      # the window's lights are softer and its tones roll off: aluminium's own colour, or the caps look like gunmetal
+    SPUN_FINISH[2] = dict(col='#C2C4C8', rough=0.30, aniso=0.97, fine=0.06, dr=0.04, coat=0.0)
 
 
 def spun(m, f):
@@ -436,7 +450,7 @@ def knob_mesh(R, h, cap='cap'):
             dish = lambda r: top - _d * 0.6 * (1.0 - (r / rf) ** 2)
             lathe(bm, [(rf * (1.0 - q / 12.0), dish(rf * (1.0 - q / 12.0))) for q in range(13)], 1)
             w = 1.0 * k; row = []
-            for q in range(13):
+            for q in range(0 if BAKE else 13):
                 y = rf * 0.96 * q / 12.0; z = dish(y) + 0.05 * k
                 row.append((bm.verts.new((-w, y, z)), bm.verts.new((w, y, z))))
             for (a0, a1), (b0, b1) in zip(row, row[1:]):
@@ -447,7 +461,7 @@ def knob_mesh(R, h, cap='cap'):
             rf = R - 13.9 * k
             lathe(bm, [(R - 13 * k, h), (R - 13.3 * k, h - 0.15 * k)] + [(rf * (1.0 - q / 16.0), h - 0.4 * k - _d * (1.0 - (1.0 - q / 16.0) ** 2)) for q in range(17)], 1)
             box(bm, 0, (R - 13 * k) * 0.5, h - 0.1 * k, 2.6 * k, (R - 13 * k) * 0.95, 0.6 * k, 2)
-        for q in range(9):
+        for q in range(0 if BAKE else 9):
             a = math.radians(-120 + 30 * q)
             box(bm, (R - 5.5 * k) * math.sin(a), (R - 5.5 * k) * math.cos(a), 3.9 * k, 1.5 * k, (6.5 if q % 4 == 0 else 4.2) * k, 0.5 * k, 3, -a)
     if 'cap_edge' not in M: M['cap_edge'] = mat('cap_edge', '#D8DADC', 0.12, 1.0)      # the chamfer, cut bright
@@ -470,17 +484,18 @@ def plug_mesh(t):
     return mesh('plug_%s' % t, build, [M['cab%s' % t], M['steel']])
 
 
-def toggle_mesh(pos):
+def toggle_mesh(pos, nut=True, lever=True):
     def build(bm):
-        lathe(bm, [(8.2, 0), (8.2, 2.6), (7.6, 3.2), (5, 3.2)], 0, 6, smooth=False)
-        lathe(bm, [(5, 3.2), (5, 4.6), (4.2, 5.4), (0, 5.8)], 0, 24)
+        if nut: lathe(bm, [(8.2, 0), (8.2, 2.6), (7.6, 3.2), (5, 3.2)], 0, 6, smooth=False)
+        if nut: lathe(bm, [(5, 3.2), (5, 4.6), (4.2, 5.4), (0, 5.8)], 0, 24)
+        if not lever: return
         a = math.radians((pos - 1) * 30)
         tilt = Matrix.Rotation(a, 4, 'Y')
         n0 = len(bm.verts)
         lathe(bm, [(2.6, 4), (2.9, 14), (3.9, 24), (3.6, 26.4), (2.2, 27.8), (0, 28)], 0, 20)
         bm.verts.ensure_lookup_table()
         bmesh.ops.transform(bm, matrix=Matrix.Translation((0, 0, 3)) @ tilt @ Matrix.Translation((0, 0, -3)), verts=bm.verts[n0:])
-    return mesh('tog%d' % pos, build, [M['steel']])
+    return mesh('tog%g' % pos, build, [M['steel']])
 
 
 def simple(name, build, mats):
@@ -560,6 +575,7 @@ BAN = {0: banana_mesh(0), 1: banana_mesh(1), 't': banana_mesh('t')}
 import re as _re2
 def is_timing(lb): return bool(_re2.match(r'(TRIG|GATE|START|STOP|PULSE|END) [A-H]$|CLOCK IN$|RESET$|NEXT IN$|PREV IN$|PICK TRIG$|SAMPLE [AB]$|ARP GATE$', lb.upper()))
 TOG = [toggle_mesh(i) for i in range(3)]
+NUT = toggle_mesh(1, lever=False)
 TICK = simple('tick', lambda bm: box(bm, 0, 0, 0.12, 1.3, 4.0, 0.24, 0), [M['ivory']])
 TICKL = simple('tickl', lambda bm: box(bm, 0, 0, 0.12, 1.7, 6.0, 0.24, 0), [M['ivory']])
 SCREW = simple('screw', lambda bm: (lathe(bm, [(9.2, 0), (9.2, 1.2), (8.6, 2.2), (6.8, 3.1), (3.5, 3.6), (0, 3.7)], 0, 40), box(bm, 0, 0, 3.55, 10.5, 1.9, 0.5, 1), box(bm, 0, 0, 3.55, 1.9, 10.5, 0.5, 1), box(bm, 0, 0, 3.6, 3.4, 3.4, 0.5, 1, math.radians(45))), [M['steel'], M['black']])
@@ -584,7 +600,7 @@ def text(s, x, y, size, m, align='CENTER', font=FB, z=0.22, spacing=1.06, squeez
     if small: size = size * LEGEND
     cu = bpy.data.curves.new('t', 'FONT')
     cu.body = s; cu.font = font; cu.size = size; cu.align_x = align; cu.align_y = 'CENTER'
-    cu.space_character = spacing; cu.extrude = 0.0
+    cu.space_character = spacing; cu.extrude = 0.14 if BAKE else 0.0
     cu.materials.append(m)
     o = add('t', cu, x, y, z)
     if squeeze != 1.0: o.scale = (squeeze, 1.0, 1.0)
@@ -615,7 +631,16 @@ _kx = 560
 for cid, _n, _col in (CODE if os.environ.get('KEY') else []):
     add('key', simple('key' + cid, lambda bm: lathe(bm, [(6.5, 0), (6.5, 1.2), (5.5, 2.0), (0, 2.2)], 0, 28), [M['cap_' + cid]]), _kx, 23, -1.2)
     text(_n, _kx + 14, 23.5, 11.5, M['ivory'], 'LEFT', FB, z=-1.0, spacing=1.12); _kx += 42 + len(_n) * 10.5
-slab(W - 330, 7, W - 30, 39, -1.2, -0.6, M['glass'], 0.25, 'presetglass')
+def display(x0, y0, x1, y1, z):
+    """A display let into the panel: glass at the bottom of a shallow black frame, which shades it."""
+    slab(x0, y0, x1, y1, z, z + 0.6, M['glass'], 0.25, 'glass')
+    if not BAKE: return
+    if 'frame' not in M: M['frame'] = mat('frame', '#0B0C0E', 0.42)
+    f, h = 2.4, 3.4
+    for a in ((x0 - f, y0 - f, x1 + f, y0), (x0 - f, y1, x1 + f, y1 + f), (x0 - f, y0, x0, y1), (x1, y0, x1 + f, y1)): slab(*a, z, z + h, M['frame'], 0.7, 'bezel')
+display(W - 330, 7, W - 30, 39, -1.2)
+if BAKE:      # the case strip's other displays: where src/ui.blood has them
+    for _a, _b in ((1500, 1624), (440, 564), (580, 826), (842, 930), (946, 1232)): display(_a, 7, _b, 39, -1.2)
 text('012', W - 316, 23, 13, M['scr_t'], 'LEFT', FS, -0.5)
 text('Perihelion', W - 280, 23, 13, M['scr_w'], 'LEFT', FS, -0.5)
 text('4 VOICES', W - 44, 23, 10, M['scr_t'], 'RIGHT', FS, -0.5)
@@ -641,8 +666,8 @@ for ri, row in enumerate(ROWS):
             rg.scale = (1, 0.42, 1)
             continue
         slab(mx + w - 56, my + 16, mx + w - 30, my + 30, 0, 0.5, M['black'], 0.2, 'well')
-        add('btn', simple('hbtn', lambda bm: box(bm, 0, 0, 1.4, 22, 10.5, 2.8, 0), [M['off']]), mx + w - 43, my + 23, 0.3)
-        slab(mx + w - 48, my + 19, mx + w - 38, my + 21.5, 2.9, 3.4, M['glass'] if PLATE else M['lit_a'], 0.0, 'bled')
+        if not BAKE: add('btn', simple('hbtn', lambda bm: box(bm, 0, 0, 1.4, 22, 10.5, 2.8, 0), [M['off']]), mx + w - 43, my + 23, 0.3)
+        if not BAKE: slab(mx + w - 48, my + 19, mx + w - 38, my + 21.5, 2.9, 3.4, M['glass'] if PLATE else M['lit_a'], 0.0, 'bled')
         text('RECALL', mx + w - 62, my + 23, 7.8, M['mute'], 'RIGHT', FB, spacing=1.08, small=True)
         text(d['name'], mx + 30, my + 23, 17, M['ivory'], 'LEFT', FB, spacing=1.3)
         if d['id'] in SUB: text(SUB[d['id']], mx + 30 + len(d['name']) * 16.2 + 14, my + 24, 9.0, M['mute'], 'LEFT', FB, spacing=1.14, small=True)
@@ -668,11 +693,11 @@ for ri, row in enumerate(ROWS):
             text(k['label'].upper(), cx - 24, ytop + 12.5, 9.0, M['mute'], 'CENTER', FB, spacing=1.08, small=True, squeeze=0.9)
             text(str(ps[p]).upper(), cx - 44, ytop + 27.5, 9.0, M['val'], 'LEFT', FB, spacing=1.08)
             tp = 1 if len(ps) == 1 else (0 if p == 0 else 2 if p == len(ps) - 1 else 1)
-            add('tog', TOG[tp], cx + 30, ytop + 21).scale = (1.3, 1.3, 1.3)
+            add('tog', NUT if BAKE else TOG[tp], cx + 30, ytop + 21).scale = (1.3, 1.3, 1.3)
         def d_button(k, cx, ytop, cw):
             slab(cx - 15, ytop + 3, cx + 15, ytop + 22, 0, 0.5, M['black'], 0.2, 'well')
-            add('btn', BTN, cx, ytop + 12.5, 0.3)
-            slab(cx - 6, ytop + 7, cx + 6, ytop + 10, 3.3, 3.8, M['lit_a'] if (k.get('lit') and not PLATE) else M['glass'], 0.0, 'bled')
+            if not BAKE: add('btn', BTN, cx, ytop + 12.5, 0.3)
+            if not BAKE: slab(cx - 6, ytop + 7, cx + 6, ytop + 10, 3.3, 3.8, M['lit_a'] if (k.get('lit') and not PLATE) else M['glass'], 0.0, 'bled')
             bpos[(d['id'], k['label'])] = (cx, ytop + 12.5)
             lb = k['label'].upper()
             _fs, _sq = fit(lb, 8.4, cw, 5.5)
@@ -708,7 +733,7 @@ for ri, row in enumerate(ROWS):
                     elif kind == 'jack': d_jack(k, cx, yt + (rh - 58) / 2, cw, i)
                 if t == 'display':
                     dpos.setdefault(d['id'], (mx + w / 2, yt + 19.5))
-                    slab(mx + 22, yt + 4, mx + w - 22, yt + 35, 0, 0.6, M['glass'], 0.25, 'glass')
+                    display(mx + 22, yt + 4, mx + w - 22, yt + 35, 0)
                     text(str(r.get('left', '')), mx + 32, yt + 19.5, 11.5, M['scr_t'], 'LEFT', FS, 0.7)
                     text(str(r.get('right', '')), mx + w - 32, yt + 19.5, 11.5, M['scr_w'], 'RIGHT', FS, 0.7)
                 elif t == 'meter':
@@ -765,7 +790,7 @@ print('CABLES', n)
 # internal routing: a lamp beside each replaceable destination, and the active routes as dashed lines
 M['route'] = mat('route', '#0E8C86', 0.5, emit='#16B3AB', estr=1.6)
 LAMP = simple('lamp', lambda bm: lathe(bm, [(4.2, 0), (4.2, 1.4), (3.2, 2.2), (0, 2.5)], 0, 20), [M['lit_a']])
-LAMPOFF = simple('lampoff', lambda bm: lathe(bm, [(4.2, 0), (4.2, 1.4), (3.2, 2.2), (0, 2.5)], 0, 20), [M['glass']])
+LAMPOFF = simple('lampoff', lambda bm: lathe(bm, [(4.2, 0), (4.2, 1.4), (3.2, 2.2), (0, 2.5)], 0, 20), [M['lens']])
 DASH = simple('dash', lambda bm: box(bm, 0, 0, 0, 13, 3.2, 0.6, 0), [M['route']])
 def jpos(mid, label):
     for j in jl.get(mid, []):
@@ -906,6 +931,59 @@ if GPASS:
     scene.view_settings.view_transform = 'Standard' if GPASS == 'albedo' else 'Raw'
     try: scene.view_settings.look = 'None'
     except Exception: pass
+if BAKE:
+    # A scale mark that lands on a legend of the row above it is left out.
+    bpy.context.view_layer.update()
+    words = []
+    for ob in scene.objects:
+        if ob.type == 'FONT':
+            c_ = [ob.matrix_world @ Vector(v) for v in ob.bound_box]
+            words.append((min(v.x for v in c_), max(v.x for v in c_), min(v.y for v in c_), max(v.y for v in c_)))
+    for ob in scene.objects:
+        if ob.name.startswith('tick'):
+            p_ = ob.matrix_world.translation; m_ = 0.0025
+            if any(a - m_ < p_.x < b + m_ and c_ - m_ < p_.y < d_ + m_ for a, b, c_, d_ in words): ob.hide_render = True
+    # Straight down, so that every part lands where its design position says at any height.
+    cam.type = 'ORTHO'; cam.ortho_scale = W / 1000.0
+    scene.view_settings.view_transform = 'Raw'; scene.view_settings.look = 'None'; scene.view_settings.exposure = -1.0      # half scale: room for highlights
+    r.image_settings.color_depth = '16'
+    for ob in scene.objects:
+        if ob.name.startswith('sb_') or ob.type == 'LIGHT':
+            ob.hide_render = {'sb_l': 'left', 'sb_t': 'top', 'sb_r': 'right'}.get(ob.name, 'key') != LIGHTS
+    if LIGHTS != 'key': world.node_tree.nodes['Background'].inputs[1].default_value = 0.0
+    for ko_ in KALL: ko_.visible_camera = False
+    if BAKE != 'plate':
+        scene.render.film_transparent = True; r.image_settings.color_mode = 'RGBA'
+        for ob in scene.objects:
+            if ob.type in ('MESH', 'FONT'): ob.visible_camera = False
+        r.use_border = True; r.use_crop_to_border = True
+        def shot(cx, cy, hw, hh, path):
+            r.border_min_x, r.border_max_x = (cx - hw) / W, (cx + hw) / W
+            r.border_min_y, r.border_max_y = 1 - (cy + hh) / H, 1 - (cy - hh) / H
+            r.filepath = path; bpy.ops.render.render(write_still=True)
+        if BAKE in ('big', 'silver', 'black'):
+            at = {'big': ('helix', 'SHAPE'), 'silver': ('dock', 'GAIN'), 'black': ('helix', 'SHAPE AMT')}[BAKE]
+            KOBJ[at].visible_camera = True; KOBJ[at].rotation_euler = (0, 0, 0)
+            cx, cy, sz = kpos[at]; half = 46 if BAKE == 'big' else 34
+            shot(cx, cy, half, half, OUT)
+        elif BAKE == 'lever':
+            x, y = 1116, 1120      # where nothing stands near it, over bare panel
+            for ob in scene.objects:
+                if ob.parent is root and ob.type in ('MESH', 'FONT') and abs(ob.location.x - P(x, y).x) < 60 and abs(ob.location.y - P(x, y).y) < 60 and not ob.name.startswith('panel'): ob.hide_render = True
+            for f in range(9):
+                o = add('lever', toggle_mesh(f / 4.0, nut=False), x, y); o.scale = (1.3, 1.3, 1.3)
+                bpy.context.view_layer.update()
+                shot(x, y, 32, 12, '%s_%d.png' % (OUT[:-4], f)); o.hide_render = True
+        else:
+            x, y = 1116, 1120
+            for ob in scene.objects:
+                if ob.parent is root and ob.type in ('MESH', 'FONT') and abs(ob.location.x - P(x, y).x) < 60 and abs(ob.location.y - P(x, y).y) < 60 and not ob.name.startswith('panel'): ob.hide_render = True
+            M['cap_off'] = mat('cap_off', '#3A3C42', 0.34, coat=0.35)
+            w_, h_ = (26, 15) if BAKE == 'button' else (22, 10.5)
+            o = slab(x - w_ / 2, y - h_ / 2, x + w_ / 2, y + h_ / 2, 0.3, 4.6, M['cap_off'], 1.3, 'cap'); o.modifiers['bev'].segments = 6
+            bpy.context.view_layer.update()
+            shot(x, y, 16, 10, OUT)
+        print('DONE', BAKE, LIGHTS); sys.exit(0)
 if CROP:
     r.use_border = True; r.use_crop_to_border = True
     r.border_min_x, r.border_max_x = CROP[0] / W, CROP[2] / W

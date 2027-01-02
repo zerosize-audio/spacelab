@@ -1,63 +1,48 @@
 #!/bin/sh
-# Runs the cable shader's own source on a CPU over the frame the unit tests wrote, and checks
-# what it drew: cables over the panel, shadows on it, nothing else touched. Test tooling.
-# Needs build/editor_bare.ppm, build/editor_cables.f32 and build/editor_posts.f32 (written by `blood test`).
+# Runs the window's shader on a CPU over the lists the unit tests wrote, and checks what it drew:
+# a panel that is neither burnt out nor murky, cables with shadows, lit displays and lamps, and the
+# colour schemes of the settings page. Test tooling.
+# Needs build/editor_*.bin (written by `blood test`) and the raw pictures (scripts/make_assets.py).
 set -e
 cd "$(dirname "$0")/.."
 python3 scripts/gen_shader.py > /dev/null
 if command -v git > /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
   git diff --quiet -- src/shader_gen.blood || { echo "FAIL src/shader_gen.blood is out of date: run scripts/gen_shader.py"; exit 1; }
 fi
-sed -E 's/\.(xy|zw|yzw|rgb)\b/.\1()/g' shaders/cables.metal | grep -v '#include <metal_stdlib>' | grep -v 'using namespace metal' > build/cables_cpu.h
-${CXX:-c++} -O2 -Ibuild tools/trace_preview.cpp -o build/trace_preview
-build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts.f32 build/editor_lamps.f32 build/editor_traced.ppm
+sed -E 's/\.(xy|zw|yzw|rgb|xyz)\b/.\1()/g' shaders/panel.metal | grep -v '#include <metal_stdlib>' > build/panel_cpu.h
+${CXX:-g++} -std=c++17 -O2 -fopenmp -fsingle-precision-constant -Ibuild tools/trace_preview.cpp -o build/trace_preview
+for n in scene bare list settings colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
 python3 - <<'PY'
 import numpy as np
 from PIL import Image
-a = np.asarray(Image.open('build/editor_bare.ppm')).astype(int)
-b = np.asarray(Image.open('build/editor_traced.ppm')).astype(int)
-d = (b - a).sum(2); n = d.size
-f = np.frombuffer(open('build/editor_cables.f32', 'rb').read(), dtype='<f4')
-count = int(f[0]); touched = (d != 0).mean(); shadow = ((d < -60) & (d > -400)).sum()
-# Far from every cable the panel must come through untouched: take the corner strip no cable crosses.
-ends = f[4:4 + 8 * count].reshape(count, 8)
-clear = all(min(e[1], e[3]) > 60 for e in ends)
-# (leaving out the columns a lit lamp near the top can reach)
-lamps = np.frombuffer(open('build/editor_lamps.f32', 'rb').read(), dtype='<f4')
-keep = np.ones(d.shape[1], bool)
-for q in range(int(lamps[0])):
-    lx, ly = lamps[4 + 8 * q], lamps[5 + 8 * q]
-    if ly < 120: keep[max(0, int(lx) - 75):int(lx) + 76] = False
-strip = np.abs(d[:40][:, keep]).max() if clear and keep.any() else 0
-teal = ((b[..., 1] > b[..., 0] + 60) & (b[..., 2] > b[..., 0] + 60) & ~((a[..., 1] > a[..., 0] + 60) & (a[..., 2] > a[..., 0] + 60))).sum()
-ok = count >= 1 and int(lamps[0]) >= 1 and 0.005 < touched < 0.30 and shadow > 5000 and strip == 0 and teal > 2000
-print('%s traced scene on a CPU: %d lamps lit, %d cables, %.1f%% of the frame changed, %d shadowed pixels, %d new control-cable pixels, top strip untouched: %s'
-      % ('PASS' if ok else 'FAIL', int(lamps[0]), count, 100 * touched, shadow, teal, 'yes' if strip == 0 else 'NO'))
-Image.open('build/editor_traced.ppm').save('build/editor_traced.png')
-raise SystemExit(0 if ok else 1)
+im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', *('colours_%d' % q for q in range(1, 6)))}
+bad = 0
+def check(what, ok, said):
+    global bad
+    bad += not ok; print('%s %s: %s' % ('PASS' if ok else 'FAIL', what, said))
+bare, full = im['bare'], im['scene']
+plate = np.median(bare[500:1480, 30:2200].mean(2)); burnt = (bare.min(2) >= 250).mean()
+check('the panel', 165 < plate < 225 and burnt < 0.02, 'metal at level %.0f, %.2f%% of pixels at full white' % (plate, 100 * burnt))
+d = full.sum(2) - bare.sum(2)
+check('cables', 0.01 < (d != 0).mean() < 0.30 and (d < -60).sum() > 20000, '%.1f%% of the panel changed by six cables and their shadows, %d pixels darker' % (100 * (d != 0).mean(), (d < -60).sum()))
+# what no cable comes near must come out the same to the last bit
+check('away from the cables', np.abs(d[:40]).max() == 0, 'the case strip is %s' % ('untouched' if np.abs(d[:40]).max() == 0 else 'CHANGED'))
+strip = bare[8:38, 1904:2200]; lit = strip.max(2) > 150                # the slot's number in ice blue, the preset's name in white
+blue = (lit & (strip[..., 2] > strip[..., 0] + 25)).sum(); white = (lit & (np.ptp(strip, axis=2) < 12)).sum()
+check('displays', blue > 80 and white > 400 and np.median(strip.sum(2)) < 165, '%d blue and %d white pixels lit on dark glass' % (blue, white))
+lit, unlit = (bare[420:434, x - 10:x + 10].mean((0, 1)) for x in (97, 236))      # HELIX's TO PITCH is on, TO AMP off
+check('lamps', lit[2] > 220 and lit[2] > lit[0] + 80 and unlit.max() < 110, 'a lit button at blue %.0f, red %.0f; an unlit one at %.0f' % (lit[2], lit[0], unlit.max()))
+# In every scheme: CADENCE's START B (its collar at the left, the metal beside it) and a lit button.
+# The collars are rendered in red, so a pink rim or glow would mean some of it was left in.
+names = ('cobalt', 'amber', 'graphite', 'orange', 'yellow', 'violet'); collars = []; metal = []
+for q, name in enumerate(names):
+    a = im['scene' if q == 0 else 'colours_%d' % q]
+    collar = a[930:937, 656:661].mean((0, 1)); collars.append(collar); metal.append(a[600:640, 1590:1610].mean((0, 1)))
+    ring = a[905:965, 645:708].reshape(-1, 3); left = ((ring[:, 0] > ring[:, 1] + 14) & (ring[:, 0] > ring[:, 2] + 14)).sum()
+    check('colours, ' + name, (left == 0 or name in ('orange', 'yellow')) and np.ptp(metal[-1]) < 8, 'collar %s, lit button %s, %d reddish pixels round the socket' % (collar.round().astype(int), a[424:430, 92:102].mean((0, 1)).round().astype(int), left))
+apart = min(np.abs(collars[i] - collars[j]).max() for i in range(6) for j in range(i))
+check('the schemes differ, the metal does not', apart > 8 and np.abs(np.array(metal) - metal[0]).max() < 1, 'collars at least %.0f levels apart' % apart)
+check('pages', im['list'][60:480, 730:2190].mean() < 60 and im['settings'][60:320, 1470:2190].mean() < 60, 'the list and the settings page cover the panel')
+for n in im: Image.open('build/editor_%s.ppm' % n).save('build/editor_%s.png' % n)
+raise SystemExit(1 if bad else 0)
 PY
-
-# The panel shaded live (the window does not use this unless SHADE_LIVE is set in src/ui.blood):
-# the same shader over the unlit frame and its shape, where the unit tests wrote them (they do
-# when the unlit assets are there).
-if [ -f build/editor_unlit.rgba ] && [ -f build/editor_shape.rgba ]; then
-    ./build/trace_preview build/editor_bare.ppm build/editor_cables.f32 build/editor_posts_live.f32 build/editor_lamps_live.f32 build/editor_live.ppm build/editor_unlit.rgba build/editor_shape.rgba > /dev/null
-    python3 - <<'PY'
-import numpy as np
-from PIL import Image
-w, h = 2232, 1512
-lit = np.asarray(Image.open('build/editor_live.ppm')).astype(int)
-unlit = np.frombuffer(open('build/editor_unlit.rgba', 'rb').read(), dtype=np.uint8).reshape(h, w, 4).astype(int)
-old = np.asarray(Image.open('build/editor_traced.ppm')).astype(int)
-plate = lit[20:40, 1000:1400].mean(); before = old[20:40, 1000:1400].mean()
-clipped = (lit.min(2) >= 254).mean()
-flat = unlit[..., 3] == 255                      # drawn flat over the panel: its colour is kept, or shadowed
-kept = (np.abs(lit[flat] - unlit[flat][:, :3]).max(1) <= 2).mean()
-shadow = (lit.sum(2) < 0.72 * unlit[..., :3].sum(2))[~flat].sum()
-ok = 190 < plate < 236 and clipped < 0.03 and kept > 0.6 and shadow > 5000
-print('%s panel shaded live on a CPU: aluminium at level %.0f (pre-lit frame: %.0f), %.1f%% of pixels at full white, %.0f%% of flat-drawn pixels keep their colour, %d shadowed pixels'
-      % ('PASS' if ok else 'FAIL', plate, before, 100 * clipped, 100 * kept, shadow))
-Image.open('build/editor_live.ppm').save('build/editor_live.png')
-raise SystemExit(0 if ok else 1)
-PY
-fi

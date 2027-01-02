@@ -65,7 +65,7 @@ jobs:
           ./build/host "$BIN"
           python3 host/check_render.py
 
-      - name: Run the cable shader on a CPU and check what it draws
+      - name: Run the window's shader on a CPU and check what it draws
         if: runner.os == 'Linux'
         run: sh scripts/check_trace.sh
 

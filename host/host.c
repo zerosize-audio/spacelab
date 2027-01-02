@@ -244,10 +244,10 @@ int main(int argc, char **argv) {
         gui->destroy(p);
         if (!par || nsub != 1 || (!contents && !metal)) { printf("FAIL gui\n"); return 1; }
     }
-    {   /* The traced renderer without a window: one frame into memory, compared with the frame
-           the software compositor draws of the same patch. Away from the cables the two must
-           agree, since the panel passes through the shader untouched; the cables' shadows must
-           darken the panel somewhere. A machine with no Metal device is reported, not failed. */
+    {   /* The window's renderer without a window: one frame into memory, compared with the plainer
+           frame the software compositor draws of the same patch. Both put the same pictures
+           together, so nearly all of the panel must be near in both. A machine with no Metal
+           device is reported, not failed. */
         uint32_t ew = 0, eh = 0; ed->size(p, &ew, &eh);
         uint8_t *shot = calloc((size_t)ew * eh, 4); const char *why = NULL;
         uint32_t code = ed->trace(p, shot, &why);
@@ -265,8 +265,6 @@ int main(int argc, char **argv) {
             }
             FILE *pf = fopen("build/editor_metal.ppm", "wb");
             if (pf) { fprintf(pf, "P6\n%u %u\n255\n", ew, eh); for (size_t i = 0; i < n; i++) { fputc(shot[4 * i + 2], pf); fputc(shot[4 * i + 1], pf); fputc(shot[4 * i], pf); } fclose(pf); }
-            /* A renderer that shades the panel itself gives its own picture of the same panel: no
-               pixel need match the pre-lit frame, but nearly all must be near it. */
             printf("traced renderer: %ux%u drawn by Metal, mean level %.1f, %.1f%% of pixels match the software frame, %.1f%% are near it, %zu darker (shadows)\n",
                    ew, eh, sum / (3.0 * n), 100.0 * same / n, 100.0 * near / n, darker);
             if (sum / (3.0 * n) < 40 || near < n * 8 / 10 || darker < 2000) { printf("FAIL traced frame\n"); return 1; }
@@ -288,6 +286,8 @@ int main(int argc, char **argv) {
                 /* choose 4X on the settings page; the file is written and the next offline render uses it */
                 ed->mouse(p, 0, 1560.0, 23.0, false); ed->mouse(p, 2, 1560.0, 23.0, false);
                 ed->mouse(p, 0, 1870.0 + 78.0 + 20.0, 105.0, false); ed->mouse(p, 2, 1870.0 + 78.0 + 20.0, 105.0, false);
+                /* and the last of the six colour schemes, VIOLET */
+                ed->mouse(p, 0, 2100.0, 255.0, false); ed->mouse(p, 2, 2100.0, 255.0, false);
                 ed->mouse(p, 0, 300.0, 900.0, false); ed->mouse(p, 2, 300.0, 900.0, false);
             }
             if (!rx->set(p, mode == 0 ? 0 : 1)) { printf("FAIL clap.render set\n"); return 1; }
@@ -318,11 +318,12 @@ int main(int argc, char **argv) {
         }
         char sp[1100]; snprintf(sp, sizeof sp, "%s/Library/Application Support/SpaceLab/settings", home);
         FILE *sf = fopen(sp, "rb"); if (!sf) { snprintf(sp, sizeof sp, "%s/.config/SpaceLab/settings", home); sf = fopen(sp, "rb"); }
-        char line[32] = {0}; if (sf) { if (!fgets(line, sizeof line, sf)) line[0] = 0; fclose(sf); }
+        char line[32] = {0}, more[32]; bool violet = false;
+        if (sf) { if (!fgets(line, sizeof line, sf)) line[0] = 0; while (fgets(more, sizeof more, sf)) if (strcmp(more, "colours=5\n") == 0) violet = true; fclose(sf); }
         bool same = fabs(20 * log10(mag[1] / mag[0])) < 0.5 && fabs(20 * log10(rms[1] / rms[0])) < 1.0 && fabs(20 * log10(mag[2] / mag[0])) < 0.5 && abs(first[1] - first[0]) <= 16 && abs(first[2] - first[0]) <= 16 /* a cable just plugged fades in live; the offline run resets as it changes rate */;
-        bool saved = strcmp(line, "bounce=4\n") == 0 && secs[2] < 0.6 * secs[1];
-        printf("offline render: one second live in %.2f s, at 16x in %.2f s, at 4x (chosen on the settings page) in %.2f s; fundamental %+.2f and %+.2f dB against live, level %+.2f dB, first sound at sample %d, %d and %d; settings file: %s\n",
-               secs[0], secs[1], secs[2], 20 * log10(mag[1] / mag[0]), 20 * log10(mag[2] / mag[0]), 20 * log10(rms[1] / rms[0]), first[0], first[1], first[2], line[0] ? "written" : "MISSING");
+        bool saved = strcmp(line, "bounce=4\n") == 0 && violet && secs[2] < 0.6 * secs[1];
+        printf("offline render: one second live in %.2f s, at 16x in %.2f s, at 4x (chosen on the settings page) in %.2f s; fundamental %+.2f and %+.2f dB against live, level %+.2f dB, first sound at sample %d, %d and %d; settings file: %s, colour scheme %s\n",
+               secs[0], secs[1], secs[2], 20 * log10(mag[1] / mag[0]), 20 * log10(mag[2] / mag[0]), 20 * log10(rms[1] / rms[0]), first[0], first[1], first[2], line[0] ? "written" : "MISSING", violet ? "kept" : "LOST");
         if (!same || !saved) { printf("FAIL offline render\n"); return 1; }
         remove(sp);
     }

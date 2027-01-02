@@ -3,11 +3,11 @@
 /// Only macOS has a view so far. CI runs it without a screen; it has not been used in a DAW.
 ///
 /// The view is an NSView subclass made at run time through the Objective-C runtime's C functions.
-/// A timer composes a frame thirty times a second. Where Metal is available the view sits on a
-/// Metal layer: the frame goes up as a texture and a shader ray traces the cables and their
-/// shadows over it (shaders/cables.metal). Without Metal the frame, cables drawn in software,
-/// is handed to the layer as an image. Either way the layer scales it, which is what makes the
-/// window resizable.
+/// A timer asks for a frame sixty times a second, and one is drawn when something has changed or is
+/// still moving. Where Metal is available the view sits on a Metal layer and shaders/panel.metal
+/// draws the whole window from a short list of what is on the panel, at the window's own number
+/// of pixels. Without Metal a plainer frame, composed in software, is handed to the layer as an
+/// image, which the layer scales.
 namespace spacelab.gui
 
 /// Whether this build can show a window at all.
@@ -121,7 +121,7 @@ pub fn set_size(mut st: spacelab.plugin.State, width: u32, height: u32) -> bool 
 @export("spl_gui_set_parent")
 pub fn set_parent(mut st: spacelab.plugin.State, window: Window) -> bool {
     if std.os.target() is .MacOs {
-        provide { std.Unsafe } { provide { Mac } { mac_open(mut st, window.handle) } }
+        provide { std.Unsafe } { provide { Mac, spacelab.plugin.Files } { mac_open(mut st, window.handle) } }
     } else { false }
 }
 
@@ -166,6 +166,7 @@ pub extern service Mac {
     fn send_u64(obj: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
     fn send_rect(obj: u64, sel: u64, move r: Rect) -> u64 = "objc_msgSend"
     fn send_size(obj: u64, sel: u64, move s: Point) -> u64 = "objc_msgSend"
+    fn get_f64(obj: u64, sel: u64) -> f64 = "objc_msgSend"
     fn get_rect(obj: u64, sel: u64) -> Rect = "objc_msgSend"
     fn get_point(obj: u64, sel: u64) -> Point = "objc_msgSend"
     fn convert_point(obj: u64, sel: u64, move p: Point, from_view: u64) -> Point = "objc_msgSend"
@@ -230,7 +231,7 @@ fn slot(view: u64) -> u64 needs { Mac } {
     } else { 0 }
 }
 
-fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsafe, Mac } {
+fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsafe, Mac, spacelab.plugin.Files } {
     if std.os.target() is .MacOs {
         if parent == 0 || st.editor.fb == 0 { return false }
         mac_close(mut st)
@@ -251,7 +252,10 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
                     let _ = Mac.send_size(layer, Mac.sel(c"setDrawableSize:"), Point { x: spacelab.ui.FB_W.to_f64(), y: spacelab.ui.FB_H.to_f64() })
                     let _ = Mac.send_id(view, Mac.sel(c"setLayer:"), layer)
                     st.gpu_layer = layer
-                    st.editor.traced = if st.editor.shades() { 2 } else { 1 }
+                    st.gpu_wide = spacelab.ui.FB_W
+                    st.editor.traced = 1
+                    st.anim.opened = 0          // opens with everything at rest
+                    st.editor.seen = 0
                 }
             }
             let _ = Mac.send_bool(view, Mac.sel(c"setWantsLayer:"), true)
@@ -265,7 +269,7 @@ fn mac_open(mut st: spacelab.plugin.State, parent: u64) -> bool needs { std.Unsa
             let _ = Mac.send_u64(view, Mac.sel(c"setAutoresizingMask:"), 18)       // width and height follow the parent
             let _ = Mac.send_id(parent, Mac.sel(c"addSubview:"), view)
             let timer = Mac.make_timer(Mac.get_class(c"NSTimer"), Mac.sel(c"scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
-                1.0 / 30.0, view, Mac.sel(c"splTick:"), 0, true)
+                1.0 / 60.0, view, Mac.sel(c"splTick:"), 0, true)
             st.view = view
             st.timer = timer
             true
@@ -292,7 +296,8 @@ fn mac_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
 
 // ---- the traced renderer -------------------------------------------------------------------
 
-const PIXEL_RGBA: u64 = 70      // MTLPixelFormatRGBA8Unorm
+const PIXEL_R: u64 = 10         // MTLPixelFormatR8Unorm
+const PIXEL_SRGB: u64 = 71      // MTLPixelFormatRGBA8Unorm_sRGB: the sampler gives linear light
 const PIXEL_BGRA: u64 = 80      // MTLPixelFormatBGRA8Unorm
 
 /// An NSString from a C string.
@@ -308,23 +313,43 @@ fn describe(slot: u64) -> u64 needs { std.Unsafe, Mac } {
     } else { 0 }
 }
 
-/// A whole-frame MTLRegion written at `at`: origin 0,0,0 and size FB_W, FB_H, 1. Six words, which
+/// A whole-picture MTLRegion written at `at`: origin 0,0,0 and size w, h, 1. Six words, which
 /// the calling convention on Apple silicon passes by address.
-fn whole_frame(at: u64) needs { std.Unsafe } {
+fn whole_picture(at: u64, w: u64, h: u64) needs { std.Unsafe } {
     let r = std.ffi.MutPtr<u64>.from_raw(at)
     r.write_at(0, 0)
     r.write_at(1, 0)
     r.write_at(2, 0)
-    r.write_at(3, spacelab.ui.FB_W)
-    r.write_at(4, spacelab.ui.FB_H)
+    r.write_at(3, w)
+    r.write_at(4, h)
     r.write_at(5, 1)
 }
 
-/// Start the renderer: the device, the shader compiled from its source, the frame texture and the
-/// cable buffer. 0 when it is up; otherwise which step failed (1 no device, 2 the shader did not
-/// compile, 3 no pipeline, 4 no texture or buffer, 9 no memory), with `gpu_error` set where the
+/// One of the renderer's pictures as a texture, its smaller copies made by `blit`. 0 when the file
+/// is not there or there is no memory.
+fn gpu_picture(st: spacelab.plugin.State, blit: u64, name: str, channels: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, Mac, spacelab.plugin.Files } {
+    if std.os.target() is .MacOs {
+        let px = spacelab.plugin.picture(st, name, channels, w, h)
+        if px == 0 { return 0 }
+        let form = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+            if channels == 1 { PIXEL_R } else { PIXEL_SRGB }, w, h, 1)
+        let made = Mac.send_id(st.gpu_device, Mac.sel(c"newTextureWithDescriptor:"), form)
+        if made != 0 {
+            let whole = st.gpu_scratch + 8
+            whole_picture(whole, w, h)
+            let _ = Mac.send4(made, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, px, w * (if channels == 1 { 1 } else { 4 }))
+            let _ = Mac.send_id(blit, Mac.sel(c"generateMipmapsForTexture:"), made)
+        }
+        spacelab.plugin.let_go(px)
+        made
+    } else { 0 }
+}
+
+/// Start the renderer: the device, the shader compiled from its source, the pictures
+/// and the buffers for the list of what is on the panel. 0 when it is up; otherwise which step failed (1 no device, 2 the shader did not
+/// compile, 3 no pipeline, 4 a picture or a buffer is missing, 9 no memory), with `gpu_error` set where the
 /// system said why.
-fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
+fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac, spacelab.plugin.Files } {
     if std.os.target() is .MacOs {
         if st.gpu_pipeline != 0 { return 0 }
         gpu_close(mut st)
@@ -358,18 +383,25 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
         }
         st.gpu_pipeline = pipeline
         st.gpu_queue = Mac.send(device, Mac.sel(c"newCommandQueue"))
-        let frame = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
-            PIXEL_RGBA, spacelab.ui.FB_W, spacelab.ui.FB_H, 0)
-        st.gpu_panel = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
-        st.gpu_shape = Mac.send_id(device, Mac.sel(c"newTextureWithDescriptor:"), frame)
-        st.gpu_cables = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.TRACE_BYTES, 0)       // shared with the CPU
-        st.gpu_posts = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.POSTS_BYTES, 0)
-        if st.gpu_posts != 0 {
-            let knobs = Mac.send(st.gpu_posts, Mac.sel(c"contents"))
-            if knobs != 0 { spacelab.ui.posts_into(std.ffi.MutPtr<f32>.from_raw(knobs), st.editor.shades(), st.editor.shades()) }      // the baked plate already has the knobs' shadows
+        if st.gpu_queue == 0 {
+            gpu_close(mut st)
+            return 4
         }
-        st.gpu_lamps = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.ui.LAMPS_BYTES, 0)
-        if st.gpu_shape == 0 || st.gpu_queue == 0 || st.gpu_panel == 0 || st.gpu_cables == 0 || st.gpu_posts == 0 || st.gpu_lamps == 0 {
+        let commands = Mac.send(st.gpu_queue, Mac.sel(c"commandBuffer"))
+        let blit = Mac.send(commands, Mac.sel(c"blitCommandEncoder"))
+        let two = 2 * spacelab.ui.FB_W
+        st.gpu_art[0] = gpu_picture(st, blit, "panel_key.rgb", 3, two, 2 * spacelab.ui.FB_H)
+        st.gpu_art[1] = gpu_picture(st, blit, "panel_side.rgb", 3, spacelab.ui.FB_W, spacelab.ui.FB_H)
+        st.gpu_art[2] = gpu_picture(st, blit, "parts_key.rgba", 4, 4 * spacelab.ui.SHEET_W, 4 * spacelab.ui.SHEET_H)
+        st.gpu_art[3] = gpu_picture(st, blit, "parts_side.rgb", 3, 4 * spacelab.ui.SHEET_W, 4 * spacelab.ui.SHEET_H)
+        st.gpu_art[4] = gpu_picture(st, blit, "font_fine.a8", 1, 5320, 72)
+        let _ = Mac.send(blit, Mac.sel(c"endEncoding"))
+        let _ = Mac.send(commands, Mac.sel(c"commit"))
+        for q in 0..4 { st.gpu_scene[q] = Mac.send2(device, Mac.sel(c"newBufferWithLength:options:"), spacelab.scene.SCENE_BYTES, 0) }     // shared with the CPU
+        let all = true
+        for q in 0..5 { if st.gpu_art[q] == 0 { all = false } }
+        for q in 0..4 { if st.gpu_scene[q] == 0 { all = false } }
+        if !all {
             gpu_close(mut st)
             return 4
         }
@@ -380,54 +412,33 @@ fn gpu_open(mut st: spacelab.plugin.State) -> u32 needs { std.Unsafe, Mac } {
 /// Let go of everything `gpu_open` made. Safe to call when nothing is up.
 fn gpu_close(mut st: spacelab.plugin.State) needs { std.Unsafe, Mac } {
     if std.os.target() is .MacOs {
-        if st.gpu_cables != 0 { let _ = Mac.send(st.gpu_cables, Mac.sel(c"release")) }
-        if st.gpu_posts != 0 { let _ = Mac.send(st.gpu_posts, Mac.sel(c"release")) }
-        if st.gpu_lamps != 0 { let _ = Mac.send(st.gpu_lamps, Mac.sel(c"release")) }
-        if st.gpu_panel != 0 { let _ = Mac.send(st.gpu_panel, Mac.sel(c"release")) }
-        if st.gpu_shape != 0 { let _ = Mac.send(st.gpu_shape, Mac.sel(c"release")) }
+        for q in 0..5 { if st.gpu_art[q] != 0 { let _ = Mac.send(st.gpu_art[q], Mac.sel(c"release")) } }
+        for q in 0..4 { if st.gpu_scene[q] != 0 { let _ = Mac.send(st.gpu_scene[q], Mac.sel(c"release")) } }
         if st.gpu_queue != 0 { let _ = Mac.send(st.gpu_queue, Mac.sel(c"release")) }
         if st.gpu_pipeline != 0 { let _ = Mac.send(st.gpu_pipeline, Mac.sel(c"release")) }
         if st.gpu_device != 0 { let _ = Mac.send(st.gpu_device, Mac.sel(c"release")) }
         if st.gpu_scratch != 0 { Mac.scratch_free(st.gpu_scratch) }
     }
-    st.gpu_cables = 0
-    st.gpu_posts = 0
-    st.gpu_lamps = 0
-    st.gpu_panel = 0
-    st.gpu_shape = 0
+    st.gpu_art = [0; 5]
+    st.gpu_scene = [0; 4]
     st.gpu_queue = 0
     st.gpu_pipeline = 0
     st.gpu_device = 0
     st.gpu_scratch = 0
 }
 
-/// Draw one frame into `target`: the composed frame goes up as a texture, the cable list into its
+/// Draw one frame into `target`, `wide` pixels across: the list of what is on the panel goes into a
 /// buffer, and one triangle covering the target runs the shader on every pixel. With a `drawable`
 /// the frame is shown when it is done; without one the call waits for it to finish.
-fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { std.Unsafe, Mac } {
+fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64, wide: u64) needs { std.Unsafe, Mac } {
     if std.os.target() is .MacOs {
-        if st.gpu_pipeline == 0 || st.editor.fb == 0 || target == 0 { return }
-        let whole = st.gpu_scratch + 8
-        whole_frame(whole)
-        let _ = Mac.send4(st.gpu_panel, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, st.editor.fb, spacelab.ui.FB_W * 4)
-        if st.editor.traced == 2 && st.editor.shape != 0 {
-            let _ = Mac.send4(st.gpu_shape, Mac.sel(c"replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), whole, 0, st.editor.shape, spacelab.ui.FB_W * 4)
-        }
-        let list = Mac.send(st.gpu_cables, Mac.sel(c"contents"))
+        if st.gpu_pipeline == 0 || target == 0 { return }
+        // Frames still being drawn read their own lists: no more than three are at once.
+        st.gpu_turn = (st.gpu_turn + 1) % 4
+        let scene = st.gpu_scene[st.gpu_turn]
+        let list = Mac.send(scene, Mac.sel(c"contents"))
         if list == 0 { return }
-        st.editor.cables_into(st.engine.shared, std.ffi.MutPtr<f32>.from_raw(list))
-        // the lamps the frame just composed has lit
-        let lit = Mac.send(st.gpu_lamps, Mac.sel(c"contents"))
-        if lit != 0 {
-            let to = std.ffi.MutPtr<f32>.from_raw(lit)
-            if st.editor.lamps != 0 {
-                let from = std.ffi.Ptr<f32>.from_raw(st.editor.lamps)
-                for i in 0..(spacelab.ui.LAMPS_BYTES / 4) { to.write_at(i, from.read_at(i)) }
-            } else {
-                let none: f64 = 0.0
-                to.write_at(0, none.to_f32())
-            }
-        }
+        spacelab.scene.write(st.anim, st.editor, st.engine.shared, st.live, list, wide.to_f64() / spacelab.ui.FB_W.to_f64())
         let pass = Mac.send(Mac.get_class(c"MTLRenderPassDescriptor"), Mac.sel(c"renderPassDescriptor"))
         let colour = Mac.send_u64(Mac.send(pass, Mac.sel(c"colorAttachments")), Mac.sel(c"objectAtIndexedSubscript:"), 0)
         let _ = Mac.send_id(colour, Mac.sel(c"setTexture:"), target)
@@ -437,11 +448,9 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
         let encoder = Mac.send_id(commands, Mac.sel(c"renderCommandEncoderWithDescriptor:"), pass)
         if encoder == 0 { return }
         let _ = Mac.send_id(encoder, Mac.sel(c"setRenderPipelineState:"), st.gpu_pipeline)
-        let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_panel, 0)
-        let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_shape, 1)
-        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_cables, 0, 0)
-        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_posts, 0, 1)
-        let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), st.gpu_lamps, 0, 2)
+        for q in 0..5 { let _ = Mac.send2(encoder, Mac.sel(c"setFragmentTexture:atIndex:"), st.gpu_art[q], q) }
+        let parts: [u64; 7] = [spacelab.scene.FRAME_AT, spacelab.scene.PARTS_AT, spacelab.scene.LAMPS_AT, spacelab.scene.NODES_AT, spacelab.scene.CABLES_AT, spacelab.scene.CHARS_AT, spacelab.scene.CELLS_AT]
+        for q in 0..7 { let _ = Mac.send3(encoder, Mac.sel(c"setFragmentBuffer:offset:atIndex:"), scene, parts[q], q) }
         let _ = Mac.send3(encoder, Mac.sel(c"drawPrimitives:vertexStart:vertexCount:"), 3, 0, 3)       // one triangle
         let _ = Mac.send(encoder, Mac.sel(c"endEncoding"))
         if drawable != 0 { let _ = Mac.send_id(commands, Mac.sel(c"presentDrawable:"), drawable) }
@@ -456,11 +465,22 @@ fn gpu_draw(mut st: spacelab.plugin.State, target: u64, drawable: u64) needs { s
 pub fn present(mut st: spacelab.plugin.State) -> bool {
     if std.os.target() is .MacOs {
         if st.gpu_layer == 0 { return false }
-        // the layer goes on showing the last frame drawn: an unchanged panel is not drawn again
-        if st.editor.fresh == 0 { return true }
         provide { std.Unsafe } { provide { Mac } {
+            // the picture has the window's own number of pixels, up to the panel picture's
+            let box = Mac.get_rect(st.view, Mac.sel(c"bounds"))
+            let window = Mac.send(st.view, Mac.sel(c"window"))
+            let dense = if window == 0 { 2.0 } else { Mac.get_f64(window, Mac.sel(c"backingScaleFactor")) }
+            let wide = (std.f64.clamp(box.w * dense, 372.0, 2.0 * spacelab.ui.FB_W.to_f64()) + 0.5).to_u64()
+            if wide != st.gpu_wide {
+                st.gpu_wide = wide
+                st.editor.fresh = 1
+                let _ = Mac.send_size(st.gpu_layer, Mac.sel(c"setDrawableSize:"), Point { x: wide.to_f64(), y: std.f64.floor(wide.to_f64() * spacelab.ui.FB_H.to_f64() / spacelab.ui.FB_W.to_f64() + 0.5) })
+            }
+            // the layer goes on showing the last frame drawn: an unchanged panel is not drawn again
+            if st.editor.fresh == 0 { return true }
             let drawable = Mac.send(st.gpu_layer, Mac.sel(c"nextDrawable"))
-            if drawable != 0 { gpu_draw(mut st, Mac.send(drawable, Mac.sel(c"texture")), drawable) }
+            if drawable != 0 { gpu_draw(mut st, Mac.send(drawable, Mac.sel(c"texture")), drawable, st.gpu_wide) }
+            else { st.editor.seen = 0 }     // none to be had just now: ask again at the next tick
         } }
         true
     } else { false }
@@ -473,18 +493,19 @@ pub fn present(mut st: spacelab.plugin.State) -> bool {
 @export("spl_editor_trace")
 pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>) -> u32 {
     if std.os.target() is .MacOs {
-        provide { std.Unsafe } { provide { Mac } {
+        provide { std.Unsafe } { provide { Mac, spacelab.plugin.Files } {
             if !error.is_null() { error.write(0) }
             let code = gpu_open(mut st)
             if code != 0 {
                 if !error.is_null() { error.write(st.gpu_error) }
                 return code
             }
-            st.editor.traced = if st.editor.shades() { 2 } else { 1 }
-            st.editor.seen = 0      // a frame asked for by name is always composed
+            st.editor.traced = 1
+            st.anim.opened = 0      // a frame asked for by name has everything at rest
             let pixels = spacelab.plugin.editor_frame(mut st)
             if pixels == 0 || dst == 0 {
-                st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.shades() { 2 } else { 1 }
+                st.editor.traced = if st.gpu_layer == 0 { 0 } else { 1 }
+            st.editor.seen = 0
                 return 5
             }
             let wanted = Mac.send4(Mac.get_class(c"MTLTextureDescriptor"), Mac.sel(c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
@@ -493,15 +514,17 @@ pub fn trace(mut st: spacelab.plugin.State, dst: u64, error: std.ffi.MutPtr<u64>
             let _ = Mac.send_u64(wanted, Mac.sel(c"setStorageMode:"), 0)    // shared with the CPU
             let target = Mac.send_id(st.gpu_device, Mac.sel(c"newTextureWithDescriptor:"), wanted)
             if target == 0 {
-                st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.shades() { 2 } else { 1 }
+                st.editor.traced = if st.gpu_layer == 0 { 0 } else { 1 }
+            st.editor.seen = 0
                 return 4
             }
-            gpu_draw(mut st, target, 0)
+            gpu_draw(mut st, target, 0, spacelab.ui.FB_W)
             let whole = st.gpu_scratch + 8
-            whole_frame(whole)
+            whole_picture(whole, spacelab.ui.FB_W, spacelab.ui.FB_H)
             let _ = Mac.send4(target, Mac.sel(c"getBytes:bytesPerRow:fromRegion:mipmapLevel:"), dst, spacelab.ui.FB_W * 4, whole, 0)
             let _ = Mac.send(target, Mac.sel(c"release"))
-            st.editor.traced = if st.gpu_layer == 0 { 0 } else if st.editor.shades() { 2 } else { 1 }
+            st.editor.traced = if st.gpu_layer == 0 { 0 } else { 1 }
+            st.editor.seen = 0
             if st.view == 0 { gpu_close(mut st) }       // no window is using the renderer
             0
         } }
@@ -563,7 +586,7 @@ pub fn view_mouse_up(view: u64, cmd: u64, event: u64) {
     provide { std.Unsafe } { provide { Mac, Back } { forward(view, event, 2) } }
 }
 
-/// Thirty times a second: compose a frame and show it, through the traced renderer when the view
+/// Sixty times a second: take the panel a frame further and show it, through the renderer when the view
 /// is on a Metal layer, else as an image on its layer.
 @c_fn("spl_view_tick")
 @target(os: "macos")
