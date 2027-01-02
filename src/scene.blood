@@ -9,7 +9,7 @@ namespace spacelab.scene
 
 // ---- The buffer: one frame's list, as the shader has it -----------------------------------
 
-pub const FRAME_AT: u64 = 0             // 4 rows of four floats
+pub const FRAME_AT: u64 = 0             // 14 rows of four floats
 pub const PARTS_AT: u64 = 256           // three rows each
 pub const PARTS_MOST: u64 = 1000
 pub const LAMPS_AT: u64 = 48384         // two rows each
@@ -83,8 +83,8 @@ pub fn no_anim() -> Anim {
         x: [0.0; 3900], y: [0.0; 3900], px: [0.0; 3900], py: [0.0; 3900] }
 }
 
-/// The lamps beside sockets, where the panel has their lenses: first the eleven red ones that say
-/// an internal route feeds an input, then the fifteen teal ones that follow an output.
+/// The lamps beside sockets, where the panel has their lenses: first the eleven that say
+/// an internal route feeds an input, then the fifteen that follow an output.
 pub fn lamp_place(q: u64) -> (f64, f64) {
     if q < 11 {
         let i = if q < 4 { spacelab.engine.I_ARC_TRIG_A + 3 * q } else if q < 8 { spacelab.engine.I_APERTURE_VEL_A + (q - 4) }
@@ -427,8 +427,8 @@ fn Pen.page(mut p: Pen, x0: f64, y0: f64, x1: f64, y1: f64, r: f64, g: f64, b: f
     p.row(PARTS_AT, 3 * n + 2, x1, y1, 3.0, 0.0)
 }
 
-/// A dot-matrix display in the glass x0..x1, y0..y1, its dots `pitch` apart: `left` in teal from
-/// the left end, `right` in `tone` (0 teal, 1 warm white, 2 dim) up to the right end.
+/// A dot-matrix display in the glass x0..x1, y0..y1, its dots `pitch` apart: `left` in the main colour
+/// from the left end, `right` in `tone` (0 main, 1 the other text, 2 dim) up to the right end.
 fn Pen.display(mut p: Pen, x0: f64, y0: f64, x1: f64, y1: f64, pitch: f64, left: [u8], right: [u8], tone: u64) needs { std.Unsafe } {
     let columns = ((x1 - x0 - 10.0 + pitch) / (6.0 * pitch)).to_u64()
     let wide = (columns.to_f64() * 6.0 - 1.0) * pitch
@@ -444,7 +444,7 @@ fn Pen.display(mut p: Pen, x0: f64, y0: f64, x1: f64, y1: f64, pitch: f64, left:
     p.row(PARTS_AT, 3 * n + 2, first.to_f64(), columns.to_f64(), 1.0, 0.0)
 }
 
-/// A word in the middle of a display of its own on the case strip. tone: 0 dim, 1 teal, 2 white.
+/// A word in the middle of a display of its own on the case strip. tone: 0 dim, 1 main, 2 the other text.
 fn Pen.strip(mut p: Pen, x0: f64, x1: f64, text: [u8], tone: u64) needs { std.Unsafe } {
     let first = p.chars
     let pitch = 2.0
@@ -462,8 +462,9 @@ fn Pen.strip(mut p: Pen, x0: f64, x1: f64, text: [u8], tone: u64) needs { std.Un
     p.row(PARTS_AT, 3 * n + 2, first.to_f64(), columns.to_f64(), 1.0, 0.0)
 }
 
-fn Pen.choice(mut p: Pen, x0: f64, x1: f64, y0: f64, y1: f64, name: [u8], chosen: bool, over: bool) needs { std.Unsafe } {
-    p.page(x0 + 3.0, y0, x1 - 3.0, y1, 0.06, 0.75, 0.68, if chosen { 0.34 } else if over { 0.14 } else { 0.045 })
+fn Pen.choice(mut p: Pen, scheme: u64, x0: f64, x1: f64, y0: f64, y1: f64, name: [u8], chosen: bool, over: bool) needs { std.Unsafe } {
+    let (r, g, b) = spacelab.palette.tone(scheme, spacelab.palette.ACCENT)
+    p.page(x0 + 3.0, y0, x1 - 3.0, y1, r, g, b, if chosen { 0.34 } else if over { 0.14 } else { 0.045 })
     let lit: f64 = if chosen { 0.95 } else { 0.36 }
     p.text(KIND_PAGE_TEXT, 0.5 * (x0 + x1 - text_width(name)), 0.5 * (y0 + y1), name, lit, lit, lit, 1.0)
 }
@@ -472,25 +473,31 @@ fn Pen.settings(mut p: Pen, ed: spacelab.ui.Editor) needs { std.Unsafe } {
     let x = spacelab.ui.PAGE_X0 + 20.0
     let cx = spacelab.ui.CHOICE_X0
     p.page(spacelab.ui.PAGE_X0, spacelab.ui.LIST_Y0, spacelab.ui.LIST_X1, spacelab.ui.PAGE_Y1, 0.006, 0.0068, 0.008, 0.993)
-    p.text(KIND_PAGE_TEXT, x, spacelab.ui.LIST_Y0 + 20.0, "SETTINGS", 0.06, 0.75, 0.68, 1.0)
-    let names: [[u8]; 3] = ["OFFLINE BOUNCE OVERSAMPLING", "TONE MATCH", "HELIX INDEX"]
-    let tops: [f64; 3] = [spacelab.ui.CHOICE_Y0, spacelab.ui.TONE_Y0, spacelab.ui.INDEX_Y0]
-    for q in 0..3 { p.text(KIND_PAGE_TEXT, x, tops[q] + 15.0, names[q], 0.90, 0.85, 0.73, 1.0) }
+    let (r, g, b) = spacelab.palette.tone(ed.colours, spacelab.palette.MAIN)
+    let (tr, tg, tb) = spacelab.palette.tone(ed.colours, spacelab.palette.TEXT)
+    p.text(KIND_PAGE_TEXT, x, spacelab.ui.LIST_Y0 + 20.0, "SETTINGS", r, g, b, 1.0)
+    let names: [[u8]; 4] = ["OFFLINE BOUNCE OVERSAMPLING", "TONE MATCH", "HELIX INDEX", "COLOURS"]
+    let tops: [f64; 4] = [spacelab.ui.CHOICE_Y0, spacelab.ui.TONE_Y0, spacelab.ui.INDEX_Y0, spacelab.ui.COLOUR_Y0]
+    for q in 0..4 { p.text(KIND_PAGE_TEXT, x, tops[q] + 15.0, names[q], tr, tg, tb, 1.0) }
     let times: [[u8]; 4] = ["2X", "4X", "8X", "16X"]
     for q in 0..4u64 {
         let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
-        p.choice(x0, x0 + spacelab.ui.CHOICE_W, tops[0], tops[0] + 30.0, times[q], ed.bounce == (2 << q), spacelab.ui.bounce_choice(ed.mx, ed.my) == (2 << q))
+        p.choice(ed.colours, x0, x0 + spacelab.ui.CHOICE_W, tops[0], tops[0] + 30.0, times[q], ed.bounce == (2 << q), spacelab.ui.bounce_choice(ed.mx, ed.my) == (2 << q))
     }
     let much: [[u8]; 3] = ["OFF", "HALF", "FULL"]
     for q in 0..3u64 {
         let x0 = cx + q.to_f64() * spacelab.ui.CHOICE_W
-        p.choice(x0, x0 + spacelab.ui.CHOICE_W, tops[1], tops[1] + 30.0, much[q], (ed.tone + 25) / 50 == q, spacelab.ui.tone_choice(ed.mx, ed.my) == 50 * q)
+        p.choice(ed.colours, x0, x0 + spacelab.ui.CHOICE_W, tops[1], tops[1] + 30.0, much[q], (ed.tone + 25) / 50 == q, spacelab.ui.tone_choice(ed.mx, ed.my) == 50 * q)
     }
     let pairs: [[u8]; 2] = ["AS BUILT", "TRIMMED"]
     for q in 0..2u64 {
         let x0 = cx + q.to_f64() * spacelab.ui.INDEX_W
         let x1 = x0 + spacelab.ui.INDEX_W
-        p.choice(x0, x1, tops[2], tops[2] + 30.0, pairs[q], ed.index == q, spacelab.ui.index_choice(ed.mx, ed.my) == q)
+        p.choice(ed.colours, x0, x1, tops[2], tops[2] + 30.0, pairs[q], ed.index == q, spacelab.ui.index_choice(ed.mx, ed.my) == q)
+    }
+    for q in 0..spacelab.palette.SCHEMES {
+        let (x0, y0) = spacelab.ui.colour_place(q)
+        p.choice(ed.colours, x0, x0 + spacelab.ui.COLOUR_W, y0, y0 + 30.0, spacelab.palette.scheme_name(q), ed.colours == q, spacelab.ui.colour_choice(ed.mx, ed.my) == q)
     }
     p.text(KIND_PAGE_TEXT, x, spacelab.ui.PAGE_Y1 - 26.0, spacelab.ui.settings_note(ed), 0.30, 0.32, 0.35, 1.0)
 }
@@ -498,18 +505,21 @@ fn Pen.settings(mut p: Pen, ed: spacelab.ui.Editor) needs { std.Unsafe } {
 fn Pen.presets(mut p: Pen, ed: spacelab.ui.Editor, live: spacelab.ui.Live) needs { std.Unsafe } {
     p.page(spacelab.ui.LIST_X0, spacelab.ui.LIST_Y0, spacelab.ui.LIST_X1, spacelab.ui.LIST_Y1, 0.006, 0.0068, 0.008, 0.993)
     let under = spacelab.ui.list_slot(ed.mx, ed.my)
+    let (ar, ag, ab) = spacelab.palette.tone(ed.colours, spacelab.palette.ACCENT)
+    let (r, g, b) = spacelab.palette.tone(ed.colours, spacelab.palette.MAIN)
+    let (tr, tg, tb) = spacelab.palette.tone(ed.colours, spacelab.palette.TEXT)
     for slot in 0..spacelab.engine.SLOTS {
         let x = spacelab.ui.LIST_X0 + (slot / 16).to_f64() * spacelab.ui.LIST_COL
         let y = spacelab.ui.LIST_Y0 + 12.0 + (slot % 16).to_f64() * spacelab.ui.LIST_ROW
         if slot == under || slot == live.slot {
-            p.page(x + 4.0, y, x + spacelab.ui.LIST_COL - 4.0, y + spacelab.ui.LIST_ROW, 0.06, 0.75, 0.68, if slot == under { 0.17 } else { 0.07 })
+            p.page(x + 4.0, y, x + spacelab.ui.LIST_COL - 4.0, y + spacelab.ui.LIST_ROW, ar, ag, ab, if slot == under { 0.17 } else { 0.07 })
         }
         let num: [u8; 3] = [0; 3]
         let nn = spacelab.ui.put_slot(mut num, 0, slot + 1)
-        p.text(KIND_PAGE_TEXT, x + 8.0, y + spacelab.ui.LIST_ROW / 2.0, num[0..nn], 0.06, 0.75, 0.68, 1.0)
+        p.text(KIND_PAGE_TEXT, x + 8.0, y + spacelab.ui.LIST_ROW / 2.0, num[0..nn], r, g, b, 1.0)
         let held = live.used[slot] == 1
         let shade: f64 = if held { 1.0 } else { 0.15 }
-        p.text(KIND_PAGE_TEXT, x + 44.0, y + spacelab.ui.LIST_ROW / 2.0, spacelab.ui.slot_words(slot, held, live.factory[slot] == 1), 0.90 * shade, 0.85 * shade, 0.73 * shade, 1.0)
+        p.text(KIND_PAGE_TEXT, x + 44.0, y + spacelab.ui.LIST_ROW / 2.0, spacelab.ui.slot_words(slot, held, live.factory[slot] == 1), tr * shade, tg * shade, tb * shade, 1.0)
     }
 }
 
@@ -554,6 +564,14 @@ pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: s
     p.row(FRAME_AT, 1, KEY_LIGHT, box * (1.0 - 9.0 * a.lean_x), box * (1.0 - 9.0 * a.lean_y), box * (1.0 + 9.0 * a.lean_x))
     p.row(FRAME_AT, 2, a.lean_x, a.lean_y, 0.0, 0.0)
     p.row(FRAME_AT, 3, 0.0, 0.0, 0.0, 0.0)
+    for q in 0..spacelab.palette.ROLES {
+        let (r, g, b) = spacelab.palette.tone(ed.colours, q)
+        p.row(FRAME_AT, 4 + q, r, g, b, 0.0)
+    }
+    let (lr, lg, lb) = spacelab.palette.tone(ed.colours, spacelab.palette.LIT)
+    let (ar, ag, ab) = spacelab.palette.tone(ed.colours, spacelab.palette.ACCENT)
+    let (mr, mg, mb) = spacelab.palette.tone(ed.colours, spacelab.palette.METER)
+    let (wr, wg, wb) = spacelab.palette.tone(ed.colours, spacelab.palette.WARM)
 
     for i in 0..spacelab.engine.NP {
         let x = spacelab.engine.PARAM_X[i]
@@ -573,12 +591,12 @@ pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: s
         } else if kind == 2 {
             let _ = p.part(KIND_LEVER, x, y, v, x - 34.0, y - 14.0, x + 56.0, y + 46.0)
             let named = spacelab.engine.switch_text(i, s.params[i].to_u64())
-            p.text(KIND_LEGEND, x - 54.0 - text_width(named) / 2.0, y + 6.5, named, 0.30, 0.016, 0.010, 1.0)
+            p.text(KIND_LEGEND, x - 54.0 - text_width(named) / 2.0, y + 6.5, named, 0.012, 0.012, 0.014, 1.0)
         } else {
             let head = i >= spacelab.engine.HEADER_FIRST
             let n = p.part(if head { KIND_HEADER } else { KIND_BUTTON }, x, y, v, x - 32.0, y - 26.0, x + 32.0, y + 26.0)
             p.row(PARTS_AT, 3 * n + 1, a.press[i], 0.0, 0.0, 0.0)
-            p.lamp(x, y, v * (if head { 0.40 } else { 0.70 }), 1.0, 0.13, 0.06, 0.0)
+            p.lamp(x, y, v * (if head { 0.40 } else { 0.70 }), lr, lg, lb, 0.0)
         }
     }
     let left: [u8; 32] = [0; 32]
@@ -605,11 +623,11 @@ pub fn write(a: Anim, ed: spacelab.ui.Editor, s: spacelab.engine.Shared, live: s
         let lit = (std.f64.clamp((a.meter[0] - at + 1.0) / 2.0, 0.0, 1.0) + std.f64.clamp((a.meter[1] - at + 1.0) / 2.0, 0.0, 1.0)) * 0.075
         let x = spacelab.engine.METER_X[0] + at * 11.0 - 1.5
         let y = spacelab.engine.METER_Y[0] + 10.5
-        if q < 10 { p.lamp(x, y, lit, 0.08, 0.84, 0.76, 0.0) } else if q < 13 { p.lamp(x, y, lit, 1.0, 0.45, 0.08, 0.0) } else { p.lamp(x, y, lit, 1.0, 0.13, 0.06, 0.0) }
+        if q < 10 { p.lamp(x, y, lit, mr, mg, mb, 0.0) } else if q < 13 { p.lamp(x, y, lit, wr, wg, wb, 0.0) } else { p.lamp(x, y, lit, 1.0, 0.13, 0.06, 0.0) }
     }
     for q in 0..LAMPS {
         let (x, y) = lamp_place(q)
-        if q < 11 { p.lamp(x, y, a.lamp[q], 1.0, 0.13, 0.06, 1.0) } else { p.lamp(x, y, a.lamp[q], 0.08, 0.84, 0.76, 1.0) }
+        if q < 11 { p.lamp(x, y, a.lamp[q], lr, lg, lb, 1.0) } else { p.lamp(x, y, a.lamp[q], ar, ag, ab, 1.0) }
     }
     if ed.browser == 1 { p.presets(ed, live) }
     if ed.settings == 1 { p.settings(ed) }

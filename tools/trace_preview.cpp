@@ -39,6 +39,7 @@ static inline float min(float a, float b) { return a < b ? a : b; }
 static inline int min(int a, int b) { return a < b ? a : b; }
 static inline float max(float a, float b) { return a > b ? a : b; }
 static inline float2 max(float2 a, float2 b) { return float2(max(a.x, b.x), max(a.y, b.y)); }
+static inline float3 max(float3 a, float3 b) { return float3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)); }
 static inline float2 abs(float2 a) { return float2(std::fabs(a.x), std::fabs(a.y)); }
 static inline float sqrt(float a) { return std::sqrt(a); }
 static inline float floor(float a) { return std::floor(a); }

@@ -74,6 +74,7 @@ pub struct State {
     heard_hash: u64     // the patch the copy was made of
     tone_amount: u64    // the setting: 0 (off) to 100
     index_trimmed: u64  // the setting: HELIX's INDEX knob as built (0) or trimmed (1)
+    colours: u64        // the setting: the editor's colour scheme, see palette.blood
     tone_used: u64      // the amount the engine's stage was last aimed with
 }
 
@@ -317,6 +318,7 @@ pub fn setup(mut st: State, fac: Factory, host: u64, queue: u64, self_addr: u64)
     st.editor.bounce = st.bounce
     st.editor.tone = st.tone_amount
     st.editor.index = st.index_trimmed
+    st.editor.colours = st.colours
     provide { std.Unsafe } { provide { HostCall } { drain_edits(mut st, 0) } }
 }
 
@@ -889,6 +891,7 @@ pub fn render_set(mut st: State, mode: u32) -> bool {
         st.editor.bounce = st.bounce
         st.editor.tone = st.tone_amount
         st.editor.index = st.index_trimmed
+        st.editor.colours = st.colours
     }
     st.offline = mode
     true
@@ -1231,7 +1234,7 @@ fn setting_in(text: [u8; 256], got: u64, key: [u8]) -> (bool, u64) {
 }
 
 /// Write `key` and `v` (under 1000) and a line end at `n`; where the text then ends.
-fn put_setting(mut text: [u8; 32], n: u64, key: [u8], v: u64) -> u64 {
+fn put_setting(mut text: [u8; 64], n: u64, key: [u8], v: u64) -> u64 {
     for i in 0..key.len() { text[n + i] = key[i] }
     let at = n + key.len()
     if v >= 100 {
@@ -1249,7 +1252,7 @@ fn put_setting(mut text: [u8; 32], n: u64, key: [u8], v: u64) -> u64 {
 
 /// Read the settings file, if there is one, over the defaults: `bounce=` (2, 4, 8 or 16) and
 /// `tone=` (0 to 100: how much of the tone match, 0 for none) and `index=` (0: HELIX's INDEX knob as
-/// built, 1: trimmed to end at full modulation).
+/// built, 1: trimmed to end at full modulation) and `colours=` (the editor's colour scheme, 0 to 5).
 fn load_settings(mut st: State) needs { std.Unsafe, Files } {
     for which in 0..2 {
         let path: [u8; 1280] = [0; 1280]
@@ -1265,6 +1268,8 @@ fn load_settings(mut st: State) needs { std.Unsafe, Files } {
         if has_tone { st.tone_amount = std.num.min(tone, 100) }
         let (has_index, index) = setting_in(text, got, "index=")
         if has_index { st.index_trimmed = std.num.min(index, 1) }
+        let (has_colours, colours) = setting_in(text, got, "colours=")
+        if has_colours { st.colours = if colours < spacelab.palette.SCHEMES { colours } else { 0 } }
         return
     }
 }
@@ -1272,10 +1277,11 @@ fn load_settings(mut st: State) needs { std.Unsafe, Files } {
 /// Write the settings file. False when it could not be written; the setting then lasts for
 /// this session only.
 fn save_settings(st: State) -> bool needs { std.Unsafe, Files } {
-    let text: [u8; 32] = [0; 32]
+    let text: [u8; 64] = [0; 64]
     let n = put_setting(mut text, 0, "bounce=", st.bounce)
     n = put_setting(mut text, n, "tone=", st.tone_amount)
     n = put_setting(mut text, n, "index=", st.index_trimmed)
+    n = put_setting(mut text, n, "colours=", st.colours)
     for which in 0..2 {
         let dir: [u8; 1280] = [0; 1280]
         let path: [u8; 1280] = [0; 1280]
@@ -1471,6 +1477,11 @@ pub fn editor_mouse(mut st: State, kind: u32, x: f64, y: f64, fine: bool) {
                     st.engine.set_index_trimmed(st.index_trimmed == 1)
                     st.heard_hash = 0
                     provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
+                } else if a == 3 {
+                    // 3: the editor's colour scheme
+                    st.colours = std.num.min(st.editor.act_v[i].to_u64(), spacelab.palette.SCHEMES - 1)
+                    st.editor.colours = st.colours
+                    provide { Files } { st.editor.unsaved = if save_settings(st) { 0 } else { 1 } }
                 }
             }
         }
@@ -1524,7 +1535,7 @@ pub fn editor_frame(mut st: State) -> u64 {
     let sig: u64 = 1469598103934665603
     for i in 0..spacelab.engine.NP { sig = fold(sig, (st.engine.shared.params[i] * 100000.0 + 0.5).to_u64()) }
     sig = fold(sig, st.engine.shared.ncab)
-    sig = fold(sig, st.editor.settings.to_u64() * 64 + st.editor.bounce * 2 + st.editor.unsaved.to_u64() + st.editor.tone * 4096 + st.editor.index * 1048576)
+    sig = fold(sig, st.editor.settings.to_u64() * 64 + st.editor.bounce * 2 + st.editor.unsaved.to_u64() + st.editor.tone * 4096 + st.editor.index * 1048576 + st.editor.colours * 2097152)
     for c in 0..st.engine.shared.ncab { sig = fold(sig, st.engine.shared.src[c].to_u64() * 256 + st.engine.shared.dst[c].to_u64()) }
     for q in 0..2 { sig = fold(sig, (std.f64.clamp(live.meter[q], 0.0, 2.0) * 64.0).to_u64()) }
     for q in 0..4 {

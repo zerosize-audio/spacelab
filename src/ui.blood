@@ -54,6 +54,7 @@ pub struct Editor {
     bounce: u64         // the offline bounce oversampling setting, as the page shows it
     tone: u64           // the tone match setting, as the page shows it: 0, 50 or 100
     index: u64          // HELIX's INDEX knob: 0 as built, 1 trimmed to end at full modulation
+    colours: u64        // the colour scheme, see src/palette.blood
     seen: u64           // what the frame last composed showed, as one number: see `editor_frame`
     fresh: u8           // 1 when the last call composed a new frame, 0 when nothing had changed
     level: u8           // the level RANDOM makes a patch of, 1 to 5, or 0 for any
@@ -97,6 +98,7 @@ pub fn Editor.reset(mut ed: Editor) {
     ed.bounce = 16
     ed.tone = 100
     ed.index = 0
+    ed.colours = 0
     ed.level = 0
     ed.mx = 0.0
     ed.my = 0.0
@@ -133,7 +135,7 @@ pub const LIST_Y1: f64 = 46.0 + 12.0 + 16.0 * 27.0 + 12.0
 pub const SET_X0: f64 = 1500.0
 pub const SET_X1: f64 = 1624.0
 pub const PAGE_X0: f64 = 1462.0
-pub const PAGE_Y1: f64 = 252.0
+pub const PAGE_Y1: f64 = 328.0
 pub const CHOICE_X0: f64 = 1870.0
 pub const CHOICE_W: f64 = 78.0
 pub const CHOICE_Y0: f64 = 90.0
@@ -145,6 +147,10 @@ pub const TONE_Y1: f64 = 158.0
 pub const INDEX_Y0: f64 = 166.0
 pub const INDEX_Y1: f64 = 196.0
 pub const INDEX_W: f64 = 117.0
+/// The fourth and fifth: the colour schemes, three in a row.
+pub const COLOUR_Y0: f64 = 204.0
+pub const COLOUR_STEP: f64 = 38.0
+pub const COLOUR_W: f64 = 104.0
 
 /// RANDOM on the case strip: the button, the choice of a level (ANY, then 1 to 5), BACK, and
 /// what the last roll made.
@@ -186,6 +192,18 @@ pub fn tone_choice(x: f64, y: f64) -> u64 {
 pub fn index_choice(x: f64, y: f64) -> u64 {
     if y < INDEX_Y0 || y > INDEX_Y1 || x < CHOICE_X0 || x >= CHOICE_X0 + 2.0 * INDEX_W { return 999 }
     ((x - CHOICE_X0) / INDEX_W).to_u64()
+}
+
+/// Where the box of colour scheme `n` has its upper left corner on the settings page.
+pub fn colour_place(n: u64) -> (f64, f64) { (CHOICE_X0 + (n % 3).to_f64() * COLOUR_W, COLOUR_Y0 + (n / 3).to_f64() * COLOUR_STEP) }
+
+/// The colour scheme at (x, y) on the settings page, or 999 for none.
+pub fn colour_choice(x: f64, y: f64) -> u64 {
+    for n in 0..spacelab.palette.SCHEMES {
+        let (x0, y0) = colour_place(n)
+        if x >= x0 && x < x0 + COLOUR_W && y >= y0 && y <= y0 + 30.0 { return n }
+    }
+    999
 }
 
 fn in_display(x: f64, y: f64) -> bool { x >= BROWSER_X0 && x <= BROWSER_X1 && y >= BROWSER_Y0 && y <= BROWSER_Y1 }
@@ -235,7 +253,11 @@ pub fn Editor.mouse_down(mut ed: Editor, x: f64, y: f64, s: spacelab.engine.Shar
         let pick = bounce_choice(x, y)
         let tone = tone_choice(x, y)
         let index = index_choice(x, y)
-        if index != 999 {
+        let colours = colour_choice(x, y)
+        if colours != 999 {
+            ed.colours = colours
+            ed.push(ACT_SETTING, 3, 0, colours.to_f64())
+        } else if index != 999 {
             ed.index = index
             ed.push(ACT_SETTING, 2, 0, index.to_f64())
         } else if pick != 0 {
@@ -355,6 +377,8 @@ pub fn Editor.mouse_up(mut ed: Editor, x: f64, y: f64) {
 
 // ---- Drawing ------------------------------------------------------------------------------
 
+fn rgb(r: f64, g: f64, b: f64) -> (f64, f64, f64) { (r, g, b) }
+
 /// Blend one colour into the frame at (x, y) with coverage `a` in 0..1.
 @inline
 fn blend(fb: std.ffi.MutPtr<u8>, x: u64, y: u64, r: f64, g: f64, b: f64, a: f64) needs { std.Unsafe } {
@@ -417,12 +441,11 @@ pub const MOD_AMOUNT: [u64; 12] = [spacelab.engine.K_HELIX_TIMBRE_AMT, spacelab.
     999, spacelab.engine.K_PRISM_MORPH_CV, spacelab.engine.K_PRISM_WARP_CV, spacelab.engine.K_PRISM_DEPTH_CV, 999, 999, 999, 999]
 
 /// A cable from an output to an input, coloured by what the output carries: graphite for audio,
-/// teal for control voltages, red for pulses and gates. It is stamped into the coverage mask
+/// the scheme's two colours for control voltages and for pulses and gates. It is stamped into the coverage mask
 /// first and laid over the frame once, so a see-through cable has the same density everywhere.
 /// `alpha` is how solid it is.
-fn cable(fb: std.ffi.MutPtr<u8>, mask_at: u64, ax: f64, ay: f64, bx: f64, by: f64, kind: u64, alpha: f64) needs { std.Unsafe } {
-    let pal: [f64; 9] = [70.0, 73.0, 80.0, 38.0, 142.0, 150.0, 200.0, 50.0, 42.0]
-    let c = (kind % 3) * 3
+fn cable(fb: std.ffi.MutPtr<u8>, scheme: u64, mask_at: u64, ax: f64, ay: f64, bx: f64, by: f64, kind: u64, alpha: f64) needs { std.Unsafe } {
+    let (r, g, b) = if kind % 3 == 0 { rgb(58.0, 59.0, 63.0) } else { spacelab.palette.paint(scheme, if kind % 3 == 1 { spacelab.palette.CV } else { spacelab.palette.PULSE }) }
     // Enough slack that a cable hangs below the controls between its ends.
     let sag = 70.0 + 0.30 * std.f64.hypot(bx - ax, by - ay)
     let mx = 0.5 * (ax + bx)
@@ -470,7 +493,7 @@ fn cable(fb: std.ffi.MutPtr<u8>, mask_at: u64, ax: f64, ay: f64, bx: f64, by: f6
         for y in lo_y..(hi_y + 1) {
             for x in lo_x..(hi_x + 1) {
                 let m = mask.read_at(y * FB_W + x)
-                if m > 0 { blend(fb, x, y, pal[c] * k, pal[c + 1] * k, pal[c + 2] * k, alpha * m.to_f64() / 255.0) }
+                if m > 0 { blend(fb, x, y, r * k, g * k, b * k, alpha * m.to_f64() / 255.0) }
             }
         }
     }
@@ -524,10 +547,11 @@ fn strip_box(fb: std.ffi.MutPtr<u8>, x0: f64, x1: f64) needs { std.Unsafe } {
     }
 }
 
-/// A word on the case strip with its middle at x. tone: 0 dim, 1 teal, 2 white.
-fn strip_label(fb: std.ffi.MutPtr<u8>, font: u64, x: f64, text: [u8], tone: u64) needs { std.Unsafe } {
+/// A word on the case strip with its middle at x. tone: 0 dim, 1 main, 2 white.
+fn strip_label(scheme: u64, fb: std.ffi.MutPtr<u8>, font: u64, x: f64, text: [u8], tone: u64) needs { std.Unsafe } {
+    let (r, g, b) = if tone == 2 { rgb(255.0, 255.0, 255.0) } else if tone == 1 { spacelab.palette.paint(scheme, spacelab.palette.MAIN) } else { rgb(104.0, 112.0, 118.0) }
     draw_text(fb, font, x - 0.5 * text_width(text).to_f64(), 23.0, text, false,
-        if tone == 2 { 255.0 } else if tone == 1 { 69.0 } else { 104.0 }, if tone == 2 { 255.0 } else if tone == 1 { 224.0 } else { 112.0 }, if tone == 2 { 255.0 } else if tone == 1 { 216.0 } else { 118.0 })
+        r, g, b)
 }
 
 /// Width of `text` in pixels.
@@ -663,10 +687,11 @@ pub fn settings_note(ed: Editor) -> str {
 }
 
 /// One choice on the settings page: a box with its name in the middle.
-fn page_choice(fb: std.ffi.MutPtr<u8>, font: u64, x0: f64, w: f64, y0: f64, name: [u8], chosen: bool, over: bool) needs { std.Unsafe } {
+fn page_choice(scheme: u64, fb: std.ffi.MutPtr<u8>, font: u64, x0: f64, w: f64, y0: f64, name: [u8], chosen: bool, over: bool) needs { std.Unsafe } {
+    let (r, g, b) = spacelab.palette.paint(scheme, spacelab.palette.ACCENT)
     let fill: f64 = if chosen { 0.42 } else if over { 0.16 } else { 0.06 }
     for py in y0.to_u64()..(y0 + 30.0).to_u64() {
-        for px in (x0 + 3.0).to_u64()..(x0 + w - 3.0).to_u64() { blend(fb, px, py, 69.0, 224.0, 216.0, fill) }
+        for px in (x0 + 3.0).to_u64()..(x0 + w - 3.0).to_u64() { blend(fb, px, py, r, g, b, fill) }
     }
     let lit: f64 = if chosen { 255.0 } else { 170.0 }
     draw_text(fb, font, x0 + 0.5 * (w - text_width(name).to_f64()), y0 + 15.0, name, false, lit, lit, lit)
@@ -676,19 +701,26 @@ fn settings_page(fb: std.ffi.MutPtr<u8>, ed: Editor) needs { std.Unsafe } {
     for y in LIST_Y0.to_u64()..PAGE_Y1.to_u64() {
         for x in PAGE_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
     }
-    draw_text(fb, ed.font, PAGE_X0 + 20.0, LIST_Y0 + 20.0, "SETTINGS", false, 69.0, 224.0, 216.0)
-    draw_text(fb, ed.font, PAGE_X0 + 20.0, CHOICE_Y0 + 15.0, "OFFLINE BOUNCE OVERSAMPLING", false, 243.0, 237.0, 220.0)
-    draw_text(fb, ed.font, PAGE_X0 + 20.0, TONE_Y0 + 15.0, "TONE MATCH", false, 243.0, 237.0, 220.0)
-    draw_text(fb, ed.font, PAGE_X0 + 20.0, INDEX_Y0 + 15.0, "HELIX INDEX", false, 243.0, 237.0, 220.0)
+    let (r, g, b) = spacelab.palette.paint(ed.colours, spacelab.palette.MAIN)
+    let (tr, tg, tb) = spacelab.palette.paint(ed.colours, spacelab.palette.TEXT)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, LIST_Y0 + 20.0, "SETTINGS", false, r, g, b)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, CHOICE_Y0 + 15.0, "OFFLINE BOUNCE OVERSAMPLING", false, tr, tg, tb)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, TONE_Y0 + 15.0, "TONE MATCH", false, tr, tg, tb)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, INDEX_Y0 + 15.0, "HELIX INDEX", false, tr, tg, tb)
+    draw_text(fb, ed.font, PAGE_X0 + 20.0, COLOUR_Y0 + 15.0, "COLOURS", false, tr, tg, tb)
     let times: [[u8]; 4] = ["2X", "4X", "8X", "16X"]
-    for q in 0..4u64 { page_choice(fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, CHOICE_Y0, times[q], ed.bounce == (2 << q), bounce_choice(ed.mx, ed.my) == (2 << q)) }
+    for q in 0..4u64 { page_choice(ed.colours, fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, CHOICE_Y0, times[q], ed.bounce == (2 << q), bounce_choice(ed.mx, ed.my) == (2 << q)) }
     let much: [[u8]; 3] = ["OFF", "HALF", "FULL"]
     // a setting from the file that is none of the three shows as the nearest
-    for q in 0..3u64 { page_choice(fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, TONE_Y0, much[q], (ed.tone + 25) / 50 == q, tone_choice(ed.mx, ed.my) == 50 * q) }
+    for q in 0..3u64 { page_choice(ed.colours, fb, ed.font, CHOICE_X0 + q.to_f64() * CHOICE_W, CHOICE_W, TONE_Y0, much[q], (ed.tone + 25) / 50 == q, tone_choice(ed.mx, ed.my) == 50 * q) }
     let pairs: [[u8]; 2] = ["AS BUILT", "TRIMMED"]
     for q in 0..2u64 {
         let x0 = CHOICE_X0 + q.to_f64() * INDEX_W
-        page_choice(fb, ed.font, x0, INDEX_W, INDEX_Y0, pairs[q], ed.index == q, index_choice(ed.mx, ed.my) == q)
+        page_choice(ed.colours, fb, ed.font, x0, INDEX_W, INDEX_Y0, pairs[q], ed.index == q, index_choice(ed.mx, ed.my) == q)
+    }
+    for q in 0..spacelab.palette.SCHEMES {
+        let (x0, y0) = colour_place(q)
+        page_choice(ed.colours, fb, ed.font, x0, COLOUR_W, y0, spacelab.palette.scheme_name(q), ed.colours == q, colour_choice(ed.mx, ed.my) == q)
     }
     draw_text(fb, ed.font, PAGE_X0 + 20.0, PAGE_Y1 - 26.0, settings_note(ed), false, 150.0, 154.0, 160.0)
 }
@@ -704,6 +736,9 @@ fn preset_list(fb: std.ffi.MutPtr<u8>, ed: Editor, live: Live) needs { std.Unsaf
     for y in LIST_Y0.to_u64()..LIST_Y1.to_u64() {
         for x in LIST_X0.to_u64()..LIST_X1.to_u64() { blend(fb, x, y, 22.0, 24.0, 28.0, 0.97) }
     }
+    let (ar, ag, ab) = spacelab.palette.paint(ed.colours, spacelab.palette.ACCENT)
+    let (r, g, b) = spacelab.palette.paint(ed.colours, spacelab.palette.MAIN)
+    let (tr, tg, tb) = spacelab.palette.paint(ed.colours, spacelab.palette.TEXT)
     let under = list_slot(ed.mx, ed.my)
     for slot in 0..spacelab.engine.SLOTS {
         let x = LIST_X0 + (slot / 16).to_f64() * LIST_COL
@@ -711,17 +746,30 @@ fn preset_list(fb: std.ffi.MutPtr<u8>, ed: Editor, live: Live) needs { std.Unsaf
         if slot == under || slot == live.slot {
             let lit: f64 = if slot == under { 0.20 } else { 0.10 }
             for py in y.to_u64()..(y + LIST_ROW).to_u64() {
-                for px in (x + 4.0).to_u64()..(x + LIST_COL - 4.0).to_u64() { blend(fb, px, py, 69.0, 224.0, 216.0, lit) }
+                for px in (x + 4.0).to_u64()..(x + LIST_COL - 4.0).to_u64() { blend(fb, px, py, ar, ag, ab, lit) }
             }
         }
         let num: [u8; 3] = [0; 3]
         let nn = put_slot(mut num, 0, slot + 1)
-        draw_text(fb, ed.font, x + 8.0, y + LIST_ROW / 2.0, num[0..nn], false, 69.0, 224.0, 216.0)
+        draw_text(fb, ed.font, x + 8.0, y + LIST_ROW / 2.0, num[0..nn], false, r, g, b)
         let held = live.used[slot] == 1
         let named = live.factory[slot] == 1
         let shade: f64 = if held { 1.0 } else { 0.42 }
-        draw_text(fb, ed.font, x + 44.0, y + LIST_ROW / 2.0, slot_words(slot, held, named), false, 243.0 * shade, 237.0 * shade, 220.0 * shade)
+        draw_text(fb, ed.font, x + 44.0, y + LIST_ROW / 2.0, slot_words(slot, held, named), false, tr * shade, tg * shade, tb * shade)
     }
+}
+
+/// A pixel of the plate with the red of the pulse sockets' collars taken out and the scheme's
+/// colour (`r`, `g`, `b`, linear) put in, as `recolour` in the shader does it. Squares stand in for
+/// the screen's curve.
+fn collar(fb: std.ffi.MutPtr<u8>, at: u64, pr: u8, pg: u8, pb: u8, r: f64, g: f64, b: f64) needs { std.Unsafe } {
+    let x = pr.to_f64() / 255.0
+    let y = pg.to_f64() / 255.0
+    let z = pb.to_f64() / 255.0
+    let red = std.f64.max(x * x - y * y - 0.25 * std.f64.max(y * y - z * z, 0.0), 0.0) / 0.398
+    fb.write_at(at, (255.0 * std.f64.sqrt(std.f64.clamp(x * x + (r - 0.44) * red, 0.0, 1.0))).to_u8())
+    fb.write_at(at + 1, (255.0 * std.f64.sqrt(std.f64.clamp(y * y + (g - 0.042) * red, 0.0, 1.0))).to_u8())
+    fb.write_at(at + 2, (255.0 * std.f64.sqrt(std.f64.clamp(z * z + (b - 0.036) * red, 0.0, 1.0))).to_u8())
 }
 
 /// Compose the whole frame for the patch `s`.
@@ -729,10 +777,19 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
     if ed.fb == 0 || ed.plate == 0 || ed.sheet == 0 { return }
     let fb = std.ffi.MutPtr<u8>.from_raw(ed.fb)
     let plate = std.ffi.Ptr<u8>.from_raw(ed.plate)
+    let (so_r, so_g, so_b) = spacelab.palette.tone(ed.colours, spacelab.palette.SOCKET)
+    let (lr, lg, lb) = spacelab.palette.paint(ed.colours, spacelab.palette.LIT)
+    let (ar, ag, ab) = spacelab.palette.paint(ed.colours, spacelab.palette.ACCENT)
     for i in 0..FB_W * FB_H {
-        fb.write_at(i * 4, plate.read_at(i * 3))
-        fb.write_at(i * 4 + 1, plate.read_at(i * 3 + 1))
-        fb.write_at(i * 4 + 2, plate.read_at(i * 3 + 2))
+        let r = plate.read_at(i * 3)
+        let g = plate.read_at(i * 3 + 1)
+        let b = plate.read_at(i * 3 + 2)
+        // the pulse sockets are red on the plate, and throw some of it on the metal round them
+        if r.to_u64() > g.to_u64() + 5 { collar(fb, i * 4, r, g, b, so_r, so_g, so_b) } else {
+            fb.write_at(i * 4, r)
+            fb.write_at(i * 4 + 1, g)
+            fb.write_at(i * 4 + 2, b)
+        }
         fb.write_at(i * 4 + 3, 255)
     }
     for i in 0..spacelab.engine.NP {
@@ -751,7 +808,7 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
             let head = i >= spacelab.engine.HEADER_FIRST
             piece(fb, ed.sheet, 192, if head { 112 } else { 92 }, 32, 20, x, y)
             if v > 0.5 {
-                // lit from inside: red, brightest in the middle
+                // lit from inside, brightest in the middle
                 let w: f64 = if head { 9.5 } else { 11.5 }
                 let h: f64 = if head { 4.2 } else { 6.2 }
                 for gy in 0..28 {
@@ -759,14 +816,14 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
                         let dx = std.f64.max(0.0, std.f64.abs(gx.to_f64() - 17.5) - w + 1.0)
                         let dy = std.f64.max(0.0, std.f64.abs(gy.to_f64() - 13.5) - h + 1.0)
                         let d = std.f64.hypot(dx, dy)
-                        blend(fb, (x - 18.0).to_u64() + gx, (y - 14.0).to_u64() + gy, 255.0, 78.0, 62.0, std.f64.max(0.92 * std.f64.clamp(1.5 - d, 0.0, 1.0), 0.22 * std.f64.clamp(1.0 - d / 7.0, 0.0, 1.0)))
+                        blend(fb, (x - 18.0).to_u64() + gx, (y - 14.0).to_u64() + gy, lr, lg, lb, std.f64.max(0.92 * std.f64.clamp(1.5 - d, 0.0, 1.0), 0.22 * std.f64.clamp(1.0 - d / 7.0, 0.0, 1.0)))
                     }
                 }
             }
         }
     }
     ed.dress(fb, s, live)
-    // Modulation arcs: where a control voltage is moving a knob, a thin teal arc runs round it
+    // Modulation arcs: where a control voltage is moving a knob, a thin arc runs round it
     // from where the knob stands to where the value is now.
     for q in 0..12 {
         let i = MOD_KNOB[q]
@@ -783,10 +840,10 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
                 let a = (v * 270.0 - 135.0) * 0.017453292519943295
                 let px = spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a)
                 let py = spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a)
-                disc(fb, px, py, 1.8, 69.0, 224.0, 216.0)
+                disc(fb, px, py, 1.8, ar, ag, ab)
             }
             let a = (to * 270.0 - 135.0) * 0.017453292519943295
-            disc(fb, spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a), spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a), 3.2, 180.0, 250.0, 244.0)
+            disc(fb, spacelab.engine.PARAM_X[i] + rad * std.f64.sin(a), spacelab.engine.PARAM_Y[i] - rad * std.f64.cos(a), 3.2, 0.5 * (ar + 255.0), 0.5 * (ag + 255.0), 0.5 * (ab + 255.0))
         }
     }
     for c in 0..s.ncab {
@@ -795,10 +852,10 @@ pub fn Editor.compose(ed: Editor, s: spacelab.engine.Shared, live: Live) needs {
         // With the pointer on a socket, the cables at that socket stay solid and the others fade back.
         let mine = (ed.hover == 3 && ed.hover_id == o) || (ed.hover == 2 && ed.hover_id == i)
         let alpha = if ed.hover == 0 || mine { 1.0 } else { 0.3 }
-        cable(fb, ed.mask, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], spacelab.engine.OUT_KIND[o].to_u64(), alpha)
+        cable(fb, ed.colours, ed.mask, spacelab.engine.OUT_X[o], spacelab.engine.OUT_Y[o], spacelab.engine.IN_X[i], spacelab.engine.IN_Y[i], spacelab.engine.OUT_KIND[o].to_u64(), alpha)
     }
-    if ed.drag == 2 { cable(fb, ed.mask, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0) }
-    if ed.drag == 3 { cable(fb, ed.mask, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0) }
+    if ed.drag == 2 { cable(fb, ed.colours, ed.mask, spacelab.engine.OUT_X[ed.drag_id], spacelab.engine.OUT_Y[ed.drag_id], ed.mx, ed.my, spacelab.engine.OUT_KIND[ed.drag_id].to_u64(), 1.0) }
+    if ed.drag == 3 { cable(fb, ed.colours, ed.mask, ed.mx, ed.my, spacelab.engine.IN_X[ed.drag_id], spacelab.engine.IN_Y[ed.drag_id], 1, 1.0) }
     if ed.browser == 1 { preset_list(fb, ed, live) }
     if ed.settings == 1 { settings_page(fb, ed) }
 }
@@ -865,23 +922,29 @@ pub fn display_line(d: u64, right: bool, s: spacelab.engine.Shared, live: Live, 
 
 /// Everything that is neither plate nor knob nor cable: switch legends, displays, lamps, meters.
 fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, live: Live) needs { std.Unsafe } {
-    // Switch legends, in the panel's value colour, left of each lever.
+    let (r, g, b) = spacelab.palette.paint(ed.colours, spacelab.palette.MAIN)
+    let (tr, tg, tb) = spacelab.palette.paint(ed.colours, spacelab.palette.TEXT)
+    let (lr, lg, lb) = spacelab.palette.paint(ed.colours, spacelab.palette.LIT)
+    let (ar, ag, ab) = spacelab.palette.paint(ed.colours, spacelab.palette.ACCENT)
+    let (mr, mg, mb) = spacelab.palette.paint(ed.colours, spacelab.palette.METER)
+    let (wr, wg, wb) = spacelab.palette.paint(ed.colours, spacelab.palette.WARM)
+    // Switch legends, left of each lever.
     for i in 0..spacelab.engine.NP {
         if spacelab.engine.PARAM_KIND[i] == 2 {
             // the position's name, centred under the switch's legend
             let named = spacelab.engine.switch_text(i, s.params[i].to_u64())
-            draw_text(fb, ed.font, spacelab.engine.PARAM_X[i] - 54.0 - text_width(named).to_f64() / 2.0, spacelab.engine.PARAM_Y[i] + 6.5, named, false, 150.0, 26.0, 20.0)
+            draw_text(fb, ed.font, spacelab.engine.PARAM_X[i] - 54.0 - text_width(named).to_f64() / 2.0, spacelab.engine.PARAM_Y[i] + 6.5, named, false, 26.0, 26.0, 28.0)
         }
     }
-    // Displays: teal on the left, warm white on the right.
+    // Displays: the main colour on the left, the other on the right.
     let buf: [u8; 32] = [0; 32]
     for d in 0..6 {
         let x = spacelab.engine.DISPLAY_X[d]
         let y = spacelab.engine.DISPLAY_Y[d]
         let n = display_line(d, false, s, live, mut buf)
-        draw_text(fb, ed.font, x, y, buf[0..n], false, 69.0, 224.0, 216.0)
+        draw_text(fb, ed.font, x, y, buf[0..n], false, r, g, b)
         let m = display_line(d, true, s, live, mut buf)
-        draw_text(fb, ed.font, x + spacelab.engine.DISPLAY_W, y, buf[0..m], true, 243.0, 237.0, 220.0)
+        draw_text(fb, ed.font, x + spacelab.engine.DISPLAY_W, y, buf[0..m], true, tr, tg, tb)
     }
     // The case strip's display.
     let strip: [u8; 16] = [0; 16]
@@ -890,45 +953,45 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
     // The SETTINGS button, drawn as a small display of its own.
     let over_set = in_settings_button(ed.mx, ed.my) || ed.settings == 1
     strip_box(fb, SET_X0, SET_X1)
-    strip_label(fb, ed.font, 0.5 * (SET_X0 + SET_X1), "SETTINGS", if over_set { 2 } else { 1 })
+    strip_label(ed.colours, fb, ed.font, 0.5 * (SET_X0 + SET_X1), "SETTINGS", if over_set { 2 } else { 1 })
     // RANDOM, its levels and BACK, drawn the same way.
     strip_box(fb, RND_X0, RND_X1)
-    strip_label(fb, ed.font, 0.5 * (RND_X0 + RND_X1), "RANDOM", if in_strip(ed.mx, ed.my, RND_X0, RND_X1) { 2 } else { 1 })
+    strip_label(ed.colours, fb, ed.font, 0.5 * (RND_X0 + RND_X1), "RANDOM", if in_strip(ed.mx, ed.my, RND_X0, RND_X1) { 2 } else { 1 })
     strip_box(fb, LEVEL_X0, LEVEL_X1)
     let over_level = level_choice(ed.mx, ed.my)
     let figures: [u8; 5] = ['1', '2', '3', '4', '5']
     for q in 0..6 {
         let tone: u64 = if q == ed.level.to_u64() { 1 } else if q == over_level { 2 } else { 0 }
-        if q == 0 { strip_label(fb, ed.font, LEVEL_X0 + 0.5 * LEVEL_ANY, "ANY", tone) }
-        else { strip_label(fb, ed.font, LEVEL_X0 + LEVEL_ANY + (q.to_f64() - 0.5) * LEVEL_W, figures[(q - 1)..q], tone) }
+        if q == 0 { strip_label(ed.colours, fb, ed.font, LEVEL_X0 + 0.5 * LEVEL_ANY, "ANY", tone) }
+        else { strip_label(ed.colours, fb, ed.font, LEVEL_X0 + LEVEL_ANY + (q.to_f64() - 0.5) * LEVEL_W, figures[(q - 1)..q], tone) }
     }
     strip_box(fb, BACK_X0, BACK_X1)
-    strip_label(fb, ed.font, 0.5 * (BACK_X0 + BACK_X1), "BACK", if !live.undo { 0 } else if in_strip(ed.mx, ed.my, BACK_X0, BACK_X1) { 2 } else { 1 })
+    strip_label(ed.colours, fb, ed.font, 0.5 * (BACK_X0 + BACK_X1), "BACK", if !live.undo { 0 } else if in_strip(ed.mx, ed.my, BACK_X0, BACK_X1) { 2 } else { 1 })
     if live.rolled != 0 {
         let line: [u8; 32] = [0; 32]
         line[0] = '0' + live.rolled.to_u8()
         let n_at = put(mut line, 1, "  ")
         let n = put(mut line, n_at, spacelab.engine.level_name(live.rolled))
         strip_box(fb, ROLLED_X0, ROLLED_X1)
-        draw_text(fb, ed.font, ROLLED_X0 + 14.0, 23.0, line[0..n], false, 69.0, 224.0, 216.0)
-        draw_text(fb, ed.font, ROLLED_X1 - 14.0, 23.0, if live.rolled_own { "PLAYS ITSELF" } else { "PLAY A NOTE" }, true, 243.0, 237.0, 220.0)
+        draw_text(fb, ed.font, ROLLED_X0 + 14.0, 23.0, line[0..n], false, r, g, b)
+        draw_text(fb, ed.font, ROLLED_X1 - 14.0, 23.0, if live.rolled_own { "PLAYS ITSELF" } else { "PLAY A NOTE" }, true, tr, tg, tb)
     }
     // The preset browser: an arrow at each end, the slot's number and the preset's name between.
     let over = in_display(ed.mx, ed.my)
     let over_prev = over && ed.mx < BROWSER_X0 + BROWSER_ARROW
     let over_next = over && ed.mx > BROWSER_X1 - BROWSER_ARROW
     let over_name = over && !over_prev && !over_next
-    draw_text(fb, ed.font, BROWSER_X0 + 12.0, 23.0, "<", false, if over_prev { 255.0 } else { 69.0 }, if over_prev { 255.0 } else { 224.0 }, if over_prev { 255.0 } else { 216.0 })
-    draw_text(fb, ed.font, BROWSER_X1 - 12.0, 23.0, ">", true, if over_next { 255.0 } else { 69.0 }, if over_next { 255.0 } else { 224.0 }, if over_next { 255.0 } else { 216.0 })
-    draw_text(fb, ed.font, BROWSER_X0 + 46.0, 23.0, strip[0..sn], false, 69.0, 224.0, 216.0)
-    draw_text(fb, ed.font, BROWSER_X1 - 46.0, 23.0, slot_words(live.slot, live.slot_used, live.slot_factory), true, if over_name || ed.browser == 1 { 255.0 } else { 243.0 }, if over_name || ed.browser == 1 { 255.0 } else { 237.0 }, if over_name || ed.browser == 1 { 255.0 } else { 220.0 })
-    // The lamps: red where an internal route feeds an input, teal for what an output is doing.
+    draw_text(fb, ed.font, BROWSER_X0 + 12.0, 23.0, "<", false, if over_prev { 255.0 } else { r }, if over_prev { 255.0 } else { g }, if over_prev { 255.0 } else { b })
+    draw_text(fb, ed.font, BROWSER_X1 - 12.0, 23.0, ">", true, if over_next { 255.0 } else { r }, if over_next { 255.0 } else { g }, if over_next { 255.0 } else { b })
+    draw_text(fb, ed.font, BROWSER_X0 + 46.0, 23.0, strip[0..sn], false, r, g, b)
+    draw_text(fb, ed.font, BROWSER_X1 - 46.0, 23.0, slot_words(live.slot, live.slot_used, live.slot_factory), true, if over_name || ed.browser == 1 { 255.0 } else { tr }, if over_name || ed.browser == 1 { 255.0 } else { tg }, if over_name || ed.browser == 1 { 255.0 } else { tb })
+    // The lamps: where an internal route feeds an input, and what an output is doing.
     for q in 0..spacelab.scene.LAMPS {
         let (x, y) = spacelab.scene.lamp_place(q)
         let level = spacelab.scene.lamp_level(q, s, live)
-        if q < 11 { lamp(fb, x, y, level, 255.0, 78.0, 62.0) } else { lamp(fb, x, y, level, 69.0, 224.0, 216.0) }
+        if q < 11 { lamp(fb, x, y, level, lr, lg, lb) } else { lamp(fb, x, y, level, ar, ag, ab) }
     }
-    // DOCK's output meter: thirty segments per channel on a 60 dB scale; teal, amber, then red.
+    // DOCK's output meter: thirty segments per channel on a 60 dB scale, the last ones red.
     for c in 0..2 {
         let db = 20.0 * std.f64.log10(std.f64.max(live.meter[c], 1.0e-6))
         let lit = (std.f64.clamp((db + 54.0) / 54.0, 0.0, 1.0) * spacelab.engine.METER_LEDS.to_f64() + 0.5).to_u64()
@@ -939,7 +1002,7 @@ fn Editor.dress(ed: Editor, fb: std.ffi.MutPtr<u8>, s: spacelab.engine.Shared, l
             let warm = q * 100 > spacelab.engine.METER_LEDS * 70
             for yy in 0..7 {
                 for xx in 0..8 {
-                    blend(fb, x0.to_u64() + xx, y0.to_u64() + yy, if hot { 255.0 } else if warm { 255.0 } else { 69.0 }, if hot { 80.0 } else if warm { 178.0 } else { 224.0 }, if hot { 60.0 } else if warm { 96.0 } else { 216.0 }, 0.95)
+                    blend(fb, x0.to_u64() + xx, y0.to_u64() + yy, if hot { 255.0 } else if warm { wr } else { mr }, if hot { 80.0 } else if warm { wg } else { mg }, if hot { 60.0 } else if warm { wb } else { mb }, 0.95)
                 }
             }
         }

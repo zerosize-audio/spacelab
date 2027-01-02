@@ -1,0 +1,55 @@
+/// The colour schemes of the settings page: every colour the editor chooses for itself, for both of
+/// its renderers. The panel, its light and the audio cables are the same in all of them.
+namespace spacelab.palette
+
+pub const SCHEMES: u64 = 6
+pub const ROLES: u64 = 10
+
+pub const MAIN: u64 = 0        // the displays' left text, and the headings of the pages
+pub const TEXT: u64 = 1        // the displays' right text, and the names on the pages
+pub const LIT: u64 = 2         // a lit button, and a lamp that says an internal route feeds an input
+pub const CORE: u64 = 3        // what the middle of a lit button has on top of that
+pub const ACCENT: u64 = 4      // the arc round a modulated knob, a lamp that follows an output, a chosen box on a page
+pub const SOCKET: u64 = 5      // the collar of a pulse or gate socket
+pub const CV: u64 = 6          // a cable with a control voltage
+pub const PULSE: u64 = 7       // a cable with pulses or a gate
+pub const METER: u64 = 8       // the meter
+pub const WARM: u64 = 9        // and its upper part, before the red
+
+/// What the settings page calls scheme `n`; the first is the one a new user gets.
+pub fn scheme_name(n: u64) -> str {
+    if n == 1 { "AMBER" } else if n == 2 { "GRAPHITE" } else if n == 3 { "ORANGE" } else if n == 4 { "YELLOW" } else if n == 5 { "VIOLET" } else { "COBALT" }
+}
+
+/// Linear light, red, green and blue: for each scheme its roles in order.
+const TONES: [f64; 180] = [
+    // COBALT
+    0.6, 0.8, 0.95, 0.95, 0.95, 0.93, 0.045, 0.27, 1.0, 0.25, 0.3, 0.1, 0.1, 0.4, 1.0,
+    0.03, 0.095, 0.3, 0.34, 0.35, 0.37, 0.016, 0.075, 0.27, 0.6, 0.8, 0.95, 1.0, 0.45, 0.08,
+    // AMBER
+    1.0, 0.4, 0.045, 1.0, 0.72, 0.4, 1.0, 0.34, 0.018, 0.2, 0.2, 0.06, 1.0, 0.34, 0.018,
+    0.055, 0.12, 0.24, 0.34, 0.35, 0.37, 0.03, 0.085, 0.2, 1.0, 0.36, 0.03, 1.0, 0.13, 0.01,
+    // GRAPHITE
+    1.0, 0.4, 0.045, 1.0, 0.72, 0.4, 1.0, 0.34, 0.018, 0.2, 0.2, 0.06, 1.0, 0.34, 0.018,
+    0.085, 0.09, 0.1, 0.34, 0.35, 0.37, 0.52, 0.215, 0.015, 1.0, 0.36, 0.03, 1.0, 0.13, 0.01,
+    // ORANGE
+    0.6, 0.8, 0.95, 0.95, 0.95, 0.93, 1.0, 0.17, 0.01, 0.18, 0.1, 0.04, 1.0, 0.2, 0.012,
+    0.5, 0.085, 0.01, 0.34, 0.35, 0.37, 0.5, 0.08, 0.008, 0.6, 0.8, 0.95, 1.0, 0.45, 0.08,
+    // YELLOW
+    0.6, 0.8, 0.95, 0.95, 0.95, 0.93, 1.0, 0.56, 0.02, 0.1, 0.15, 0.1, 1.0, 0.55, 0.02,
+    0.62, 0.36, 0.022, 0.34, 0.35, 0.37, 0.62, 0.35, 0.015, 0.6, 0.8, 0.95, 1.0, 0.45, 0.08,
+    // VIOLET
+    0.6, 0.8, 0.95, 0.95, 0.95, 0.93, 0.3, 0.13, 1.0, 0.25, 0.25, 0.1, 0.36, 0.18, 1.0,
+    0.11, 0.07, 0.26, 0.34, 0.35, 0.37, 0.085, 0.045, 0.23, 0.6, 0.8, 0.95, 1.0, 0.45, 0.08]
+
+/// The colour of `role` in `scheme`, in linear light. A scheme there is not counts as the first.
+pub fn tone(scheme: u64, role: u64) -> (f64, f64, f64) {
+    let at = ((if scheme < SCHEMES { scheme } else { 0 }) * ROLES + role) * 3
+    (TONES[at], TONES[at + 1], TONES[at + 2])
+}
+
+/// The same for the software drawing: 0 to 255, as a screen takes it.
+pub fn paint(scheme: u64, role: u64) -> (f64, f64, f64) {
+    let (r, g, b) = tone(scheme, role)
+    (255.0 * std.f64.pow(r, 1.0 / 2.2), 255.0 * std.f64.pow(g, 1.0 / 2.2), 255.0 * std.f64.pow(b, 1.0 / 2.2))
+}

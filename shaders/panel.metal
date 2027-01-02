@@ -25,7 +25,18 @@ vertex VOut vmain(uint vid [[vertex_id]]) {
 // h[0]: the direction to the key light; w: pixels a panel unit.
 // h[1]: how much of each light there is: key, left, top, right.
 // h[2]: xy: how far the view leans, panel units a unit of height.
-struct Frame { float4 h[4]; };
+// h[4] and on: the colour scheme, in the order of src/palette.blood.
+struct Frame { float4 h[14]; };
+constant int MAIN = 4;
+constant int TEXT = 5;
+constant int LIT = 6;
+constant int CORE = 7;
+constant int ACCENT = 8;
+constant int SOCKET = 9;
+constant int CV = 10;
+constant int PULSE = 11;
+constant int METER = 12;
+constant int WARM = 13;
 
 // What a frame is made of. Parts are three rows each, lamps two; nodes are 32 a cable, x, y and
 // height; cables one row: kind, how solid, a number of its own. cells holds three tables of
@@ -59,8 +70,6 @@ constant uint DOTS[64 * 5] = {
     99,20,8,20,99, 7,8,112,8,7, 97,81,73,69,67, 0,127,65,65,0, 2,4,8,16,32, 0,65,65,127,0, 4,2,1,2,4, 64,64,64,64,64
 };
 
-constant float3 TEAL = float3(0.10, 0.84, 0.76);
-constant float3 WARM = float3(1.00, 0.78, 0.50);
 constant float3 RED = float3(1.00, 0.055, 0.022);
 
 static float luma(float3 c) { return dot(c, float3(0.30, 0.59, 0.11)); }
@@ -139,7 +148,16 @@ static float2 sheet(float2 corner, float2 half_size, float2 p) {
     return (corner + p + half_size) * float2(1.0 / 256.0, 1.0 / 164.0);
 }
 
-static void knob(thread Surface &s, float2 xy, float4 a, float4 b, float4 c, float2 lean, float scale, float lod, texture2d<float> keys, texture2d<float> sides) {
+// The pulse sockets' collars are rendered in red. How much of that red there is at a point, on the
+// collar or thrown from it on the metal, is taken out and the scheme's colour put in; the white
+// of a reflection stays. Brass and the cream collars are redder than green too, but not bluer.
+constant float3 COLLAR = float3(0.44, 0.042, 0.036);
+static float3 recolour(float3 c, float3 socket) {
+    float red = max(c.x - c.y - 0.25 * max(c.y - c.z, 0.0), 0.0) * (1.0 / (COLLAR.x - COLLAR.y));
+    return max(c + (socket - COLLAR) * red, float3(0.0, 0.0, 0.0));
+}
+
+static void knob(thread Surface &s, constant Frame &f, float2 xy, float4 a, float4 b, float4 c, float2 lean, float scale, float lod, texture2d<float> keys, texture2d<float> sides) {
     constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
     bool big = a.z < 0.5;
     float2 p = xy - a.xy;
@@ -197,8 +215,8 @@ static void knob(thread Surface &s, float2 xy, float4 a, float4 b, float4 c, flo
         float w = clamp(at, b.x * 270.0 - 135.0, b.y * 270.0 - 135.0) * 0.01745329;
         float d = length(p - float2(sin(w), -cos(w)) * rad);
         float pipe = b.z * clamp(0.5 + (1.35 - d) * scale, 0.0, 1.0);
-        ink(s, float3(0.01, 0.05, 0.05), 0.92 * pipe);
-        s.glow += TEAL * (0.72 * pipe + b.z * 0.085 * exp(-d * d * 0.045)) + float3(0.20, 0.26, 0.25) * (pipe * exp(-d * d * 2.2));
+        ink(s, float3(0.03, 0.03, 0.03), 0.92 * pipe);
+        s.glow += f.h[ACCENT].rgb * (0.72 * pipe + b.z * 0.085 * exp(-d * d * 0.045)) + float3(0.10, 0.08, 0.08) * (pipe * exp(-d * d * 2.2));
     }
 }
 
@@ -224,7 +242,7 @@ static void lever(thread Surface &s, float2 xy, float4 a, float2 lean, float lod
     if (k.w > 0.5) s.z = 20.0;
 }
 
-static void button(thread Surface &s, float2 xy, float4 a, float4 b, float2 lean, float scale, float lod, texture2d<float> keys, texture2d<float> sides) {
+static void button(thread Surface &s, constant Frame &f, float2 xy, float4 a, float4 b, float2 lean, float scale, float lod, texture2d<float> keys, texture2d<float> sides) {
     constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
     bool head = a.z > 4.5;
     float down = b.x;
@@ -244,15 +262,15 @@ static void button(thread Surface &s, float2 xy, float4 a, float4 b, float2 lean
         float2 e = q / size;
         float core = exp(-1.9 * dot(e, e));
         float cover = box_cover(q, size - float2(0.7, 0.7), 1.6, scale);
-        s.glow += (RED * (0.42 + 0.75 * core) + float3(0.30, 0.17, 0.07) * core * core * core) * (lit * cover);
+        s.glow += (f.h[LIT].rgb * (0.42 + 0.75 * core) + f.h[CORE].rgb * (core * core * core)) * (lit * cover);
     }
     float gap = box_gap(p, size - float2(1.0, 1.0));
-    s.glow += RED * (a.w * 0.085 * exp(-gap * 0.22));
+    s.glow += f.h[LIT].rgb * (a.w * 0.085 * exp(-gap * 0.22));
 }
 
 // A display: a field of dots behind glass. Every dot shows a little, lit or not; lit ones shine
 // through the glass round them.
-static void matrix_field(thread Surface &s, float2 xy, float4 a, float4 b, float4 c, float2 lean, float scale, device const uint *chars) {
+static void matrix_field(thread Surface &s, constant Frame &f, float2 xy, float4 a, float4 b, float4 c, float2 lean, float scale, device const uint *chars) {
     if (xy.x < b.x || xy.y < b.y || xy.x > b.z || xy.y > b.w) return;
     float pitch = a.w;
     int columns = int(c.y);
@@ -260,6 +278,7 @@ static void matrix_field(thread Surface &s, float2 xy, float4 a, float4 b, float
     float2 p = xy - a.xy + lean * 3.0;    // the dots lie under the glass
     float2 g = p / pitch;
     float2 dot_at = float2(floor(g.x), floor(g.y));
+    float3 inks[4] = { f.h[MAIN].rgb, f.h[TEXT].rgb, f.h[MAIN].rgb * 0.28, f.h[MAIN].rgb * 0.28 };
     float3 sum = float3(0.0, 0.0, 0.0);
     for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
         float2 at = dot_at + float2(float(dx), float(dy));
@@ -277,10 +296,10 @@ static void matrix_field(thread Surface &s, float2 xy, float4 a, float4 b, float
         if (dx == 0 && dy == 0) {
             float2 e = abs(d);
             float cover = clamp(0.5 + (0.41 - max(e.x, e.y)) * pitch * scale, 0.0, 1.0);
-            sum += on ? float3(0.0, 0.0, 0.0) : float3(0.010, 0.014, 0.014) * cover;
-            if (on) sum += (tint == 0u ? TEAL : (tint == 1u ? WARM : TEAL * 0.28)) * (0.98 * cover);
+            sum += on ? float3(0.0, 0.0, 0.0) : float3(0.012, 0.012, 0.013) * cover;
+            if (on) sum += inks[tint] * (0.98 * cover);
         }
-        if (on) sum += (tint == 0u ? TEAL : (tint == 1u ? WARM : TEAL * 0.28)) * (0.060 * exp(-r2 * 0.75));
+        if (on) sum += inks[tint] * (0.060 * exp(-r2 * 0.75));
     }
     s.glow += sum * c.z;
     // the room in the glass: a soft window's edge, which slides as the viewer moves
@@ -290,18 +309,18 @@ static void matrix_field(thread Surface &s, float2 xy, float4 a, float4 b, float
     s.side += float3(0.030, 0.032, 0.036) * (band * (0.45 + 0.55 * upper)) + float3(0.012, 0.013, 0.015) * upper;
 }
 
-// Thirty light-emitting diodes: teal, amber, red. b: how many are lit, and the one held.
-static void meter(thread Surface &s, float2 xy, float4 a, float4 b, float scale) {
+// Thirty light-emitting diodes, the last three red. b: how many are lit, and the one held.
+static void meter(thread Surface &s, constant Frame &f, float2 xy, float4 a, float4 b, float scale) {
     float2 p = xy - a.xy;
     if (p.x < -24.0 || p.x > 354.0 || p.y < -22.0 || p.y > 30.0) return;
     float n = clamp(floor(p.x / 11.0), 0.0, 29.0);
     float hot = n > 26.5 ? 1.0 : 0.0;
     float warm = n > 20.5 ? 1.0 - hot : 0.0;
-    float3 colour = TEAL * (1.0 - hot - warm) + float3(1.0, 0.45, 0.08) * warm + RED * hot;
+    float3 colour = f.h[METER].rgb * (1.0 - hot - warm) + f.h[WARM].rgb * warm + RED * hot;
     float on = max(clamp(b.x - n, 0.0, 1.0), abs(b.y - n) < 0.5 ? b.z : 0.0);
     float2 q = float2(p.x - n * 11.0 - 4.0, p.y - 3.7);
     float2 e = q / float2(4.0, 3.7);
-    s.glow += (colour * 0.85 + float3(0.35, 0.35, 0.30) * exp(-2.5 * dot(e, e))) * (on * box_cover(q, float2(3.8, 3.5), 0.7, scale));
+    s.glow += (colour * 0.85 + float3(0.10, 0.10, 0.08) * exp(-2.5 * dot(e, e))) * (on * box_cover(q, float2(3.8, 3.5), 0.7, scale));
     // what the lit part of the row throws round it
     float end = b.x * 11.0;
     if (end > 1.0) {
@@ -439,7 +458,7 @@ static float4 cable_at(Scene w, constant Frame &f, float2 xy, int cell, int from
     }
     if (cable < 0) return float4(0.0, 0.0, 0.0, 0.0);
     float4 info = w.cables[cable];
-    float3 tint = info.x < 0.5 ? float3(0.030, 0.031, 0.035) : (info.x < 1.5 ? float3(0.012, 0.190, 0.205) : float3(0.440, 0.020, 0.016));
+    float3 tint = info.x < 0.5 ? float3(0.014, 0.014, 0.016) : (info.x < 1.5 ? f.h[CV].rgb : f.h[PULSE].rgb);
     tint = tint * (0.82 + 0.40 * info.z);
     float3 point;
     float3 normal;
@@ -497,7 +516,7 @@ static float4 cable_at(Scene w, constant Frame &f, float2 xy, int cell, int from
         float under = mix(0.35, 1.0, smoothstep(BARREL, BARREL + 1.5, r));
         colour = float3(0.62, 0.62, 0.64) * (under * (key * (0.22 + 0.55 * facing * sun) + 2.2 * soft) + 0.9 * spark * key) + glow * 0.5;
     } else {
-        float gloss = part < -0.5 ? 0.15 : (part < 1.5 ? 0.85 : 0.16);
+        float gloss = part < -0.5 ? 0.10 : (part < 1.5 ? 0.85 : 0.16);
         float groove = part > 0.5 && part < 1.5 ? (1.0 - 0.45 * exp(-(r - 7.5) * (r - 7.5) / 0.2)) * mix(0.55, 1.0, smoothstep(BOOT, BOOT + 1.4, r)) : 1.0;
         float3 body = part > 1.5 ? tint * 0.75 : tint;
         colour = body * (groove * key * (0.42 * dome + 1.00 * facing * sun)) + float3(1.0, 1.0, 1.02) * (gloss * (soft + 0.30 * spark * key) + 0.022 * rim * key) + (body + float3(0.02, 0.02, 0.02)) * glow;
@@ -524,7 +543,7 @@ fragment float4 fmain(VOut in [[stage_in]],
     float fine = max(log2(4.0 / scale) - 0.35, 0.0);         // for pictures of four texels a unit
 
     Surface s;
-    s.key = plate.sample(smp, in.uv, level(max(fine - 1.0, 0.0))).rgb * 2.0;
+    s.key = recolour(plate.sample(smp, in.uv, level(max(fine - 1.0, 0.0))).rgb * 2.0, f.h[SOCKET].rgb);
     s.side = plate_side.sample(smp, in.uv, level(max(fine - 2.0, 0.0))).rgb * 2.0;
     s.glow = float3(0.0, 0.0, 0.0);
     s.z = 0.0;
@@ -538,7 +557,7 @@ fragment float4 fmain(VOut in [[stage_in]],
         float4 a = parts[3 * n];
         float4 b = parts[3 * n + 1];
         float4 c = parts[3 * n + 2];
-        if (a.z < 2.5) knob(s, xy, a, b, c, lean, scale, fine, keys, sides);
+        if (a.z < 2.5) knob(s, f, xy, a, b, c, lean, scale, fine, keys, sides);
         else if (a.z < 3.5) {
             float turn = (a.w - 0.5) * 1.0472;
             float3 foot = float3(a.xy, 7.0);
@@ -546,9 +565,9 @@ fragment float4 fmain(VOut in [[stage_in]],
             if (s.z < 1.0) stick = min(stick, light_within(float3(xy, 0.5), light, foot, tip, 4.3, 1.0e9));
             lever(s, xy, a, lean, fine, keys, sides);
         }
-        else if (a.z < 5.5) button(s, xy, a, b, lean, scale, fine, keys, sides);
-        else if (a.z < 6.5) matrix_field(s, xy, a, b, c, lean, scale, chars);
-        else if (a.z < 7.5) meter(s, xy, a, b, scale);
+        else if (a.z < 5.5) button(s, f, xy, a, b, lean, scale, fine, keys, sides);
+        else if (a.z < 6.5) matrix_field(s, f, xy, a, b, c, lean, scale, chars);
+        else if (a.z < 7.5) meter(s, f, xy, a, b, scale);
         else if (a.z < 8.5) ink(s, b.rgb, letters(xy, a, c, chars, font, fine) * b.w);
         else over = true;
     }

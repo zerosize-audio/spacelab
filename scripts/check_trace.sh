@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the window's shader on a CPU over the lists the unit tests wrote, and checks what it drew:
-# a panel that is neither burnt out nor murky, cables with shadows, lit displays and lamps. Test tooling.
+# a panel that is neither burnt out nor murky, cables with shadows, lit displays and lamps, and the
+# colour schemes of the settings page. Test tooling.
 # Needs build/editor_*.bin (written by `blood test`) and the raw pictures (scripts/make_assets.py).
 set -e
 cd "$(dirname "$0")/.."
@@ -10,11 +11,11 @@ if command -v git > /dev/null && git rev-parse --git-dir > /dev/null 2>&1; then
 fi
 sed -E 's/\.(xy|zw|yzw|rgb|xyz)\b/.\1()/g' shaders/panel.metal | grep -v '#include <metal_stdlib>' > build/panel_cpu.h
 ${CXX:-g++} -std=c++17 -O2 -fopenmp -fsingle-precision-constant -Ibuild tools/trace_preview.cpp -o build/trace_preview
-for n in scene bare list settings; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
+for n in scene bare list settings colours_1 colours_2 colours_3 colours_4 colours_5; do build/trace_preview build/editor_$n.bin assets build/editor_$n.ppm; done
 python3 - <<'PY'
 import numpy as np
 from PIL import Image
-im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings')}
+im = {n: np.asarray(Image.open('build/editor_%s.ppm' % n)).astype(int) for n in ('scene', 'bare', 'list', 'settings', *('colours_%d' % q for q in range(1, 6)))}
 bad = 0
 def check(what, ok, said):
     global bad
@@ -26,12 +27,22 @@ d = full.sum(2) - bare.sum(2)
 check('cables', 0.01 < (d != 0).mean() < 0.30 and (d < -60).sum() > 20000, '%.1f%% of the panel changed by six cables and their shadows, %d pixels darker' % (100 * (d != 0).mean(), (d < -60).sum()))
 # what no cable comes near must come out the same to the last bit
 check('away from the cables', np.abs(d[:40]).max() == 0, 'the case strip is %s' % ('untouched' if np.abs(d[:40]).max() == 0 else 'CHANGED'))
-strip = bare[8:38, 1904:2200]; lit = strip.max(2) > 150                # the slot's number in teal, the preset's name in cream
-teal = (lit & (strip[..., 1] > strip[..., 0] + 60)).sum(); cream = (lit & (strip[..., 0] > strip[..., 2] + 20)).sum()
-check('displays', teal > 80 and cream > 400 and np.median(strip.sum(2)) < 165, '%d teal and %d cream pixels lit on dark glass' % (teal, cream))
+strip = bare[8:38, 1904:2200]; lit = strip.max(2) > 150                # the slot's number in ice blue, the preset's name in white
+blue = (lit & (strip[..., 2] > strip[..., 0] + 25)).sum(); white = (lit & (np.ptp(strip, axis=2) < 12)).sum()
+check('displays', blue > 80 and white > 400 and np.median(strip.sum(2)) < 165, '%d blue and %d white pixels lit on dark glass' % (blue, white))
 lit, unlit = (bare[420:434, x - 10:x + 10].mean((0, 1)) for x in (97, 236))      # HELIX's TO PITCH is on, TO AMP off
-check('lamps', lit[0] > 220 and lit[0] > lit[1] + 100 and unlit.max() < 110, 'a lit button at red %.0f, green %.0f; an unlit one at %.0f' % (lit[0], lit[1], unlit.max()))
-check('pages', im['list'][60:480, 730:2190].mean() < 60 and im['settings'][60:245, 1470:2190].mean() < 60, 'the list and the settings page cover the panel')
+check('lamps', lit[2] > 220 and lit[2] > lit[0] + 80 and unlit.max() < 110, 'a lit button at blue %.0f, red %.0f; an unlit one at %.0f' % (lit[2], lit[0], unlit.max()))
+# In every scheme: CADENCE's START B (its collar at the left, the metal beside it) and a lit button.
+# The collars are rendered in red, so a pink rim or glow would mean some of it was left in.
+names = ('cobalt', 'amber', 'graphite', 'orange', 'yellow', 'violet'); collars = []; metal = []
+for q, name in enumerate(names):
+    a = im['scene' if q == 0 else 'colours_%d' % q]
+    collar = a[930:937, 656:661].mean((0, 1)); collars.append(collar); metal.append(a[600:640, 1590:1610].mean((0, 1)))
+    ring = a[905:965, 645:708].reshape(-1, 3); left = ((ring[:, 0] > ring[:, 1] + 14) & (ring[:, 0] > ring[:, 2] + 14)).sum()
+    check('colours, ' + name, (left == 0 or name in ('orange', 'yellow')) and np.ptp(metal[-1]) < 8, 'collar %s, lit button %s, %d reddish pixels round the socket' % (collar.round().astype(int), a[424:430, 92:102].mean((0, 1)).round().astype(int), left))
+apart = min(np.abs(collars[i] - collars[j]).max() for i in range(6) for j in range(i))
+check('the schemes differ, the metal does not', apart > 8 and np.abs(np.array(metal) - metal[0]).max() < 1, 'collars at least %.0f levels apart' % apart)
+check('pages', im['list'][60:480, 730:2190].mean() < 60 and im['settings'][60:320, 1470:2190].mean() < 60, 'the list and the settings page cover the panel')
 for n in im: Image.open('build/editor_%s.ppm' % n).save('build/editor_%s.png' % n)
 raise SystemExit(1 if bad else 0)
 PY

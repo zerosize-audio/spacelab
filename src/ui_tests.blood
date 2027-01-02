@@ -7,7 +7,7 @@ extern service Mem {
 
 fn editor() -> Editor {
     Editor { fb: 0, plate: 0, sheet: 0, font: 0, mask: 0, hover: 0, hover_id: 0, drag: 0, drag_id: 0, drag_y: 0.0, drag_value: 0.0, mx: 0.0, my: 0.0,
-        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, seen: 0, fresh: 0, level: 0 }
+        nact: 0, act_kind: [0; 16], act_a: [0; 16], act_b: [0; 16], act_v: [0.0; 16], traced: 0, browser: 0, settings: 0, unsaved: 0, bounce: 16, tone: 100, index: 0, colours: 0, seen: 0, fresh: 0, level: 0 }
 }
 
 fn patch() -> spacelab.engine.Shared {
@@ -192,6 +192,13 @@ test "write the renderer's list for the panel and the open pages" {
         ed.settings = 0
         s.ncab = 0
         spill_scene("build/editor_bare.bin", ed, s, live)
+        // the other colour schemes, for scripts/check_trace.sh
+        s = shown_patch()
+        let paths: [str; 6] = ["", "build/editor_colours_1.bin", "build/editor_colours_2.bin", "build/editor_colours_3.bin", "build/editor_colours_4.bin", "build/editor_colours_5.bin"]
+        for q in 1..spacelab.palette.SCHEMES {
+            ed.colours = q
+            spill_scene(paths[q], ed, s, live)
+        }
     } }
 }
 
@@ -345,6 +352,24 @@ test "the buffer sizes match the frame and strip dimensions" {
     assert FONT_BYTES == 95 * spacelab.engine.FONT_CW * spacelab.engine.FONT_CH
     assert MASK_BYTES == FB_W * FB_H
     assert FB_W == spacelab.engine.PANEL_W && FB_H == spacelab.engine.PANEL_H
+}
+
+test "the settings page chooses among the colour schemes" {
+    let ed = editor()
+    let s = patch()
+    ed.settings = 1
+    for n in 0..spacelab.palette.SCHEMES {
+        let (x, y) = colour_place(n)
+        assert colour_choice(x + 5.0, y + 5.0) == n && index_choice(x + 5.0, y + 5.0) == 999
+        assert x + COLOUR_W <= LIST_X1 && y + 30.0 < PAGE_Y1 - 30.0
+        assert text_width(spacelab.palette.scheme_name(n)).to_f64() < COLOUR_W - 8.0
+        ed.nact = 0
+        ed.mouse_down(x + 5.0, y + 5.0, s)
+        assert ed.colours == n && ed.settings == 1 && ed.nact == 1 && ed.act_kind[0] == ACT_SETTING && ed.act_a[0] == 3 && ed.act_v[0] == n.to_f64()
+    }
+    assert colour_choice(CHOICE_X0 + 5.0, INDEX_Y0 + 5.0) == 999 && colour_choice(CHOICE_X0 - 5.0, COLOUR_Y0 + 5.0) == 999
+    // a scheme there is not counts as the first
+    assert spacelab.palette.tone(99, spacelab.palette.LIT) == spacelab.palette.tone(0, spacelab.palette.LIT)
 }
 
 test "the pointer over a socket is remembered, and forgotten over bare panel" {

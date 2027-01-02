@@ -395,9 +395,9 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
   [EXCO](https://github.com/zerosize-audio/exco).
 - The editor's plainer drawing, composed in software (`src/ui.blood`), for where there is no Metal:
   the panel and its parts as path-traced pictures, with cables, lamps, displays and a meter drawn
-  over them. Cables are coloured by what they carry (graphite for audio, teal for control
-  voltages, red for pulses). They are solid; with the pointer on a socket, the ones at that
-  socket stay so and the others fade back. A teal arc round a knob shows where a control
+  over them. Cables are coloured by what they carry (black for audio, and two colours of the
+  chosen scheme for control voltages and for pulses). They are solid; with the pointer on a socket, the ones at that
+  socket stay so and the others fade back. An arc round a knob shows where a control
   voltage has moved its value.
 
 **New and lightly tested**
@@ -421,6 +421,12 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
   - *Lights.* Displays are dot matrices behind glass, unlit dots included. Lamps and lit buttons
     light the panel, the knobs' sides and the cables near them, and what stands between a lamp
     and a surface shades it. The meters hold their peaks.
+  - *Colours.* COLOURS on the settings page chooses among six schemes (`src/palette.blood`):
+    COBALT, the default, AMBER, GRAPHITE, ORANGE, YELLOW and VIOLET (`colours=` in the settings
+    file, 0 to 5). A scheme sets the displays, the lit buttons and lamps, the arcs, the pulse
+    sockets, the meter and the control and pulse cables. The metal, its light and the audio
+    cables stay as they are. The pulse sockets are rendered in red once, and the shader takes
+    that red out and puts the scheme's colour in, on the collar and in its glow on the metal.
   - *Cables.* Each is a chain of fifteen points with weight and a length of its own. It swings
     when it is moved, falls when it is pulled out and comes to rest. The shader ray traces
     them, four rays a pixel, with soft shadows on the panel, the knobs and each other.
@@ -641,6 +647,7 @@ That the pitch's depth follows the vactrols past the measured setting is an assu
 | `src/dsp.blood` | Small maths helpers |
 | `src/ui.blood` | The editor model: hit testing, mouse interaction, software compositor |
 | `src/gui.blood` | CLAP's GUI extension, the macOS view and the Metal renderer |
+| `src/palette.blood` | The editor's colour schemes, for both renderers |
 | `src/scene.blood` | What is on the panel at this moment, as the list the shader reads: animation, hanging cables, cells |
 | `shaders/panel.metal` | The shader that draws the window; `src/shader_gen.blood` is its source as a string |
 | `src/panel_gen.blood` | Generated: indices, defaults, names and positions for 204 controls, 89 inputs, 87 outputs |
