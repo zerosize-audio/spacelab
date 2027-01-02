@@ -27,15 +27,15 @@ test "a tone lands in its own band, and bands with nothing in them are left alon
     assert c.db[0] == 0.0 && c.db[25] == 0.0
 }
 
-test "a patch already balanced like the recordings is hardly touched" {
-    // tones at every centre with the target's own levels
+test "a patch already balanced like the lifted target is hardly touched" {
+    // tones at every centre with the target's own levels, lifted above 3 kHz as the target is
     let rate = 48000.0
     let h = listener(rate)
     let n: u64 = 96000
     for i in 0..n {
         let x = 0.0
         for j in 0..BANDS {
-            x = x + 0.02 * std.f64.pow(10.0, TARGET[j] / 20.0) * std.f64.sin(spacelab.dsp.TAU * centre(j) * i.to_f64() / rate + j.to_f64())
+            x = x + 0.02 * std.f64.pow(10.0, (TARGET[j] + lift_db(j)) / 20.0) * std.f64.sin(spacelab.dsp.TAU * centre(j) * i.to_f64() / rate + j.to_f64())
         }
         h.hear(x)
     }
