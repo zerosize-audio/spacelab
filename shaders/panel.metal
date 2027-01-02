@@ -25,6 +25,8 @@ vertex VOut vmain(uint vid [[vertex_id]]) {
 // h[0]: the direction to the key light; w: pixels a panel unit.
 // h[1]: how much of each light there is: key, left, top, right.
 // h[2]: xy: how far the view leans, panel units a unit of height.
+// h[3]: x: how far the lights in the cables have run, in the distance between two; y: how far the panel
+// has lit up since the window opened, 0 to 1, or 0 once it has.
 // h[4] and on: the colour scheme, in the order of src/palette.blood.
 struct Frame { float4 h[14]; };
 constant int MAIN = 4;
@@ -38,8 +40,16 @@ constant int PULSE = 11;
 constant int METER = 12;
 constant int WARM = 13;
 
-// What a frame is made of. Parts are three rows each, lamps two; nodes are 32 a cable, x, y and
-// height; cables one row: kind, how solid, a number of its own, and how strong its signal is, or -1
+// How much of its light something at `at` gives while the panel lights up: a front runs across it
+// from the left, and what it reaches flares and settles. src/scene.blood does the same to the lamps.
+static float awake(constant Frame &f, float2 at) {
+    if (f.h[3].y <= 0.0) return 1.0;
+    float front = f.h[3].y * 3100.0 - 60.0 - at.x - 0.25 * at.y;
+    return smoothstep(0.0, 60.0, front) * (1.0 + 1.1 * exp(-max(front, 0.0) * 0.010));
+}
+
+// What a frame is made of. Parts are three rows each, lamps two; nodes are 32 a cable, x, y, height
+// and how far along the cable they are, in the distance between two of the lights that run in it; cables one row: kind, how solid, a number of its own, and how strong its signal is, or -1
 // for one that is not plugged in. cells holds three tables of
 // where each cell's list starts, for parts, lamps and cable pieces, and then the lists.
 struct Scene {
@@ -184,6 +194,17 @@ static void knob(thread Surface &s, constant Frame &f, float2 xy, float4 a, floa
         k = float4(k.rgb * own, k.w);
         lay(s, k, m);
         if (k.w > 0.5) s.z = on_cap ? top : 4.0;
+        // A turned face mirrors the room in streaks that stand across its grooves, and they swing round as
+        // the view leans. The small silver caps are satin, and show less.
+        if (on_cap && a.z < 1.5) {
+            float round_ = atan2(q.y, q.x);
+            float way = -0.75 + lean.x * 9.0 + lean.y * 5.0 + 0.25 * (c.x - 0.5);
+            float wide = pow(abs(cos(round_ - way)), 22.0);
+            float thin = pow(abs(cos(round_ - way - 1.25)), 60.0);
+            float face = smoothstep(1.0, 5.0, r) * (1.0 - smoothstep(cap - 3.5, cap - 1.5, r)) * (big ? 1.0 : 0.35);
+            s.key = s.key * (1.0 - 0.22 * face * (1.0 - wide));
+            s.side += float3(0.97, 0.98, 1.0) * (face * (1.30 * wide + 0.45 * thin));
+        }
         // The markings are what turns. The light on them is the light on what they are cut in.
         float turn = (a.w * 270.0 - 135.0) * 0.01745329;
         float2 along = float2(sin(turn), -cos(turn));
@@ -307,7 +328,7 @@ static void matrix_field(thread Surface &s, constant Frame &f, float2 xy, float4
     float slide = (xy.x - b.x) + (xy.y - b.y) * 0.9 - (b.z - b.x) * 0.62 - lean.x * 900.0;
     float band = smoothstep(0.0, 3.0, slide) * (1.0 - smoothstep(70.0, 74.0, slide)) + 0.6 * smoothstep(82.0, 85.0, slide) * (1.0 - smoothstep(96.0, 99.0, slide));
     float upper = 1.0 - smoothstep(b.y, b.w, xy.y);
-    s.side += float3(0.030, 0.032, 0.036) * (band * (0.45 + 0.55 * upper)) + float3(0.012, 0.013, 0.015) * upper;
+    s.side += float3(0.078, 0.083, 0.094) * (band * (0.35 + 0.65 * upper)) + float3(0.018, 0.019, 0.022) * upper;
 }
 
 // Thirty light-emitting diodes, the last three red. b: how many are lit, and the one held.
@@ -522,6 +543,19 @@ static float4 cable_at(Scene w, constant Frame &f, float2 xy, int cell, int from
         float3 body = part > 1.5 ? tint * 0.75 : tint;
         colour = body * (groove * key * (0.42 * dome + 1.00 * facing * sun)) + float3(1.0, 1.0, 1.02) * (gloss * (soft + 0.30 * spark * key) + 0.022 * rim * key) + (body + float3(0.02, 0.02, 0.02)) * glow;
     }
+    // The signal in the cable: lights that run from the output to the input, dim on the cable's sides,
+    // with a tail behind them.
+    if (piece < 29 && info.w > 0.0) {
+        float4 from_ = w.nodes[cable * 32 + piece];
+        float4 to_ = w.nodes[cable * 32 + piece + 1];
+        float3 run = to_.xyz - from_.xyz;
+        float way = mix(from_.w, to_.w, clamp(dot(point - from_.xyz, run) / max(dot(run, run), 1.0e-6), 0.0, 1.0));
+        float turn = way - f.h[3].x - info.z;
+        turn = turn - floor(turn);
+        float light_ = turn < 0.86 ? exp(-(0.86 - turn) * 8.0) : exp(-(turn - 0.86) * 55.0);
+        light_ = light_ * smoothstep(0.0, 0.12, way) * (1.0 - smoothstep(-0.12, 0.0, way - w.nodes[cable * 32 + LAST_NODE].w));
+        colour += (info.x < 1.5 ? f.h[MAIN].rgb : f.h[ACCENT].rgb) * (light_ * info.w * awake(f, xy) * (0.10 + 0.75 * pow(max(normal.z, 0.0), 3.0)));
+    }
     return float4(colour, piece >= 29 ? max(info.y, 0.9) : info.y);
 }
 
@@ -683,10 +717,14 @@ fragment float4 fmain(VOut in [[stage_in]],
     // The case stands in a room: a little brighter toward the key light than away from it.
     float2 place = in.uv - float2(0.34, 0.30);
     float fall = 1.07 - 0.30 * dot(place, place);
+    // and its brushed metal has the windows in it, as two broad bands that cross it as the view leans
+    float sheen = (xy.x + 0.55 * xy.y - 1380.0 - lean.x * 14000.0) / 2232.0;
+    fall = fall * (0.90 + 0.20 * exp(-sheen * sheen * 42.0) + 0.09 * exp(-(sheen - 0.27) * (sheen - 0.27) * 420.0));
+    float on = awake(f, xy);
     float3 boxes = f.h[1].yzw;
     float3 lin = s.key * (f.h[1].x * fall * open * mix(0.56, 1.0, sun))
                + float3(1.0, 1.0, 1.01) * (dot(s.side, boxes) * mix(0.75, 1.0, open) * fall)
-               + s.key * thrown * 1.5 + s.glow + halo;
+               + s.key * thrown * 1.5 + s.glow * on + halo;
 
     // The rings of light round the plugs, each as strong as its cable's signal. Where several cables
     // share a socket the strongest shows.
@@ -704,7 +742,7 @@ fragment float4 fmain(VOut in [[stage_in]],
         float ring = 0.95 * clamp(0.5 + (1.3 - off) * scale, 0.0, 1.0) + 0.24 * exp(-off * 0.25) * (r > 15.6 ? 1.0 : 0.5);
         ringed = max(ringed, (cables[c].x < 1.5 ? f.h[MAIN].rgb : f.h[ACCENT].rgb) * (much * ring));
     }
-    lin = mix(lin, float3(0.012, 0.012, 0.015), 0.95 * groove) + ringed;
+    lin = mix(lin, float3(0.012, 0.012, 0.015), 0.95 * groove) + ringed * on;
 
     // The cables over it, four rays a pixel.
     if (seg_to > seg_from) {
