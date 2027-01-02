@@ -225,7 +225,7 @@ fn Engine.p_fold(mut e: Engine, slot: u64, pitch: f64, timbre: f64, amount: f64,
 }
 
 /// Frequency modulation: the modulation oscillator tracks the note at a ratio and bends the pitch.
-fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, timbre: f64, order: f64, to_amp: bool, env_index: bool) {
+fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, timbre: f64, to_amp: bool, env_index: bool) {
     e.blank_slate()
     e.shared.params[S_HELIX_RANGE] = 2.0
     e.shared.params[K_HELIX_MOD_PITCH] = ratio
@@ -234,7 +234,6 @@ fn Engine.p_fm(mut e: Engine, slot: u64, ratio: f64, index: f64, decay: f64, tim
     e.shared.params[B_HELIX_TO_TIMBRE] = 0.0
     e.shared.params[B_HELIX_TO_AMP] = if to_amp { 1.0 } else { 0.0 }
     e.shared.params[K_HELIX_TIMBRE] = timbre
-    if order >= 0.0 { e.shared.params[K_HELIX_HIGH_ORDER] = order }
     e.shared.params[K_ARC_ATTACK_A] = 0.0
     e.shared.params[K_ARC_DECAY_A] = decay
     if env_index {
@@ -1047,14 +1046,17 @@ pub fn Engine.factory(mut e: Engine) {
     e.p_fold(4, 0.5, 0.3, 0.9, 0.0, 0.3, 0.0, 0.0, 0.4, false)           // BRIGHT PLUCK
     e.p_fold(5, 0.375, 0.5, 0.8, 0.05, 0.6, 0.0, 0.6, 0.7, true)         // GROWL
     e.p_fold(6, 0.5, 0.35, 0.55, 0.1, 0.6, 1.0, 1.0, 0.0, true)          // HOLLOW LEAD
-    //         slot ratio index decay timbre order to_amp env_index   (order under 0: as the slate leaves it)
-    e.p_fm(7, 0.69, 0.3, 0.78, 0.0, -1.0, false, false)                  // GLASS BELL
-    // TIN GONG and CLANG took their edge from amplitude modulation at audio rates, which the
-    // balanced modulator's servo no longer follows; it now comes from TIMBRE and HIGH ORDER.
-    e.p_fm(8, 0.57, 0.55, 0.85, 0.3, 0.6, true, false)                   // TIN GONG
-    e.p_fm(9, 0.75, 0.2, 0.6, 0.0, -1.0, false, true)                    // ELECTRIC KEYS
-    e.p_fm(10, 0.83, 0.7, 0.5, 0.4, 0.7, true, true)                     // CLANG
-    e.p_fm(11, 0.9, 0.45, 0.22, 0.0, -1.0, false, true)                  // WOOD BLOCK
+    //         slot ratio index decay timbre to_amp env_index
+    // At audio rates the modulation oscillator bends the pitch half as far as it did when these
+    // were made, which left the three built on it alone dull: GLASS BELL's INDEX is up from 0.3,
+    // and the envelope of ELECTRIC KEYS and WOOD BLOCK reaches all the way into INDEX.
+    e.p_fm(7, 0.69, 0.6, 0.78, 0.0, false, false)                        // GLASS BELL
+    e.p_fm(8, 0.57, 0.55, 0.85, 0.1, true, false)                        // TIN GONG
+    e.p_fm(9, 0.75, 0.2, 0.6, 0.0, false, true)                          // ELECTRIC KEYS
+    e.slot_params[9 * NP + K_HELIX_INDEX_AMT] = 1.0
+    e.p_fm(10, 0.83, 0.7, 0.5, 0.2, true, true)                          // CLANG
+    e.p_fm(11, 0.9, 0.45, 0.22, 0.0, false, true)                        // WOOD BLOCK
+    e.slot_params[11 * NP + K_HELIX_INDEX_AMT] = 1.0
     //            slot morph warp attack decay sweep depth sustain table_b
     e.p_table(12, 0.1, 0.45, 0.55, 0.7, 0.2, 0.85, true, false)          // TABLE PAD
     e.p_table(13, 0.5, 0.8, 0.7, 0.8, 0.1, 0.95, true, false)            // SLOW TIDE
